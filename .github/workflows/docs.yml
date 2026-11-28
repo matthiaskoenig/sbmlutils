@@ -38,6 +38,9 @@ jobs:
           python-version: "3.14"
           enable-cache: true
           cache-python: true
+          # a cache of its own, saved only by develop, a pull request restores it
+          cache-suffix: docs
+          save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - name: Install the locked dependencies (fails if uv.lock is out of date with pyproject.toml, run `uv lock`)
         # `--locked` refuses to update the lock: a change of the dependencies
         # in pyproject.toml has to come with the `uv lock` which records it

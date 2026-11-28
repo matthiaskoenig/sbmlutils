@@ -12,7 +12,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # a newer run supersedes the running one of the same pull request; a push is
+  # a group of its own and is never superseded
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}-{2}', github.event_name, github.ref, github.sha) }}
   cancel-in-progress: true
 
 jobs:
@@ -32,6 +34,9 @@ jobs:
           python-version: "3.14"
           enable-cache: true
           cache-python: true
+          # a cache of its own, saved only by develop, a pull request restores it
+          cache-suffix: ty
+          save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - name: Type check with tox
         env:
           # render diagnostics as GitHub Actions workflow annotations
