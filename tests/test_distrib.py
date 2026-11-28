@@ -864,6 +864,11 @@ def test_distrib_examples_log_no_authoring_hint(
         )
     ]
     assert not sbo_hints, sbo_hints
+    # the name of an uncertainty is still hinted
+    assert any(
+        re.search(r"'name' should be set on ('|\d+ )Uncertainty\b", r.getMessage())
+        for r in caplog.records
+    ), caplog.text
 
 
 def _uncertainty_document(*uncertainties: Uncertainty) -> libsbml.SBMLDocument:

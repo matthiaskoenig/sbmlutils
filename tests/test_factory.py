@@ -1208,8 +1208,30 @@ def test_initial_assignments_and_rules_log_no_authoring_hints(
     with caplog.at_level(logging.WARNING, logger="sbmlutils.factory"):
         create_model(model, tmp_path / "rules.xml", validate=False)
 
-    hints = [r.getMessage() for r in caplog.records if "should be set" in r.message]
+    hints = [
+        r.getMessage() for r in caplog.records if "should be set" in r.getMessage()
+    ]
     assert not hints, hints
+
+
+def test_an_algebraic_rule_is_still_hinted(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test that an algebraic rule, which sets no variable, keeps its hints."""
+    model = Model(
+        "algebraic",
+        name="algebraic",
+        sboTerm="SBO:0000004",
+        parameters=[
+            Parameter("x", 1.0, constant=False, name="x", sboTerm="SBO:0000002")
+        ],
+        algebraic_rules=[AlgebraicRule(None, "x - 1")],
+    )
+    with caplog.at_level(logging.WARNING, logger="sbmlutils.factory"):
+        create_model(model, tmp_path / "algebraic.xml", validate=False)
+
+    hints = [r.getMessage() for r in caplog.records]
+    assert any("'name' should be set on" in h for h in hints), hints
 
 
 def test_no_authoring_hints_is_confined_to_its_thread(
