@@ -10,9 +10,11 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        # the path of a release on the chosen branch without a tag and without
-        # the upload: `tested on develop` and `build`, nothing is published
-        description: "Release dry run: check the develop run of the commit and build, publish nothing"
+        # the path of a release for the newest commit of develop (run it on
+        # develop, the job `tested` refuses a commit which is not on develop)
+        # without a tag and without the upload: `tested on develop` and
+        # `build`, nothing is published
+        description: "Release dry run (run on develop): check the develop run of the commit and build, publish nothing"
         type: boolean
         default: false
 
@@ -167,7 +169,6 @@ jobs:
           echo "::error::the tests of $GITHUB_SHA on develop did not pass ($url); once they do, re-run the failed jobs of this release"
           exit 1
         fi
-
 
   build:
     # builds the distributions of a release without any write permission; the
