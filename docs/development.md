@@ -26,7 +26,7 @@ A pull request can only be merged once the four required checks are green:
 
 `tests` aggregates the test matrix into a single job, so the name of the required check stays the same when the matrix changes.
 
-Continuous integration is kept small: every workflow cancels its running build when a newer commit of the same branch or pull request arrives, uv caches the packages and the interpreters between runs, and dependabot proposes its updates once a month. The matrix tests the newest stable Python on every platform and the minimum Python with the lowest direct dependencies on Linux. The remaining Python versions are tested locally, see [Testing](#testing), before a pull request is opened.
+Continuous integration is kept small: a newer commit of a pull request cancels its running build, while a push to `develop` is never cancelled, so that every commit of `develop` has a complete run a release can rely on. uv caches the packages and the interpreters; only the runs of `develop` save the cache, a pull request restores the one of `develop`. Dependabot proposes its updates once a month. The matrix tests the newest stable Python on every platform and the minimum Python with the lowest direct dependencies on Linux. The remaining Python versions are tested locally, see [Testing](#testing), before a pull request is opened.
 
 Further rules of a pull request:
 
@@ -285,7 +285,9 @@ A release is made from `develop`. Since `develop` only accepts pull requests, th
     git push origin x.y.z
     ```
 
-    Only a repository admin can push a tag, see `tag-creation.json`. This starts the `CI-CD` workflow, which runs the test matrix, builds the distributions in a job without write permissions (`build`), publishes them to [pypi](https://pypi.org/project/sbmlutils/) with attestations by trusted publishing from the `pypi` environment (`publish`), creates the GitHub release from `release-notes/x.y.z.md` (`github-release`) and fast-forwards `main` to the tagged commit (`sync-main`). Check the version before pushing, a tag cannot be moved or deleted afterwards.
+    Only a repository admin can push a tag, see `tag-creation.json`. This starts the `CI-CD` workflow. A release does not run the test matrix again: the push of the merged commit to `develop` ran it on exactly this tree, and the job `tested on develop` waits for that run and fails unless it succeeded (or if there is none, or the tag is not on `develop`), so the tag can be pushed right after the merge. Then the workflow builds the distributions in a job without write permissions (`build`), publishes them to [pypi](https://pypi.org/project/sbmlutils/) with attestations by trusted publishing from the `pypi` environment (`publish`), creates the GitHub release from `release-notes/x.y.z.md` (`github-release`) and fast-forwards `main` to the tagged commit (`sync-main`). Check the version before pushing, a tag cannot be moved or deleted afterwards. If the run on `develop` failed, re-run its failed jobs and then those of the release.
+
+    The path of a release up to the upload can be tried without a tag: run the `CI-CD` workflow on `develop` by hand with `dry_run` (`gh workflow run ci-cd.yml --ref develop -f dry_run=true`), which runs `tested on develop` and `build` for the newest commit of `develop`, checks the release notes of the version of the package and publishes nothing.
 
 8. test the installation from pypi in a fresh environment:
 

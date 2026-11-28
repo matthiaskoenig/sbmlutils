@@ -8,15 +8,28 @@ on:
   pull_request:
     branches: [develop, main]
   workflow_dispatch:
+    inputs:
+      dry_run:
+        # the path of a release for the newest commit of develop (run it on
+        # develop, the job `tested` refuses a commit which is not on develop)
+        # without a tag and without the upload: `tested on develop` and
+        # `build`, nothing is published
+        description: "Release dry run (run on develop): check the develop run of the commit and build, publish nothing"
+        type: boolean
+        default: false
 
 # least privilege by default, the release and sync jobs raise what they need
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # a newer run supersedes the running one of the same branch or pull request;
-  # a release is never superseded, every tag is a group of its own
+  # a newer run supersedes the running one of the same pull request. A push is
+  # a group of its own, so it is never superseded: a release waits for the run
+  # of its commit on develop (see the job `tested`), and two merges in a row
+  # would otherwise leave the first commit untested. A release is never
+  # superseded either, every tag is a group of its own, and a run on demand
+  # never supersedes the push of the same commit
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}-{2}', github.event_name, github.ref, github.sha) }}
   cancel-in-progress: true
 
 env:
@@ -27,6 +40,8 @@ env:
 
 jobs:
   test:
+    # a release is not tested again, see the job `tested`
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && !inputs.dry_run }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -55,11 +70,13 @@ jobs:
       with:
         version: "0.13.4"
         python-version: ${{ matrix.python-version }}
-        # a release run restores no cache, which zizmor cannot tell from the
-        # expression; the distributions are built without one, see `build`
-        enable-cache: ${{ !startsWith(github.ref, 'refs/tags/') }}  # zizmor: ignore[cache-poisoning]
+        # the job never runs for a release, which zizmor cannot tell from its
+        # condition; the distributions are built without a cache, see `build`
+        enable-cache: true  # zizmor: ignore[cache-poisoning]
         # the interpreter is cached with the packages instead of downloaded by every run
-        cache-python: ${{ !startsWith(github.ref, 'refs/tags/') }}  # zizmor: ignore[cache-poisoning]
+        cache-python: true  # zizmor: ignore[cache-poisoning]
+        # only develop saves the cache, a pull request restores the one of develop
+        save-cache: ${{ github.ref == 'refs/heads/develop' }}
     - name: Put libpython on the library search path (linux only)
       # the extension of libroadrunner links against libpython3.X.so.1.0. The
       # standalone interpreters of uv ship it in their `lib` directory but are
@@ -89,7 +106,7 @@ jobs:
     # jobs change with the matrix, this name does not
     name: tests
     needs: test
-    if: always()
+    if: ${{ always() && !startsWith(github.ref, 'refs/tags/') && !inputs.dry_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -100,11 +117,64 @@ jobs:
         echo "test matrix: $RESULT"
         test "$RESULT" = "success"
 
+  tested:
+    # a release does not run the tests again. The tag is on a commit of
+    # develop, and the push of that commit ran the test matrix on exactly this
+    # tree; the job waits for that run and fails unless it succeeded, so the tag
+    # can be pushed right after the merge of the release
+    name: tested on develop
+    if: startsWith(github.ref, 'refs/tags/') || inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read  # the runs of this workflow
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Check that the commit is on develop
+      run: |
+        if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/develop; then
+          echo "::error::$GITHUB_REF_NAME is not on develop, a release is tagged on develop"
+          exit 1
+        fi
+    - name: Wait for the run of the commit on develop
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        api="repos/$GITHUB_REPOSITORY/actions"
+        # the run starts with the merge, a tag pushed right after it may be first
+        run_id=""
+        for attempt in $(seq 1 20); do
+          run_id=$(gh api "$api/workflows/ci-cd.yml/runs?branch=develop&event=push&head_sha=$GITHUB_SHA" \
+            --jq '.workflow_runs[0].id // empty' || true)
+          [ -n "$run_id" ] && break
+          sleep 15
+        done
+        if [ -z "$run_id" ]; then
+          echo "::error::no CI-CD run of the push of $GITHUB_SHA to develop"
+          exit 1
+        fi
+        url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id"
+        echo "waiting for $url"
+        # a failed request answers nothing, which is not `completed` either
+        until [ "$(gh api "$api/runs/$run_id" --jq .status || true)" = "completed" ]; do
+          sleep 30
+        done
+        conclusion=$(gh api "$api/runs/$run_id" --jq .conclusion)
+        echo "$url: $conclusion"
+        if [ "$conclusion" != "success" ]; then
+          echo "::error::the tests of $GITHUB_SHA on develop did not pass ($url); once they do, re-run the failed jobs of this release"
+          exit 1
+        fi
+
   build:
     # builds the distributions of a release without any write permission; the
     # jobs which publish them only download what was built here
-    needs: tests
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: tested
+    if: startsWith(github.ref, 'refs/tags/') || inputs.dry_run
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -119,8 +189,16 @@ jobs:
         # a release is built from a clean state, never from a restored cache
         enable-cache: false
     - name: Check the release notes exist
-      # found here rather than in `github-release`, which runs after the upload to PyPI
-      run: test -f "release-notes/${GITHUB_REF_NAME}.md"
+      # found here rather than in `github-release`, which runs after the upload
+      # to PyPI; a dry run checks the notes of the version of the package
+      run: |
+        if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+          version="$GITHUB_REF_NAME"
+        else
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/sbmlutils/__init__.py)
+        fi
+        echo "release notes of $version"
+        test -n "$version" && test -f "release-notes/${version}.md"
     - name: Build the package
       # --no-sources: built the way a user builds it, without uv specific sources
       run: uv build --no-sources
