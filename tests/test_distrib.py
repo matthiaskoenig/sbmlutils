@@ -829,11 +829,12 @@ def test_uncert_child_writes_no_nested_uncertainties() -> None:
 def test_distrib_examples_log_no_authoring_hint(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test that the children of an uncertainty log no authoring hint.
+    """Test that an uncertainty and its children log no authoring hint.
 
     An uncert parameter and a span have no name and no sboTerm in any of the
     examples, and neither is a hint worth logging on them: both are optional
-    on an element which is identified by its type.
+    on an element which is identified by its type. An uncertainty is not
+    hinted to carry an sboTerm either, SBO has no term for one.
     """
     with caplog.at_level(logging.WARNING, logger="sbmlutils.factory"):
         Document(model=distrib_uncertainties.model).create_sbml()
@@ -853,6 +854,21 @@ def test_distrib_examples_log_no_authoring_hint(
         )
     ]
     assert not hints, hints
+
+    sbo_hints = [
+        record.getMessage()
+        for record in caplog.records
+        if re.search(
+            r"'sboTerm' should be set on ('|\d+ )Uncertainty\b",
+            record.getMessage(),
+        )
+    ]
+    assert not sbo_hints, sbo_hints
+    # the name of an uncertainty is still hinted
+    assert any(
+        re.search(r"'name' should be set on ('|\d+ )Uncertainty\b", r.getMessage())
+        for r in caplog.records
+    ), caplog.text
 
 
 def _uncertainty_document(*uncertainties: Uncertainty) -> libsbml.SBMLDocument:

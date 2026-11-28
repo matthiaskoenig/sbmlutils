@@ -86,6 +86,8 @@ UncertParameter(
 )
 ```
 
+All of them are optional, and writing a model hints at none of them on an uncert parameter or span, which is identified by its `type`. An uncertainty is hinted to carry a `name`, but not an `sboTerm`: SBO has no term for an uncertainty, a confidence interval, a standard error or a distribution, and what an uncertainty states is said by the `type` of its children.
+
 ## Distributions in formulas
 
 distrib also adds distribution functions to MathML, which are written in a formula like any other function:

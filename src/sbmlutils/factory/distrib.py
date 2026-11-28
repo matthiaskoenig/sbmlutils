@@ -664,7 +664,14 @@ class Uncertainty(Sbase):
 
     libsbml attaches no `CompSBasePlugin` to a `<distrib:uncertainty>`, so a
     `replacedBy` is not offered, see `Sbase.create_replaced_by`.
+
+    An uncertainty is not hinted to carry an sboTerm, like its children: SBO
+    has no term for an uncertainty, a confidence interval, a standard error or
+    a distribution, and what the uncertainty states is said by the `type` of
+    its children, which the distrib specification defines for exactly that.
     """
+
+    _hint_sbo_term: ClassVar[bool] = False
 
     def __init__(
         self,

@@ -556,7 +556,14 @@ class ReplacedBy(SbaseRef):
 
 
 class Deletion(SbaseRef):
-    """Deletion."""
+    """Deletion.
+
+    A deletion is identified by the element of the submodel it references,
+    like a replaced element, so it is not hinted to carry a name or an sboTerm.
+    """
+
+    _hint_name: ClassVar[bool] = False
+    _hint_sbo_term: ClassVar[bool] = False
 
     def __init__(
         self,

@@ -734,6 +734,11 @@ class InitialAssignment(Value):
     `Sbase._port_reference`.
     """
 
+    #: an initial assignment is identified by its symbol, which carries the
+    #: name and the sboTerm, as a rule is by its variable
+    _hint_name: ClassVar[bool] = False
+    _hint_sbo_term: ClassVar[bool] = False
+
     #: `libsbml.Model.getElementBySId` does not answer with an initial
     #: assignment, see `Sbase._port_reference`
     _port_reference: ClassVar[Literal["idRef", "unitRef", "metaIdRef"]] = "metaIdRef"
@@ -830,6 +835,11 @@ class RuleWithVariable(ValueWithUnit, Generic[_VariableRuleT]):  # noqa: UP046
 
     A `<comp:port>` names a rule by its metaid, see `Sbase._port_reference`.
     """
+
+    #: a rule is identified by its variable, which carries the name and the
+    #: sboTerm
+    _hint_name: ClassVar[bool] = False
+    _hint_sbo_term: ClassVar[bool] = False
 
     #: `libsbml.Model.getElementBySId` does not answer with a rule, see
     #: `Sbase._port_reference`
@@ -950,9 +960,6 @@ class RuleWithVariable(ValueWithUnit, Generic[_VariableRuleT]):  # noqa: UP046
 class AssignmentRule(RuleWithVariable[libsbml.AssignmentRule]):
     """AssignmentRule, the variable is the value of the math at any time."""
 
-    _hint_name: ClassVar[bool] = False
-    _hint_sbo_term: ClassVar[bool] = False
-
     def __repr__(self) -> str:
         """Get string representation."""
         return f"{self.variable} = {self.value} [{self.unit}]"
@@ -964,8 +971,6 @@ class AssignmentRule(RuleWithVariable[libsbml.AssignmentRule]):
 
 class RateRule(RuleWithVariable[libsbml.RateRule]):
     """RateRule, the math is the rate of change of the variable."""
-
-    _hint_sbo_term: ClassVar[bool] = False
 
     def __repr__(self) -> str:
         """Get string representation."""
