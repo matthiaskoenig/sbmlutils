@@ -141,7 +141,7 @@ Validation judges the document which was written. Writing it reports what libsbm
 
 Writing a model definition also gives advice on the definition itself, which is not repeated for a model which was parsed from a file:
 
-- **An element without a `name` or an `sboTerm`** is hinted at once per element class, with the count and the first ids, e.g. `'name' should be set on 2000 Species elements: 'S0', 'S1', 'S2', 'S3', 'S4' and 1995 more`. A single element is named in full.
+- **An element without a `name` or an `sboTerm`** is hinted at once per element class, with the count and the first ids, e.g. `'name' should be set on 2000 Species elements: 'S0', 'S1', 'S2', 'S3', 'S4' and 1995 more`. A single element is named in full. An element which is identified by what it sets or references is not hinted: an initial assignment, a rule, an event assignment, a kinetic law, a species reference, a replaced element, a deletion and a port. Neither is an uncertainty hinted to carry an `sboTerm`, SBO has no term for one.
 - **A parameter or compartment which is `constant=False` and never changed** is one warning per kind of element, with every id. Changing a value takes an assignment rule, a rate rule, an algebraic rule, an event assignment or, for a parameter, a user defined constraint of fbc which names it as a variable; an initial assignment does not count. An element of the comp interface - one with a port, or one which replaces an element of a submodel or is replaced by one - is left out, because what changes it can live in another model. The usual cause is a rule which was forgotten or a target which was misspelled.
 
 ## Checking a libsbml call

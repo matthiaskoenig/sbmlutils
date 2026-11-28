@@ -1066,6 +1066,36 @@ def test_a_deletion_of_a_submodel_which_does_not_exist_is_named(
     assert "Deletion(del1" in str(raised.value)
 
 
+def test_a_deletion_logs_no_authoring_hint(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test that a deletion is not hinted to carry a name or an sboTerm.
+
+    A deletion is identified by the element of the submodel it references,
+    like a replaced element, which logs no hint either.
+    """
+    model = Model(
+        "deleting",
+        packages=[Package.COMP_V1],
+        external_model_definitions=[
+            ExternalModelDefinition(
+                sid="emd1", source="sub.xml", modelRef="sub", name="emd1"
+            )
+        ],
+        submodels=[Submodel(sid="sub1", modelRef="emd1", name="sub1")],
+        deletions=[Deletion(sid="del1", submodelRef="sub1", idRef="k")],
+    )
+    with caplog.at_level(logging.WARNING, logger="sbmlutils.factory"):
+        create_model(model, tmp_path / "deleting.xml", validate=False)
+
+    hints = [
+        r.getMessage()
+        for r in caplog.records
+        if re.search(r"should be set on ('|\d+ )Deletion\b", r.getMessage())
+    ]
+    assert not hints, hints
+
+
 def test_flatten_leaves_the_working_directory_where_it_was(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

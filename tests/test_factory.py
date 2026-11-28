@@ -1184,6 +1184,34 @@ def test_nested_elements_log_no_authoring_hints(
     del doc
 
 
+def test_initial_assignments_and_rules_log_no_authoring_hints(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test that an initial assignment and a rule log no authoring hints.
+
+    An initial assignment is identified by its symbol and a rule by its
+    variable, which carry the name and the sboTerm; neither is usual on the
+    assignment or the rule itself, so a hint on them is noise.
+    """
+    model = Model(
+        "rules",
+        name="rules",
+        sboTerm="SBO:0000004",
+        parameters=[
+            Parameter(sid, 1.0, constant=False, name=sid, sboTerm="SBO:0000002")
+            for sid in ("p_init", "p_rate", "p_assign")
+        ],
+        assignments=[InitialAssignment("p_init", "2.0")],
+        rules=[AssignmentRule("p_assign", "2 * p_init")],
+        rate_rules=[RateRule("p_rate", "p_init")],
+    )
+    with caplog.at_level(logging.WARNING, logger="sbmlutils.factory"):
+        create_model(model, tmp_path / "rules.xml", validate=False)
+
+    hints = [r.getMessage() for r in caplog.records if "should be set" in r.message]
+    assert not hints, hints
+
+
 def test_no_authoring_hints_is_confined_to_its_thread(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
