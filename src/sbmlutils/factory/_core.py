@@ -49,23 +49,6 @@ _ID_ATTRIBUTE_TYPECODES: frozenset[int] = frozenset(
     }
 )
 
-#: the libsbml types whose core `id` and `name` libsbml writes into no
-#: document. Measured with libsbml 5.21.2 on a `<comp:replacedElement>`, a
-#: `<comp:replacedBy>` and a nested `<comp:sBaseRef>`: below SBML L3V2 both
-#: setters answer `LIBSBML_UNEXPECTED_ATTRIBUTE`, at L3V2 both answer success,
-#: and the document written carries neither attribute at either version. So no
-#: level and no package version keeps them and neither is written, see
-#: `_record_unwritten_attribute`. A `<comp:port>` and a `<comp:deletion>` are
-#: not affected: comp gives both an id and a name of their own, written as the
-#: package attributes `comp:id` and `comp:name`.
-_UNWRITTEN_ID_TYPECODES: frozenset[int] = frozenset(
-    {
-        libsbml.SBML_COMP_REPLACEDELEMENT,
-        libsbml.SBML_COMP_REPLACEDBY,
-        libsbml.SBML_COMP_SBASEREF,
-    }
-)
-
 
 def _create_object(obj: Any, container: Any) -> libsbml.SBase | None:
     """Create one object in its container, naming it if the creation fails.
@@ -304,47 +287,6 @@ _attribute_losses: ScopedLossCollector[tuple[str, ...], _AttributeLoss] = (
 )
 
 
-@dataclass
-class _UnwrittenAttribute:
-    """The elements of one kind whose attribute libsbml does not write.
-
-    Attributes:
-        count: how many elements of the kind lost the attribute
-        example: the first of them, named in the report
-    """
-
-    count: int = 0
-    example: str = ""
-
-
-def _report_unwritten_attribute(
-    key: tuple[str, ...], loss: _UnwrittenAttribute
-) -> None:
-    """Report the elements of one kind whose attribute libsbml does not write.
-
-    Args:
-        key: the SBML element name and the attribute, as collected
-        loss: the count and the example
-    """
-    element_name, attribute = key
-    logger.warning(
-        "The '%s' of %s <%s> element(s) is not written: libsbml writes no "
-        "core id or name on this element at any SBML level, e.g. '%s'.",
-        attribute,
-        loss.count,
-        element_name,
-        loss.example,
-    )
-
-
-#: the elements whose core id or name libsbml does not write, collected per
-#: document so that the loss is reported once per kind of element, see
-#: `_UNWRITTEN_ID_TYPECODES`
-_unwritten_attributes: ScopedLossCollector[tuple[str, ...], _UnwrittenAttribute] = (
-    ScopedLossCollector("sbmlutils_unwritten_attributes", _report_unwritten_attribute)
-)
-
-
 @contextmanager
 def collect_attribute_losses() -> Generator[None]:
     """Report the attributes a document does not carry once per kind.
@@ -353,17 +295,12 @@ def collect_attribute_losses() -> Generator[None]:
     it, and a report per element buries that one reason under thousands of
     lines. Inside this context every such loss is collected and logged at
     debug, and one warning per element kind and attribute is emitted when the
-    context ends. Outside it, every loss is warned about on its own. Two
-    kinds are collected:
-
-    - an attribute which the SBML level and version of the document, or the
-      version of the package, does not have at all, which the caller fixes
-      for every element at once by writing SBML Level 3 Version 2 or by
-      declaring a later version of the package, see `_record_attribute_loss`;
-    - an attribute which libsbml writes into no document whatever the level,
-      the core id and name of a comp reference, which the caller can do
-      nothing about and which is therefore reported without advice, see
-      `_record_unwritten_attribute`.
+    context ends. Outside it, every loss is warned about on its own. What is
+    collected is an attribute which the SBML level and version of the
+    document, or the version of the package, does not have at all, which the
+    caller fixes for every element at once by writing SBML Level 3 Version 2
+    or by declaring a later version of the package, see
+    `_record_attribute_loss`.
 
     The context is entered by the code which writes a whole document,
     `Document.create_sbml` and `create_model`; a context inside an active one
@@ -372,48 +309,8 @@ def collect_attribute_losses() -> Generator[None]:
     Yields:
         None
     """
-    with _attribute_losses.scope(), _unwritten_attributes.scope():
+    with _attribute_losses.scope():
         yield
-
-
-def _record_unwritten_attribute(
-    sbase: Any, attribute: str, value: Any, element: Any
-) -> None:
-    """Record an attribute libsbml writes into no document.
-
-    Args:
-        sbase: the libsbml object the attribute would be set on
-        attribute: the name of the SBML attribute, `id` or `name`
-        value: the value which is not written
-        element: the model element the attribute belongs to
-    """
-    element_name: str = _sbml_element_name(sbase)
-    record_construction_diagnostic(
-        "unwritten_attribute",
-        f"<{element_name}> attribute {attribute!r} is not serialized by libSBML.",
-        example=str(element),
-    )
-    loss = _unwritten_attributes.group(
-        (element_name, attribute), lambda: _UnwrittenAttribute(example=str(element))
-    )
-    if loss is None:
-        logger.warning(
-            "The '%s' of '%s' is not written: libsbml writes no core id or "
-            "name on a <%s> at any SBML level.",
-            attribute,
-            element,
-            element_name,
-        )
-        return
-    loss.count += 1
-    logger.debug(
-        "The '%s' of '%s' is not written with the value '%s': libsbml writes "
-        "no core id or name on a <%s> at any SBML level.",
-        attribute,
-        element,
-        value,
-        element_name,
-    )
 
 
 def _record_attribute_loss(
@@ -1066,29 +963,30 @@ class Sbase:
     #: `UnitDefinition`, whose ids live in a namespace of their own; and
     #: `metaIdRef` names the element by its metaid.
     #:
-    #: Measured with libsbml 5.21.2, on an SBML L3V2 document built with
-    #: libsbml alone, `getElementBySId` answers with every element type this
-    #: module can put a port on **except** an `InitialAssignment`, an
-    #: `AssignmentRule`, a `RateRule`, an `AlgebraicRule`, an
-    #: `EventAssignment`, a `LocalParameter` and a `UnitDefinition`, although
-    #: each of them carries its id in the written XML. A port which names one
-    #: of the first five by `comp:idRef` is rejected with libsbml 1020702
-    #: ("The 'comp:idRef' attribute must be the 'id' of a model element") and
-    #: one which names a local parameter or a unit definition that way makes
-    #: the flat model invalid (1090105); `comp:metaIdRef` to any of them
-    #: validates, and a unit definition has `comp:unitRef` of its own.
+    #: Measured with libsbml 5.22.0, on an SBML L3V2 document built with
+    #: libsbml alone, a port which names an `InitialAssignment`, an
+    #: `AssignmentRule`, a `RateRule`, an `AlgebraicRule` or an
+    #: `EventAssignment` by `comp:idRef` is rejected with libsbml 1020702
+    #: ("The 'comp:idRef' attribute must be the 'id' of a model element"),
+    #: although each of them carries its id in the written XML and
+    #: `getElementBySId` answers with it since libsbml 5.22.0
+    #: (sbmlteam/libsbml#526): the comp validator does not. A port which
+    #: names a `LocalParameter` or a `UnitDefinition` that way makes the flat
+    #: model invalid (1090105), since neither id is in the SId namespace of
+    #: the model. `comp:metaIdRef` to any of them validates, and a unit
+    #: definition has `comp:unitRef` of its own.
     _port_reference: ClassVar[Literal["idRef", "unitRef", "metaIdRef"]] = "idRef"
 
     #: whether the id of an element of this class is only carried by an SBML
     #: L3V2 document, so that a port cannot name it by `comp:idRef` below
-    #: L3V2 and names it by its metaid there instead. Two reasons make an id
-    #: need L3V2, both measured with libsbml 5.21.2: a `<kineticLaw>`, a
+    #: L3V2 and names it by its metaid there instead: a `<kineticLaw>`, a
     #: `<trigger>`, a `<priority>`, a `<delay>` and a `<constraint>` have no
-    #: `id` attribute at all below L3V2, and libsbml writes the `fbc:id` of a
-    #: `<fbc:keyValuePair>` into an L3V1 document but does not read it back.
-    #: A `<comp:port>` by `comp:idRef` to any of them is rejected in an L3V1
-    #: document with libsbml 1020702, which is what `create_model` writes by
-    #: default.
+    #: `id` attribute at all below L3V2, so a `<comp:port>` by `comp:idRef` to
+    #: any of them is rejected in an L3V1 document with libsbml 1020702, which
+    #: is what `create_model` writes by default. The `fbc:id` of a
+    #: `<fbc:keyValuePair>` is not one of them: libsbml before 5.22.0 wrote it
+    #: into an L3V1 document without reading it back, and libsbml 5.22.0
+    #: reads it and resolves a port to it.
     _port_id_needs_l3v2: ClassVar[bool] = False
 
     #: whether `_set_fields` hints that `name` should be set when it is not.
@@ -1222,19 +1120,14 @@ class Sbase:
             # the document, which one decision fixes for all of them, so it
             # is reported with every other such attribute, see
             # `collect_attribute_losses`
-            if sbase.getTypeCode() in _UNWRITTEN_ID_TYPECODES:
-                # a comp reference whose id libsbml writes into no document,
-                # which the setter says at one level and not at the other:
-                # reported here, so that the loss is the same at both
-                _record_unwritten_attribute(sbase, "id", self.sid, self)
-            elif sbase.getTypeCode() in _ID_ATTRIBUTE_TYPECODES:
+            if sbase.getTypeCode() in _ID_ATTRIBUTE_TYPECODES:
                 _check_attribute(
                     sbase.setIdAttribute(self.sid), sbase, "id", self.sid, self
                 )
             else:
                 _check_attribute(sbase.setId(self.sid), sbase, "id", self.sid, self)
         if self.name is not None:
-            self._set_name(sbase, self.name)
+            _check_attribute(sbase.setName(self.name), sbase, "name", self.name, self)
         elif Sbase._authoring_hints.get() and self._hint_name:
             _record_authoring_hint("name", self)
         if self.sboTerm is not None:
@@ -1266,18 +1159,6 @@ class Sbase:
 
         if self.keyValuePairs is not None:
             self.create_key_value_pairs(sbase, model)
-
-    def _set_name(self, sbase: Any, name: str) -> None:
-        """Set the name on the created libsbml object.
-
-        Args:
-            sbase: the libsbml object created by `create_sbml`
-            name: the name to set
-        """
-        if sbase.getTypeCode() in _UNWRITTEN_ID_TYPECODES:
-            _record_unwritten_attribute(sbase, "name", name, self)
-        else:
-            _check_attribute(sbase.setName(name), sbase, "name", name, self)
 
     @classmethod
     def _port_reference_for(
@@ -1583,11 +1464,9 @@ class KeyValuePair(Sbase):
 
     An fbc version 3 `<fbc:keyValuePair>` carries its `key`, `value` and
     `uri` and, like every other `SBase`, an id, a name, a metaid, an sboTerm,
-    notes and annotations; all of them are written and the document
-    validates. The `id` and the `name` are read back from an SBML **L3V2**
-    document and not from an L3V1 one, although libsbml writes them into
-    both (measured with libsbml 5.21.2). That is a property of libsbml's
-    reader, not of the document: what is written is in the file either way.
+    notes and annotations; all of them are written, read back and the
+    document validates, at L3V1 as at L3V2. libsbml before 5.22.0 read the
+    `id` and the `name` of a pair back from an SBML L3V2 document only.
 
     **A document of fbc version 2, or one which declares no fbc at all, gets
     no key-value pair**: libsbml answers every attribute of a pair with
@@ -1616,11 +1495,6 @@ class KeyValuePair(Sbase):
 
     _hint_name: ClassVar[bool] = False
     _hint_sbo_term: ClassVar[bool] = False
-
-    #: libsbml writes the `fbc:id` of a `<fbc:keyValuePair>` into an SBML
-    #: L3V1 document but does not read it back, so a port names a pair by its
-    #: metaid there, see `Sbase._port_id_needs_l3v2`
-    _port_id_needs_l3v2: ClassVar[bool] = True
 
     def __init__(
         self,

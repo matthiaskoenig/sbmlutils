@@ -50,7 +50,7 @@ model = Model(
 )
 ```
 
-The types are the `libsbml.DISTRIB_UNCERTTYPE_*` constants. An `UncertParameter` takes the types of a single value, `MEAN`, `MEDIAN`, `MODE`, `STANDARDDEVIATION`, `STANDARDERROR`, `VARIANCE`, `COEFFIENTOFVARIATION`, `SKEWNESS`, `KURTOSIS`, `SAMPLESIZE`, `DISTRIBUTION` and `EXTERNALPARAMETER`; an `UncertSpan` takes the types of an interval, `RANGE`, `INTERQUARTILERANGE`, `CONFIDENCEINTERVAL` and `CREDIBLEINTERVAL`.
+The types are the `libsbml.DISTRIB_UNCERTTYPE_*` constants. An `UncertParameter` takes the types of a single value, `MEAN`, `MEDIAN`, `MODE`, `STANDARDDEVIATION`, `STANDARDERROR`, `VARIANCE`, `COEFFICIENTOFVARIATION`, `COEFFIENTOFVARIATION`, `SKEWNESS`, `KURTOSIS`, `SAMPLESIZE`, `DISTRIBUTION` and `EXTERNALPARAMETER`; an `UncertSpan` takes the types of an interval, `RANGE`, `INTERQUARTILERANGE`, `CONFIDENCEINTERVAL` and `CREDIBLEINTERVAL`. `COEFFICIENTOFVARIATION` is written as `coefficientOfVariation`, the spelling of the specification; libsbml before 5.22.0 knew the coefficient of variation only under the misspelling `coeffientOfVariation`, which a document written with it carries, which is read as `COEFFIENTOFVARIATION` and written back as it was read.
 
 SBML holds the parameters and the spans of an uncertainty in one list, and `uncertParameters` is that list: it takes both kinds and writes them in the order they are given in. `uncertSpans` is the second way of writing the same thing, one list per kind, whose spans are written before `uncertParameters`.
 

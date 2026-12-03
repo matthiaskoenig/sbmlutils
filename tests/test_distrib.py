@@ -381,7 +381,7 @@ def test_parameters_and_spans() -> None:
                         formula="normal(0, 1)",  # distribution
                         uncertParameters=[
                             UncertParameter(
-                                type=libsbml.DISTRIB_UNCERTTYPE_COEFFIENTOFVARIATION,
+                                type=libsbml.DISTRIB_UNCERTTYPE_COEFFICIENTOFVARIATION,
                                 value=1.0,
                             ),
                             UncertParameter(
@@ -1715,3 +1715,49 @@ def test_uncertainties_inside_a_kinetic_law_survive_a_round_trip(
     assert [str(d) for d in structural_diff(doc_in, doc_out)] == []
     result = validate_doc(doc_out, options=ValidationOptions(units_consistency=False))
     assert [error.getErrorId() for error in result.errors] == []
+
+
+@pytest.mark.parametrize(
+    ("uncert_type", "spelling"),
+    [
+        (libsbml.DISTRIB_UNCERTTYPE_COEFFICIENTOFVARIATION, "coefficientOfVariation"),
+        (libsbml.DISTRIB_UNCERTTYPE_COEFFIENTOFVARIATION, "coeffientOfVariation"),
+    ],
+    ids=["specification", "misspelling"],
+)
+def test_coefficient_of_variation_is_written_in_its_spelling(
+    uncert_type: int, spelling: str, tmp_path: Path
+) -> None:
+    """Test that both spellings of the coefficient of variation round trip.
+
+    libsbml 5.22.0 writes and reads `coefficientOfVariation`, the spelling of
+    the distrib specification (sbmlteam/libsbml#492); before, it knew only the
+    misspelling `coeffientOfVariation`, which a document written then carries.
+    Each is written as it is given and read back as the same type.
+    """
+    model = Model(
+        sid="coefficient_of_variation",
+        name="a coefficient of variation",
+        packages=[Package.DISTRIB_V1],
+        parameters=[
+            Parameter(
+                "p",
+                1.0,
+                name="p",
+                uncertainties=[
+                    Uncertainty(
+                        uncertParameters=[UncertParameter(type=uncert_type, value=0.1)]
+                    )
+                ],
+            )
+        ],
+    )
+    sbml_path = tmp_path / f"{model.sid}.xml"
+    create_model(model=model, filepath=sbml_path, validate=False)
+
+    assert f'distrib:type="{spelling}"' in sbml_path.read_text(encoding="utf-8")
+    doc_in, doc_out = roundtrip_document(sbml_path, tmp_path)
+    assert [str(d) for d in structural_diff(doc_in, doc_out)] == []
+    parameter: libsbml.Parameter = doc_out.getModel().getParameter("p")
+    uncertainty: libsbml.Uncertainty = parameter.getPlugin("distrib").getUncertainty(0)
+    assert uncertainty.getUncertParameter(0).getType() == uncert_type

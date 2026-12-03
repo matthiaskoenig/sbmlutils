@@ -181,7 +181,7 @@ libsbml opens the file of an external model definition itself, and on Windows it
 | deletions | preserved |
 | ports | preserved |
 | replaced elements and `replacedBy` | preserved, with the whole nested `sBaseRef` chain |
-| model definitions | preserved, with everything inside them, core as well as fbc and distrib |
+| model definitions | preserved, with everything inside them, core as well as fbc and distrib, and their `fbc:strict` |
 | external model definitions | preserved as the reference they are, `source`, `modelRef` and `md5` |
 
 What the round trip does not keep:
@@ -195,8 +195,7 @@ from sbmlutils.factory import create_model
 
 create_model(model=model, filepath=Path("model_comp.xml"), sbml_level=3, sbml_version=1)
 ```
-- **`fbc:strict` on a model definition.** libsbml 5.21.2 writes the attribute twice on a `<comp:modelDefinition>`, and the file then fails to parse, so it is not written there. A document whose model definition carries fbc content keeps the validation error which says the attribute is missing, and the loss is reported once per document.
-- **The core `id` and `name` of a `ReplacedElement`, a `ReplacedBy` and a nested `sBaseRef`.** libsbml 5.21.2 writes them into no document, whatever the SBML level: measured at Level 3 Version 1 and at Version 2, where the setter answers success and the attribute is in neither file. Writing a later version is therefore no remedy, both are optional on all three classes, and a value given for either is reported once per document and per kind of element. A `Port` and a `Deletion` are not affected: comp gives both an id and a name of their own, written as `comp:id` and `comp:name` and measured at both versions. The metaid, the SBO term, the notes and the annotations of every one of the five are written normally.
+- **The core `id` and `name` of a `ReplacedElement`, a `ReplacedBy` and a nested `sBaseRef` below Level 3 Version 2.** Both attributes are generic `SBase` attributes of SBML Level 3 Version 2 and have no place in an earlier document, so they are written and read back at Level 3 Version 2 only, and a value given for either in a Level 3 Version 1 document is reported once per document and per kind of element, as every other attribute of a later version. A `Port` and a `Deletion` are not affected: comp gives both an id and a name of their own, written as `comp:id` and `comp:name` at both versions.
 
 The verification uses the 123 comp cases of the [SBML test suite](https://github.com/sbmlteam/sbml-test-suite) - three of which nest an `sBaseRef`, to a depth of three - and the comp files of the repository, among them the whole-body model `icg_body.xml` with its external model definition.
 

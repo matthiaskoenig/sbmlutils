@@ -904,27 +904,6 @@ class Model(Sbase, FrozenClass):
         for model_definition in self.model_definitions:
             _create_object(model_definition, model.getSBMLDocument())
 
-        # `fbc:strict` cannot be written on a model definition, see
-        # `ModelDefinition`. Reported once for the document and only for a
-        # model definition which claims `True`: `False` is what a reader of
-        # the written document sees for an unset `fbc:strict` anyway. After
-        # the model definitions were written, so that a model definition
-        # which is rejected reports nothing but its rejection.
-        strict_definitions = [
-            model_definition.sid
-            for model_definition in self.model_definitions
-            if model_definition.strict
-        ]
-        if strict_definitions:
-            logger.warning(
-                "'strict' is not written on the model definitions %s: libsbml "
-                "writes 'fbc:strict' twice on a <comp:modelDefinition>, which "
-                "makes the written document unreadable, so a reader sees "
-                "'fbc:strict' unset on them. See the class docstring of "
-                "`ModelDefinition`.",
-                strict_definitions,
-            )
-
         # lists ofs
         self._create_lists(
             model,
@@ -1131,11 +1110,10 @@ class Model(Sbase, FrozenClass):
         # `fbc:strict` is an attribute of the fbc plugin of the model, so a
         # model which says anything about strictness engages fbc, `False`
         # included: that is a claim of its own, and a model which makes
-        # neither claim leaves `strict` at `None`. A model definition is not
-        # counted, since libsbml cannot write `fbc:strict` on one at all and
-        # the package would be declared for an attribute nobody gets, see
-        # `ModelDefinition` and `_fill_sbml`.
-        if self.strict is not None and not isinstance(self, ModelDefinition):
+        # neither claim leaves `strict` at `None`. A model definition counts
+        # alike, it writes `fbc:strict` as the model of the document does, see
+        # `ModelDefinition._create_sbml`.
+        if self.strict is not None:
             packages.add(Package.FBC_V3)
 
         for sbase, in_model in _iter_sbases_with_model(self):
@@ -1251,7 +1229,7 @@ class ModelDefinition(Model):
     the document rather than with `createModel`, which is the only thing that
     differs, see `_create_sbml`.
 
-    What a model definition does not take, decided by what libsbml 5.21.2
+    What a model definition does not take, decided by what libsbml 5.22.0
     accepts on a `<comp:modelDefinition>` and writes for it:
 
     - `packages`: a package is declared on the `<sbml>` element, which is the
@@ -1263,15 +1241,12 @@ class ModelDefinition(Model):
       definition has neither `createModelDefinition` nor
       `createExternalModelDefinition`, so comp does not nest them at all.
       Rejected.
-    - `strict`: the fbc model plugin does attach to a model definition and
-      `setStrict` succeeds on it, but libsbml then writes `fbc:strict` twice
-      on the `<comp:modelDefinition>` element and the document it writes
-      cannot be read back, by libsbml or any other XML parser ("Duplicate XML
-      attribute"). The attribute is therefore not written and a model
-      definition which sets it is reported. A model definition with fbc
-      content consequently carries the libsbml error 2020209 ("Strict
-      attribute required on <model>"): a document which validates with one
-      error is usable, an unreadable one is not.
+
+    `strict` is written on it as on the model of the document: its value,
+    `fbc:strict="false"` when it states none and the document declares fbc.
+    libsbml before 5.22.0 wrote the attribute twice on a
+    `<comp:modelDefinition>`, which made the document unreadable
+    (sbmlteam/libsbml#495).
 
     Everything else a `Model` holds is written into it: the comp constructs
     of a model definition (`submodels`, `ports`, `replaced_elements`,
@@ -1328,6 +1303,14 @@ class ModelDefinition(Model):
         )
         model_definition: libsbml.ModelDefinition = doc_comp.createModelDefinition()
         self._fill_sbml(model_definition)
+        if doc.isPackageEnabled("fbc"):
+            # as on the model of the document, see `Document._create_sbml`
+            fbc_plugin: libsbml.FbcModelPlugin = model_definition.getPlugin("fbc")
+            strict = self.strict if self.strict is not None else False
+            check(
+                fbc_plugin.setStrict(strict),
+                f"Set fbc:strict on model definition '{self.sid}'",
+            )
         return model_definition
 
 

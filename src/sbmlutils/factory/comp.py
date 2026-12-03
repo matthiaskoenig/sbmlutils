@@ -182,19 +182,17 @@ class SbaseRef(Sbase):
     can continue.
 
     **A `ReplacedElement`, a `ReplacedBy` and a nested `<comp:sBaseRef>` carry
-    no `sid` and no `name` into any document**, which is why both are
-    optional on them. The two are the generic `id` and `name` SBML core gave
-    every `SBase` in L3V2, and libsbml's comp writer serializes neither:
-    measured with libsbml 5.21.2, `setIdAttribute` and `setName` answer
-    `LIBSBML_UNEXPECTED_ATTRIBUTE` below L3V2 and success at L3V2, and the
-    document written carries neither attribute at either version. Writing
-    L3V2 is therefore no remedy, and an `sid` or a `name` given on one of the
-    three is reported once per document and per kind of element, without
-    advice, see `_UNWRITTEN_ID_TYPECODES`. `metaId`, `sboTerm`, notes and
-    annotations are unaffected (they predate L3V2 and are written normally),
-    and so are the `sid` and `name` of a `Port` and of a `Deletion`, since
-    comp gives both elements an `id` and a `name` of their own, written as the
-    package attributes `comp:id` and `comp:name`.
+    an `sid` and a `name` in an SBML L3V2 document only**, which is why both
+    are optional on them. The two are the generic `id` and `name` SBML core
+    gave every `SBase` in L3V2: below L3V2 libsbml answers both setters with
+    `LIBSBML_UNEXPECTED_ATTRIBUTE` and the loss is reported with the other
+    attributes the document has no place for, see `collect_attribute_losses`.
+    libsbml before 5.22.0 wrote neither attribute at any level
+    (sbmlteam/libsbml#494). `metaId`, `sboTerm`, notes and annotations
+    predate L3V2 and are written at every level, and so are the `sid` and
+    `name` of a `Port` and of a `Deletion`, since comp gives both elements an
+    `id` and a `name` of their own, written as the package attributes
+    `comp:id` and `comp:name`.
 
     A `Port`, a `ReplacedElement` or a `ReplacedBy` is a convenient, already
     available `SbaseRef` which a caller may reuse for a nested level, and

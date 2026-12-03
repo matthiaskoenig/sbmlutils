@@ -64,11 +64,21 @@ def test_deprecated_import_warns_at_the_call_site(statement: str) -> None:
 def test_reexport() -> None:
     """The public API of `sbmlutils.converters.ode` is that of core_ode."""
     assert ode.OdeSystem is core_ode.OdeSystem
-    assert ode.FORMATS is core_ode.FORMATS
-    assert ode.Format is core_ode.Format
-    assert ode.render is core_ode.render
-    assert ode.render_template is core_ode.render_template
-    assert ode.write is core_ode.write
+    assert ode.FORMATS is core_ode.ODE_FORMATS
+    assert ode.Format is core_ode.OdeFormat
+
+
+def test_functions_are_the_methods_of_the_system(tmp_path: Path) -> None:
+    """`render`, `render_template` and `write` keep the API of sbmlsim-core 0.50."""
+    system = ode.OdeSystem.from_sbml(REPRESSILATOR_SBML)
+    assert ode.render(system, "markdown") == system.render("markdown")
+    template = tmp_path / "template.txt"
+    template.write_text("a template", encoding="utf-8")
+    assert ode.render_template(system, template, "python") == system.render_template(
+        template, "python"
+    )
+    path = ode.write(system, tmp_path / "repressilator.md")
+    assert path.read_text(encoding="utf-8") == system.render("markdown")
 
 
 @pytest.mark.parametrize(

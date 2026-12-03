@@ -183,7 +183,7 @@ annotation canonicalization fallback retains the original resource and does not
 cause strict rejection. Diagnostics cover existing instrumented writers, rather
 than all possible parser round-trip losses or arbitrary native calls.
 
-The stable codes are `unsupported_attribute`, `unwritten_attribute`,
-`unsupported_content`, `libsbml_operation_failed`, `implicit_parameter`, and
+The stable codes are `unsupported_attribute`, `unsupported_content`,
+`libsbml_operation_failed`, `implicit_parameter`, and
 `annotation_resource_fallback`. Missing optional authoring metadata and existing
 constant-parameter advice remain log messages, without rejecting strict creation.

@@ -470,9 +470,8 @@ def test_a_port_sets_its_id_once_and_a_replaced_element_not_at_all(
     counting the calls directly. No ERROR is logged either, which is
     asserted too since that was the originally reported symptom.
 
-    A `<comp:port>` has a `comp:id` of its own and gets exactly one call. A
-    `<comp:replacedElement>` gets none: libsbml writes the core id of one
-    into no document, so the value is reported instead of being set.
+    A `<comp:port>` has a `comp:id` of its own and a `<comp:replacedElement>`
+    the core id of SBML L3V2, and each gets exactly one call.
     """
     sbmlns = libsbml.SBMLNamespaces(3, 2, "comp", 1)
     doc = libsbml.SBMLDocument(sbmlns)
@@ -508,10 +507,10 @@ def test_a_port_sets_its_id_once_and_a_replaced_element_not_at_all(
             replaced, model
         )
 
-    assert calls == {"port": ["p1"], "replacedElement": []}
+    assert calls == {"port": ["p1"], "replacedElement": ["re1"]}
     assert [r for r in caplog.records if r.levelname == "ERROR"] == []
     assert port.getId() == "p1"
-    assert not replaced.isSetIdAttribute()
+    assert replaced.getIdAttribute() == "re1"
     del doc
 
 
@@ -589,16 +588,12 @@ def test_nested_sbaseref_chain_matches_test_suite_case_01132(tmp_path: Path) -> 
             Submodel(sid="sub3", modelRef="moddef3"),
         ],
         replaced_elements=[
+            # without ids, as the source: an SBML L3V2 document carries them
             ReplacedElement(
-                sid="re_for_S1",
                 elementRef="S1",
                 submodelRef="sub3",
                 idRef="sub2",
-                sBaseRef=SbaseRef(
-                    sid="chain_L2",
-                    idRef="sub1",
-                    sBaseRef=SbaseRef(sid="chain_L3", idRef="S1"),
-                ),
+                sBaseRef=SbaseRef(idRef="sub1", sBaseRef=SbaseRef(idRef="S1")),
             ),
         ],
     )
@@ -885,16 +880,16 @@ def test_model_definition_rejects_document_level_fields(
         )
 
 
-def test_model_definition_does_not_write_fbc_strict(
+def test_model_definition_writes_fbc_strict(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Test that `fbc:strict` is not written on a model definition.
+    """Test that `fbc:strict` is written on a model definition and read back.
 
-    libsbml writes `fbc:strict` twice on a `<comp:modelDefinition>`, once
-    through the model it subclasses and once through the element itself, and
-    the document it then writes is not readable XML ("Duplicate XML
-    attribute"). The attribute is not written and the model definition which
-    asked for it is reported; the document stays readable.
+    libsbml before 5.22.0 wrote `fbc:strict` twice on a
+    `<comp:modelDefinition>`, which made the document unreadable XML
+    ("Duplicate XML attribute", sbmlteam/libsbml#495), so the attribute was
+    not written. libsbml 5.22.0 writes it once: a model definition carries its
+    `strict` as the model of the document does, and nothing is reported.
     """
     model = Model(
         sid="model_definition_strict",
@@ -913,29 +908,22 @@ def test_model_definition_does_not_write_fbc_strict(
     with caplog.at_level(logging.WARNING, logger="sbmlutils"):
         doc = _write(model, tmp_path)
 
-    assert any(
-        "md_strict" in record.getMessage() and "strict" in record.getMessage()
-        for record in caplog.records
-    ), "no warning named the model definition which set 'strict'"
+    assert not any("strict" in record.getMessage() for record in caplog.records)
 
     sbml = (tmp_path / "model_definition_strict.xml").read_text(encoding="utf-8")
     definition_line = [
         line for line in sbml.splitlines() if "comp:modelDefinition " in line
     ]
     assert len(definition_line) == 1
-    assert "fbc:strict" not in definition_line[0]
+    assert definition_line[0].count('fbc:strict="true"') == 1
 
-    # the document is readable, which is what not writing the attribute buys;
-    # the only error it carries is the missing `fbc:strict` itself, which
-    # libsbml reports while reading, not a "Duplicate XML attribute"
-    assert [
-        doc.getError(index).getErrorId() for index in range(doc.getNumErrors())
-    ] == [2020209]
+    assert doc.getNumErrors() == 0
     doc_comp: libsbml.CompSBMLDocumentPlugin = doc.getPlugin("comp")
     md_fbc: libsbml.FbcModelPlugin = doc_comp.getModelDefinition("md_strict").getPlugin(
         "fbc"
     )
-    assert not md_fbc.isSetStrict()
+    assert md_fbc.isSetStrict()
+    assert md_fbc.getStrict() is True
     # the main model writes its own `fbc:strict` as before
     assert doc.getModel().getPlugin("fbc").getStrict() is True
 
@@ -944,10 +932,8 @@ def test_written_model_definition_validates(tmp_path: Path) -> None:
     """Test that a document with a full model definition validates.
 
     All checks of `sbmlutils.validation` run, the unit consistency check
-    included. The one error a model definition with fbc content cannot avoid
-    is libsbml 2020209 ("Strict attribute required on <model>"), because
-    libsbml cannot write `fbc:strict` on a `<comp:modelDefinition>` without
-    making the document unreadable, see `ModelDefinition`.
+    included. A model definition with fbc content gets the `fbc:strict` fbc
+    requires on every model, see `ModelDefinition`, so no error is left.
     """
     model = Model(
         sid="model_definition_validates",
@@ -964,8 +950,7 @@ def test_written_model_definition_validates(tmp_path: Path) -> None:
     )
     doc = read_sbml(tmp_path / "model_definition_validates.xml")
     result = validate_doc(doc, options=ValidationOptions())
-    # reported once for every consistency check `ValidationOptions` runs
-    assert {error.getErrorId() for error in result.errors} == {2020209}
+    assert result.errors == []
     assert result.warnings == []
 
 
@@ -1681,19 +1666,18 @@ def test_an_empty_model_definition_is_written(tmp_path: Path) -> None:
     assert result.errors == []
 
 
-def test_strict_of_a_model_definition_is_reported_once(
+def test_strict_of_every_model_definition_is_written(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Test that the dropped `fbc:strict` is reported once per document.
+    """Test that every model definition writes the `fbc:strict` it states.
 
-    A reader of the written document sees `fbc:strict` unset on every model
-    definition, so only a model definition which claims `True` loses
-    something, and the document says it once however many model definitions
-    claim it.
+    A model definition which states none writes `fbc:strict="false"` in a
+    document which declares fbc, as the model of the document does, and no
+    model definition is reported.
     """
     model = Model(
-        sid="strict_reported_once",
-        name="a model with three model definitions",
+        sid="strict_of_every_model_definition",
+        name="a model with four model definitions",
         packages=[Package.COMP_V1, Package.FBC_V3],
         parameters=[Parameter("k_top", 1.0, name="parameter of the main model")],
         model_definitions=[
@@ -1704,18 +1688,20 @@ def test_strict_of_a_model_definition_is_reported_once(
         ],
     )
     with caplog.at_level(logging.WARNING, logger="sbmlutils"):
-        _write(model, tmp_path)
+        doc = _write(model, tmp_path)
 
-    warnings = [
-        record.getMessage()
-        for record in caplog.records
-        if "strict" in record.getMessage() and record.levelname == "WARNING"
-    ]
-    assert len(warnings) == 1, warnings
-    assert "md_strict_1" in warnings[0]
-    assert "md_strict_2" in warnings[0]
-    assert "md_not_strict" not in warnings[0]
-    assert "md_silent" not in warnings[0]
+    assert not any("strict" in record.getMessage() for record in caplog.records)
+    doc_comp: libsbml.CompSBMLDocumentPlugin = doc.getPlugin("comp")
+    strict = {
+        sid: doc_comp.getModelDefinition(sid).getPlugin("fbc").getStrict()
+        for sid in ("md_strict_1", "md_strict_2", "md_not_strict", "md_silent")
+    }
+    assert strict == {
+        "md_strict_1": True,
+        "md_strict_2": True,
+        "md_not_strict": False,
+        "md_silent": False,
+    }
 
 
 def test_a_rejected_model_definition_reports_nothing_else(
@@ -1724,8 +1710,8 @@ def test_a_rejected_model_definition_reports_nothing_else(
     """Test that a rejected model definition is rejected before anything is written.
 
     The fields of a model definition are checked before the libsbml object is
-    created, so a model definition which is rejected neither leaves an empty
-    `<comp:modelDefinition>` behind nor reports its dropped `strict`.
+    created, so a model definition which is rejected leaves no empty
+    `<comp:modelDefinition>` behind and reports nothing but its rejection.
     """
     model_definition = ModelDefinition(sid="md_rejected", name="rejected", strict=True)
     model_definition.packages = [Package.FBC_V3]
@@ -2808,19 +2794,22 @@ def test_external_model_definition_without_a_model_ref_reports_nothing(
     assert [record.getMessage() for record in caplog.records] == []
 
 
-#: the six element types whose `id` an SBML L3V1 document does not carry: a
+#: the five element types whose `id` an SBML L3V1 document does not carry: a
 #: kinetic law, a trigger, a priority, a delay and a constraint have no `id`
-#: attribute below L3V2, and libsbml writes the `fbc:id` of a key-value pair
-#: into an L3V1 document but does not read it back. A `<comp:port>` by
-#: `comp:idRef` to any of them is rejected there with libsbml 1020702.
+#: attribute below L3V2. A `<comp:port>` by `comp:idRef` to any of them is
+#: rejected there with libsbml 1020702.
 _L3V2_ID_ELEMENTS: list[str] = [
     "KineticLaw",
     "Trigger",
     "Priority",
     "Delay",
     "Constraint",
-    "KeyValuePair",
 ]
+
+#: the elements `_l3v2_id_port_model` holds: those of `_L3V2_ID_ELEMENTS` and a
+#: key-value pair, whose `fbc:id` libsbml before 5.22.0 wrote into an L3V1
+#: document without reading it back
+_PORT_ELEMENTS: list[str] = [*_L3V2_ID_ELEMENTS, "KeyValuePair"]
 
 
 def _l3v2_id_port_model(sid: str, element: str, metaId: str | None) -> Model:
@@ -2829,14 +2818,14 @@ def _l3v2_id_port_model(sid: str, element: str, metaId: str | None) -> Model:
     Args:
         sid: the id of the model
         element: the class name of the element which carries the port, one of
-            `_L3V2_ID_ELEMENTS`
+            `_PORT_ELEMENTS`
         metaId: the metaid of that element, `None` for an element which
             states none
 
     Returns:
         the model
     """
-    ports: dict[str, Any] = {name: {} for name in _L3V2_ID_ELEMENTS}
+    ports: dict[str, Any] = {name: {} for name in _PORT_ELEMENTS}
     ports[element] = {"port": True, "metaId": metaId}
 
     return Model(
@@ -2890,7 +2879,7 @@ def _l3v2_id_port_model(sid: str, element: str, metaId: str | None) -> Model:
     )
 
 
-#: the port each of the six elements gets, as `element -> (id, reference,
+#: the port each of the five elements gets, as `element -> (id, reference,
 #: target)` at SBML L3V1 and at L3V2. Below L3V2 the element is named by its
 #: metaid and the port is named after it; from L3V2 on both are the id.
 _L3V2_ID_PORTS: dict[str, tuple[tuple[str, str, str], tuple[str, str, str]]] = {
@@ -2914,10 +2903,6 @@ _L3V2_ID_PORTS: dict[str, tuple[tuple[str, str, str], tuple[str, str, str]]] = {
         ("meta_con1_port", "metaIdRef", "meta_con1"),
         ("con1_port", "idRef", "con1"),
     ),
-    "KeyValuePair": (
-        ("meta_kvp1_port", "metaIdRef", "meta_kvp1"),
-        ("kvp1_port", "idRef", "kvp1"),
-    ),
 }
 
 
@@ -2929,10 +2914,9 @@ def test_port_of_an_element_whose_id_needs_l3v2_validates(
     """Test that the port of such an element validates at L3V1 and at L3V2.
 
     A kinetic law, a trigger, a priority, a delay and a constraint have no
-    `id` attribute below SBML L3V2, and libsbml does not read the `fbc:id` of
-    a key-value pair back from an L3V1 document, so a `<comp:port>` which
-    named one of them by `comp:idRef` resolved to nothing there and the
-    document failed with libsbml 1020702. `create_model` writes L3V1 by
+    `id` attribute below SBML L3V2, so a `<comp:port>` which named one of
+    them by `comp:idRef` resolved to nothing there and the document failed
+    with libsbml 1020702. `create_model` writes L3V1 by
     default, so that was the default. A port names its element by what the
     document being written carries: the metaid below L3V2, the id from L3V2
     on.
@@ -2955,6 +2939,38 @@ def test_port_of_an_element_whose_id_needs_l3v2_validates(
 
     port_id, reference, target = _L3V2_ID_PORTS[element][version - 1]
     assert _ports(doc.getModel()) == {port_id: (reference, target)}
+    assert [r.getMessage() for r in caplog.records if "port of" in r.getMessage()] == []
+    result = validate_doc(doc, options=ValidationOptions(units_consistency=False))
+    assert [error.getErrorId() for error in result.errors] == []
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_port_of_a_key_value_pair_names_it_by_its_id(
+    version: int, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test that a port names a key-value pair by `comp:idRef` at L3V1 and L3V2.
+
+    libsbml before 5.22.0 wrote the `fbc:id` of a key-value pair into an L3V1
+    document without reading it back, so a port which named the pair by it
+    resolved to nothing and the document failed with libsbml 1020702, and a
+    port named it by its metaid there. libsbml 5.22.0 reads the id back, so
+    the pair needs no metaid for its port.
+    """
+    model = _l3v2_id_port_model(
+        f"port_on_a_key_value_pair_l3v{version}", "KeyValuePair", None
+    )
+    sbml_path = tmp_path / f"{model.sid}.xml"
+    with caplog.at_level(logging.ERROR, logger="sbmlutils.factory"):
+        create_model(
+            model=model,
+            filepath=sbml_path,
+            sbml_level=3,
+            sbml_version=version,
+            validate=False,
+        )
+    doc = read_sbml(sbml_path)
+
+    assert _ports(doc.getModel()) == {"kvp1_port": ("idRef", "kvp1")}
     assert [r.getMessage() for r in caplog.records if "port of" in r.getMessage()] == []
     result = validate_doc(doc, options=ValidationOptions(units_consistency=False))
     assert [error.getErrorId() for error in result.errors] == []
