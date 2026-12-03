@@ -848,11 +848,40 @@ def test_snapshot_compares_every_attribute(sbml_path: Path) -> None:
 #: the core namespace of an element, which names the level and version
 _CORE_NAMESPACE = re.compile(r"http://www\.sbml\.org/sbml/level\d+/version\d+/core")
 
+#: the `id` or `name` of a package element written as an attribute of its
+#: package, e.g. `fbc:id`, which libsbml writes as the core `id` of SBML L3V2
+#: since 5.22.0, after the other core attributes (sbmlteam/libsbml#518)
+_PACKAGE_ID_OR_NAME = re.compile(r"(?:fbc|comp|distrib):(id|name)")
+
+#: a start tag with its attributes
+_TAG = re.compile(r"<([^\s>/!?]+)((?:\s+[^\s=]+=\"[^\"]*\")*)(\s*/?)>")
+
+
+def _canonical_tags(sbml: str) -> str:
+    """Write every start tag of SBML with the package prefix of `id` and `name` dropped and its attributes sorted.
+
+    Args:
+        sbml: the SBML of an element
+
+    Returns:
+        the SBML, in which `<fbc:geneProduct fbc:id="g" metaid="m">` and
+        `<fbc:geneProduct metaid="m" id="g">` are the same text
+    """
+
+    def canonical(match: re.Match[str]) -> str:
+        attributes = sorted(
+            f'{_PACKAGE_ID_OR_NAME.sub(r"\1", name)}="{value}"'
+            for name, value in _ATTRIBUTE.findall(match.group(2))
+        )
+        return f"<{' '.join([match.group(1), *attributes])}{match.group(3)}>"
+
+    return _TAG.sub(canonical, sbml)
+
 
 def _package_content(doc: libsbml.SBMLDocument) -> Counter[str]:
     """Get the package content of a document as the SBML libsbml writes for it.
 
-    This is independent of `snapshot`, which compares a document at L3V2 only, so it can measure a conversion to L3V2. The core namespace an element declares names the level and version of the document and is no content, so it is blanked.
+    This is independent of `snapshot`, which compares a document at L3V2 only, so it can measure a conversion to L3V2. The core namespace an element declares names the level and version of the document and is no content, so it is blanked, and so is the prefix of the `id` and `name` of a package element: an L3V1 document carries them as attributes of the package, `fbc:id`, and libsbml writes them as the core `id` and `name` of SBML L3V2, which they are there, in another place among the attributes, which are therefore compared in a canonical order.
 
     Args:
         doc: a document, which the caller holds
@@ -863,7 +892,8 @@ def _package_content(doc: libsbml.SBMLDocument) -> Counter[str]:
     content: Counter[str] = Counter()
     for element in all_elements(doc):
         if element.getPackageName() in PACKAGES:
-            content[_CORE_NAMESPACE.sub("core", element.toSBML())] += 1
+            sbml = _CORE_NAMESPACE.sub("core", element.toSBML())
+            content[_canonical_tags(sbml)] += 1
             continue
         match = _START_TAG.match(element.toSBML())
         assert match is not None, element.toSBML()[:200]
@@ -1651,9 +1681,8 @@ _KEY_ATTRIBUTE = re.compile(r"<keyValuePair[^>]*\skey=\"([^\"]*)\"")
 def _written_keys(sbml_path: Path) -> set[str]:
     """Get the key of every key-value pair of an SBML file, from its text.
 
-    The keys are read from the file rather than through libsbml, which does
-    not read back the pairs of a reactant or a product, see
-    `test_libsbml_reads_the_key_value_pairs_of_a_modifier_only`.
+    The keys are read from the file rather than through libsbml, so that what
+    is written is checked apart from what libsbml reads back.
 
     Args:
         sbml_path: path of the SBML file
@@ -1671,102 +1700,34 @@ def test_roundtrip_preserves_key_value_pairs_of_a_species_reference(
 
     `EquationPart.keyValuePairs` was declared and never written, so a reactant,
     product or modifier lost its pairs on the way into SBML. All three are
-    written now, which the file of the fixture shows; of the three libsbml
-    reads only the one of the modifier back, so that is the one whose round
-    trip can be compared, and the census of the document read is what says so.
+    written, which the file of the fixture shows, and all three are read back
+    and compared. libsbml before 5.22.0 read only the pairs of the modifier
+    back (sbmlteam/libsbml#493).
     """
     sbml_path = _source_path(_speciesref_kvp_model, tmp_path)
     assert _written_keys(sbml_path) == {"reactant-key", "product-key", "modifier-key"}
 
     doc_in, doc_out = roundtrip_document(sbml_path, tmp_path)
-    assert _expected_constructs(comparable_document(doc_in))["fbc.keyValuePair"] == 1, (
-        "libsbml reads the key-value pairs of the modifier only, see "
-        "`test_libsbml_reads_the_key_value_pairs_of_a_modifier_only`; a count "
-        "of 3 means the defect is fixed, so compare all three pairs here and "
-        "drop the test of the defect"
-    )
+    assert _expected_constructs(comparable_document(doc_in))["fbc.keyValuePair"] == 3
 
     diffs = [d for d in structural_diff(doc_in, doc_out) if d.package == "fbc"]
 
     assert [str(d) for d in diffs] == []
-    modifier: libsbml.ModifierSpeciesReference = (
-        doc_out.getModel().getReaction("R1").getModifier(0)
-    )
-    plugin: libsbml.FbcSBasePlugin = modifier.getPlugin("fbc")
-    pair: libsbml.KeyValuePair = plugin.getKeyValuePair(0)
-    assert (pair.getKey(), pair.getValue()) == ("modifier-key", "49")
-
-
-def test_libsbml_reads_the_key_value_pairs_of_a_modifier_only(tmp_path: Path) -> None:
-    """Test the libsbml defect which hides the key-value pairs of a reactant or product.
-
-    libsbml 5.21.2 writes the `listOfKeyValuePairs` annotation of fbc version 3
-    on a `speciesReference` and never reads it back; on a
-    `modifierSpeciesReference` it reads it as it should. The pairs are in the
-    file either way, which `_written_keys` shows, so nothing is lost on the way
-    out; they are lost on the way back in, inside libsbml, before any code of
-    this package sees them. This is why the round trip of a reactant or product
-    pair cannot be compared and why `structural_diff` reports nothing for it:
-    the comparison sees what libsbml reads, see the docstring of
-    `tests/structural.py`.
-
-    The document is built with libsbml alone, so that the defect is pinned
-    where it lives rather than through the factory.
-    """
-    doc: libsbml.SBMLDocument = libsbml.SBMLDocument(
-        libsbml.SBMLNamespaces(3, 2, "fbc", 3)
-    )
-    doc.setPackageRequired("fbc", False)
-    model: libsbml.Model = doc.createModel()
-    model.setId("libsbml_key_value_pairs")
-    model_fbc: libsbml.FbcModelPlugin = model.getPlugin("fbc")
-    model_fbc.setStrict(False)
-    compartment: libsbml.Compartment = model.createCompartment()
-    compartment.setId("c")
-    compartment.setConstant(True)
-    for sid in ("A", "M"):
-        species: libsbml.Species = model.createSpecies()
-        species.setId(sid)
-        species.setCompartment("c")
-        species.setConstant(False)
-        species.setBoundaryCondition(False)
-        species.setHasOnlySubstanceUnits(False)
-    reaction: libsbml.Reaction = model.createReaction()
-    reaction.setId("R1")
-    reaction.setReversible(False)
-    reactant: libsbml.SpeciesReference = reaction.createReactant()
-    reactant.setSpecies("A")
-    reactant.setStoichiometry(1.0)
-    reactant.setConstant(True)
-    modifier: libsbml.ModifierSpeciesReference = reaction.createModifier()
-    modifier.setSpecies("M")
-    for sref, key in ((reactant, "reactant-key"), (modifier, "modifier-key")):
-        plugin: libsbml.FbcSBasePlugin = sref.getPlugin("fbc")
-        pairs: libsbml.ListOfKeyValuePairs = plugin.getListOfKeyValuePairs()
-        pairs.setXmlns("http://sbml.org/fbc/keyvaluepair")
-        pair: libsbml.KeyValuePair = pairs.createKeyValuePair()
-        assert pair.setKey(key) == libsbml.LIBSBML_OPERATION_SUCCESS
-        assert pair.setValue("1") == libsbml.LIBSBML_OPERATION_SUCCESS
-
-    sbml_path = tmp_path / "libsbml_key_value_pairs.xml"
-    assert libsbml.writeSBMLToFile(doc, str(sbml_path))
-    assert _written_keys(sbml_path) == {"reactant-key", "modifier-key"}
-
-    doc_again: libsbml.SBMLDocument = libsbml.readSBMLFromFile(str(sbml_path))
-    reaction_again: libsbml.Reaction = doc_again.getModel().getReaction("R1")
-    reactant_plugin: libsbml.FbcSBasePlugin = reaction_again.getReactant(0).getPlugin(
-        "fbc"
-    )
-    modifier_plugin: libsbml.FbcSBasePlugin = reaction_again.getModifier(0).getPlugin(
-        "fbc"
-    )
-    assert reactant_plugin.getNumKeyValuePairs() == 0, (
-        "libsbml reads the key-value pairs of a species reference now, so the "
-        "defect this test pins is fixed: delete this test and compare all "
-        "three pairs in "
-        "`test_roundtrip_preserves_key_value_pairs_of_a_species_reference`"
-    )
-    assert modifier_plugin.getNumKeyValuePairs() == 1
+    reaction: libsbml.Reaction = doc_out.getModel().getReaction("R1")
+    pairs = {
+        (pair.getKey(), pair.getValue())
+        for sref in (
+            reaction.getReactant(0),
+            reaction.getProduct(0),
+            reaction.getModifier(0),
+        )
+        for pair in sref.getPlugin("fbc").getListOfKeyValuePairs()
+    }
+    assert pairs == {
+        ("reactant-key", "47"),
+        ("product-key", "48"),
+        ("modifier-key", "49"),
+    }
 
 
 #: every fbc fixture of the repository whose content round trips unchanged,

@@ -1721,25 +1721,19 @@ def test_reaction_reactant_keeps_name_notes_and_annotations() -> None:
     assert "P35557" in reactant.getCVTerm(0).getResourceURI(0)
 
 
-def test_reaction_speciesref_name_with_space_is_rejected_by_libsbml(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test that a space-containing species reference name is silently dropped by libsbml.
+def test_reaction_speciesref_name_with_space(caplog: pytest.LogCaptureFixture) -> None:
+    """Test that a species reference keeps a name which is no SId.
 
-    `libsbml.SimpleSpeciesReference.setName` (5.21.1) erroneously applies SId
-    syntax validation to `name`, which SBML defines as a plain `string`, so
-    any name that is not a valid SId, such as one containing a space, is
-    rejected with rc=-4 and never set. This is a libsbml defect, not a bug in
-    this package (see `_SpeciesReference._set_name`), but it must be
-    surfaced as a warning rather than fail completely silently, and this
-    pins that behaviour with a test rather than leaving it to be
-    rediscovered by surprise.
+    `name` is a plain `string` in SBML, but `SimpleSpeciesReference.setName`
+    of libsbml before 5.22.0 applied the SId syntax to it and refused a name
+    with a space (sbmlteam/libsbml#490), so the name of a modifier was lost
+    with a warning. libsbml 5.22.0 sets it as it sets the name of a species.
     """
     import logging
 
     _doc, model = _reaction_test_model()
     equation = ReactionEquation(
-        reactants=[EquationPart(species="A")],
+        reactants=[EquationPart(species="A", name="a reactant name")],
         products=[EquationPart(species="B")],
         modifiers=[EquationPart(species="M", name="a modifier name")],
     )
@@ -1747,11 +1741,10 @@ def test_reaction_speciesref_name_with_space_is_rejected_by_libsbml(
     with caplog.at_level(logging.WARNING, logger="sbmlutils.factory"):
         reaction.create_sbml(model)
 
-    modifier: libsbml.ModifierSpeciesReference = model.getReaction("r1").getModifier(0)
-    assert modifier.getName() == ""
-    assert "could not be set" in caplog.text, (
-        "the rejected name should be logged, not silently dropped"
-    )
+    libsbml_reaction: libsbml.Reaction = model.getReaction("r1")
+    assert libsbml_reaction.getReactant(0).getName() == "a reactant name"
+    assert libsbml_reaction.getModifier(0).getName() == "a modifier name"
+    assert "could not be set" not in caplog.text
 
 
 # ---------------------------------------------------------------------------
@@ -3060,18 +3053,18 @@ def test_sbo_term_of_a_species_reference_is_normalized(
 
 
 @pytest.mark.parametrize("sbml_version", [1, 2])
-def test_the_core_id_of_a_comp_reference_is_reported_at_every_version(
+def test_the_core_id_of_a_comp_reference_is_written_at_l3v2(
     sbml_version: int, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Test what a replaced element says about the id and name it cannot write.
+    """Test that the id and name of a replaced element are written at L3V2 only.
 
-    libsbml 5.21.2 writes the core `id` and `name` of a
-    `<comp:replacedElement>`, a `<comp:replacedBy>` and a nested
-    `<comp:sBaseRef>` into no document: measured, `setIdAttribute` and
-    `setName` answer `LIBSBML_UNEXPECTED_ATTRIBUTE` below SBML L3V2 and
-    success at L3V2, and the written document carries neither attribute at
-    either version. So the SBML version is no remedy for it, and the report
-    says what is true of every version rather than advising one.
+    The core `id` and `name` of a `<comp:replacedElement>`, a
+    `<comp:replacedBy>` and a nested `<comp:sBaseRef>` are the generic
+    attributes of SBML L3V2. libsbml answers both setters with
+    `LIBSBML_UNEXPECTED_ATTRIBUTE` below L3V2, so they are reported as every
+    attribute of a later version, with the advice to write L3V2; at L3V2 both
+    are written and read back. libsbml before 5.22.0 wrote neither at any
+    version (sbmlteam/libsbml#494).
     """
     model = Model(
         sid="replaced_element_id",
@@ -3115,31 +3108,36 @@ def test_the_core_id_of_a_comp_reference_is_reported_at_every_version(
         )
 
     messages = _records(caplog, logging.WARNING)
-    for attribute in ("id", "name"):
-        reports = [
-            m for m in messages if "<replacedElement>" in m and f"'{attribute}'" in m
-        ]
-        assert len(reports) == 1, (attribute, messages)
-        assert "libsbml writes no core id or name" in reports[0], reports[0]
-        assert "Write SBML Level 3 Version 2" not in reports[0], reports[0]
-
-    # neither attribute is in the document, at either version
     doc: libsbml.SBMLDocument = read_sbml(source=sbml_path, validate=False)
     parameter: libsbml.Parameter = doc.getModel().getParameter("k")
     replaced: libsbml.ReplacedElement = parameter.getPlugin("comp").getReplacedElement(
         0
     )
-    assert not replaced.isSetIdAttribute()
-    assert not replaced.isSetName()
+    for attribute in ("id", "name"):
+        reports = [
+            m for m in messages if "<replacedElement>" in m and f"'{attribute}'" in m
+        ]
+        if sbml_version == 1:
+            assert len(reports) == 1, (attribute, messages)
+            assert "Write SBML Level 3 Version 2" in reports[0], reports[0]
+        else:
+            assert reports == [], (attribute, messages)
+
+    if sbml_version == 1:
+        assert not replaced.isSetIdAttribute()
+        assert not replaced.isSetName()
+    else:
+        assert replaced.getIdAttribute() == "k_RE"
+        assert replaced.getName() == "the replacement of k"
     del doc
 
 
 def test_a_comp_reference_takes_no_id(tmp_path: Path) -> None:
-    """Test that a replacement can be written without an id, which is not written.
+    """Test that a replacement can be written without an id.
 
     `ReplacedElement`, `ReplacedBy` and `SbaseRef` took `sid` as a required
     first positional argument, so every author of a comp model had to invent
-    an id which libsbml then wrote into no document, see the test above. The
+    an id, which only an SBML L3V2 document carries, see the test above. The
     id is optional on all three.
     """
     model = Model(

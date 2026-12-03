@@ -243,6 +243,11 @@ class UncertParameter(_UncertChild):
 
     _types: ClassVar[frozenset[int]] = frozenset(
         {
+            # the spelling of the specification, `coefficientOfVariation`,
+            # which libsbml reads and writes since 5.22.0, and the misspelling
+            # `coeffientOfVariation` libsbml wrote before, which a document
+            # written then carries and which is written back as it was read
+            libsbml.DISTRIB_UNCERTTYPE_COEFFICIENTOFVARIATION,
             libsbml.DISTRIB_UNCERTTYPE_COEFFIENTOFVARIATION,
             libsbml.DISTRIB_UNCERTTYPE_DISTRIBUTION,
             libsbml.DISTRIB_UNCERTTYPE_EXTERNALPARAMETER,

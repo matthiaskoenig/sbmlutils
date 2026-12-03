@@ -739,7 +739,7 @@ class InitialAssignment(Value):
     _hint_name: ClassVar[bool] = False
     _hint_sbo_term: ClassVar[bool] = False
 
-    #: `libsbml.Model.getElementBySId` does not answer with an initial
+    #: the comp validator of libsbml rejects a `comp:idRef` to an initial
     #: assignment, see `Sbase._port_reference`
     _port_reference: ClassVar[Literal["idRef", "unitRef", "metaIdRef"]] = "metaIdRef"
 
@@ -841,7 +841,7 @@ class RuleWithVariable(ValueWithUnit, Generic[_VariableRuleT]):  # noqa: UP046
     _hint_name: ClassVar[bool] = False
     _hint_sbo_term: ClassVar[bool] = False
 
-    #: `libsbml.Model.getElementBySId` does not answer with a rule, see
+    #: the comp validator of libsbml rejects a `comp:idRef` to a rule, see
     #: `Sbase._port_reference`
     _port_reference: ClassVar[Literal["idRef", "unitRef", "metaIdRef"]] = "metaIdRef"
 
@@ -990,7 +990,7 @@ class AlgebraicRule(ValueWithUnit):
     A `<comp:port>` names a rule by its metaid, see `Sbase._port_reference`.
     """
 
-    #: `libsbml.Model.getElementBySId` does not answer with a rule, see
+    #: the comp validator of libsbml rejects a `comp:idRef` to a rule, see
     #: `Sbase._port_reference`
     _port_reference: ClassVar[Literal["idRef", "unitRef", "metaIdRef"]] = "metaIdRef"
 
@@ -1263,40 +1263,6 @@ class _SpeciesReference(Sbase):
                 # every level and version
                 sbase.setStoichiometry(part.stoichiometry)
 
-    def _set_name(self, sbase: Any, name: str) -> None:
-        """Set the name, which libsbml rejects on a species reference with a space.
-
-        `SimpleSpeciesReference::setName` (libsbml 5.21.1) erroneously
-        applies SId syntax validation to `name`, which SBML L3 defines as a
-        plain `string`, not an `SId`; `Species.setName`/`Reaction.setName` do
-        not do this. Verified live: `SpeciesReference.setName('reactant
-        name')` returns rc=-4 (LIBSBML_INVALID_ATTRIBUTE_VALUE) and leaves
-        `getName()` empty, while `SpeciesReference.setName('reactantname')`
-        (no space) returns rc=0 and is set. This is a libsbml defect specific
-        to `SimpleSpeciesReference` (the base of both `SpeciesReference` and
-        `ModifierSpeciesReference`), and there is nothing correct to do about
-        it here short of mangling the name, which this deliberately does not
-        do. Logged as a warning rather than routed through `check()` (which
-        always logs at error level): the name is unfixable from the caller's
-        side, and any name containing a space, one of the most common cases,
-        would otherwise log as an error on every single reaction.
-
-        Args:
-            sbase: the libsbml species reference created for the part
-            name: the name to set
-        """
-        rc = sbase.setName(name)
-        if rc != libsbml.LIBSBML_OPERATION_SUCCESS:
-            logger.warning(
-                "Name '%s' could not be set on species reference for species "
-                "'%s': rejected by libsbml with code %s (a known "
-                "SimpleSpeciesReference.setName defect which applies SId "
-                "syntax validation to the string-typed 'name' attribute).",
-                name,
-                self.part.species,
-                rc,
-            )
-
 
 class Reaction(Sbase):
     """Reaction.
@@ -1542,9 +1508,9 @@ class EventAssignment(Value):
     _hint_name: ClassVar[bool] = False
     _hint_sbo_term: ClassVar[bool] = False
 
-    #: `libsbml.Model.getElementBySId`, which comp resolves a `comp:idRef`
-    #: with, does not answer with an event assignment, so a port names one by
-    #: its metaid, see `Sbase._port_reference`
+    #: the comp validator of libsbml rejects a `comp:idRef` to an event
+    #: assignment, so a port names one by its metaid, see
+    #: `Sbase._port_reference`
     _port_reference: ClassVar[Literal["idRef", "unitRef", "metaIdRef"]] = "metaIdRef"
 
     def __init__(

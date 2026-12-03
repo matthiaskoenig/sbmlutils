@@ -177,7 +177,7 @@ def uncertainty() -> libsbml.SBMLDocument:
     uncertainty.setName("UncertParameter example")
     for k, parameter_type in enumerate(
         [
-            libsbml.DISTRIB_UNCERTTYPE_COEFFIENTOFVARIATION,
+            libsbml.DISTRIB_UNCERTTYPE_COEFFICIENTOFVARIATION,
             libsbml.DISTRIB_UNCERTTYPE_KURTOSIS,
             libsbml.DISTRIB_UNCERTTYPE_MEAN,
             libsbml.DISTRIB_UNCERTTYPE_MEDIAN,
