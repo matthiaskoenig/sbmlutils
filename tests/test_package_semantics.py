@@ -299,25 +299,14 @@ def judgement(result: CaseResult) -> tuple[str, str]:
 #: the flat model, none is a limitation of the flattening: no comp case of the
 #: suite fails to flatten.
 COMP_NOT_JUDGEABLE: dict[str, str] = {
-    "01142": (
-        "does not simulate: roadrunner supports neither the algebraic rule nor "
-        "the delay of the flat model"
-    ),
+    "01142": "does not simulate: roadrunner supports no delay",
     "01148": (
         "does not simulate: CVODE does not reach the end of the timecourse "
         "within its 20000 internal steps"
     ),
     "01173": "does not simulate: roadrunner supports no delay",
-    "01174": (
-        "does not simulate: roadrunner supports neither the algebraic rule nor "
-        "the delay of the flat model"
-    ),
+    "01174": "does not simulate: roadrunner supports no delay",
     "01176": "does not simulate: roadrunner supports no delay",
-    "01350": "does not simulate: roadrunner supports no algebraic rule",
-    "01359": "does not simulate: roadrunner supports no algebraic rule",
-    "01368": "does not simulate: roadrunner supports no algebraic rule",
-    "01377": "does not simulate: roadrunner supports no algebraic rule",
-    "01386": "does not simulate: roadrunner supports no algebraic rule",
 }
 
 #: the comp cases whose original flattens and simulates and whose round trip
@@ -329,7 +318,7 @@ COMP_DEFECTS: dict[str, str] = {}
 
 #: the comp cases the default run judges, which the whole sweep behind the
 #: `sbml_testsuite` marker judges again. Together with `COMP_ICG_BODY` they
-#: carry every comp construct of the corpus but one, see
+#: carry every comp construct of the corpus, see
 #: `test_the_default_comp_subset_covers_every_judgeable_construct`.
 COMP_SUBSET: list[str] = [
     "01127",  # an initial assignment in a model definition
@@ -338,14 +327,9 @@ COMP_SUBSET: list[str] = [
     "01159",  # a local parameter in a model definition
     "01165",  # an external model definition, at L3V2
     "01169",  # deletions, and most of the core content of a model definition
+    "01350",  # an algebraic rule in a model definition
     "01378",  # a modifier species reference in a model definition
 ]
-
-#: the one comp construct of the corpus which no case in the default run
-#: carries: every case with an algebraic rule in a model definition is class
-#: (b), roadrunner cannot simulate the flat model, so none of them can be part
-#: of a subset which is judged
-COMP_UNJUDGEABLE_CONSTRUCT: str = "comp.modelDefinition.algebraicRule"
 
 
 def _comp_constructs(sbml_path: Path) -> set[str]:
@@ -384,7 +368,7 @@ def test_the_comp_cases_and_their_classes_are_found() -> None:
 def test_the_default_comp_subset_covers_every_judgeable_construct() -> None:
     """Test that the cases of the default run carry every comp construct of the sweep.
 
-    The whole sweep takes about 110 s against the 1.3 s of the structural sweep over the same cases, so it runs behind the `sbml_testsuite` marker and the default run judges `COMP_SUBSET` and `COMP_ICG_BODY`. That is only representative as long as those carry every comp construct the other cases have. The single exception is `COMP_UNJUDGEABLE_CONSTRUCT`: an algebraic rule in a model definition, which only class (b) cases have, since roadrunner cannot simulate a flat model with one.
+    The whole sweep takes about 110 s against the 1.3 s of the structural sweep over the same cases, so it runs behind the `sbml_testsuite` marker and the default run judges `COMP_SUBSET` and `COMP_ICG_BODY`. That is only representative as long as those carry every comp construct the other cases have.
     """
     covered: set[str] = _comp_constructs(COMP_ICG_BODY)
     for case in COMP_SUBSET:
@@ -393,7 +377,7 @@ def test_the_default_comp_subset_covers_every_judgeable_construct() -> None:
     for sbml_path in COMP_CASES:
         swept |= _comp_constructs(sbml_path)
 
-    assert swept - covered == {COMP_UNJUDGEABLE_CONSTRUCT}
+    assert swept - covered == set()
 
 
 @requires_roadrunner

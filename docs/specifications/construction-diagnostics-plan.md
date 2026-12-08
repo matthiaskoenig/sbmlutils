@@ -22,7 +22,7 @@ Implemented steps 1-6 with permissive defaults and opt-in strict construction.
 - Offline suite: 1,801 passed, 44 skipped, 1,819 deselected (48.33 seconds).
   Live network, slow, and SBML test-suite sweeps were excluded.
 - Factory/validation suite: 399 passed on both the primary environment and
-  Python 3.12 with minimum dependencies using current source.
+  Python 3.14 with minimum dependencies using current source.
 - After the broad run, the final annotation preservation test brought the new
   regression file to 10 passing tests.
 - Ruff lint and formatting, ty type checking, documentation build, and diff

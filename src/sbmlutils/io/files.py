@@ -41,7 +41,7 @@ def is_file(source: Path | str) -> bool:
     """
     try:
         return Path(source).is_file()
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return False
 
 
@@ -59,7 +59,7 @@ def is_dir(source: Path | str) -> bool:
     """
     try:
         return Path(source).is_dir()
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return False
 
 

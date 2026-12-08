@@ -291,7 +291,7 @@ def annotate_sbml(
 
 
 def annotate_sbml_doc(
-    doc: libsbml.SBMLDocument, external_annotations: list["ExternalAnnotation"]
+    doc: libsbml.SBMLDocument, external_annotations: list[ExternalAnnotation]
 ) -> libsbml.SBMLDocument:
     """Annotates given SBML document using the annotations file.
 
@@ -674,7 +674,7 @@ class ModelAnnotator:
     # --- File IO ---
 
     @staticmethod
-    def read_annotations_df(file_path: Path, file_format: str = "*") -> "pd.DataFrame":
+    def read_annotations_df(file_path: Path, file_format: str = "*") -> "pd.DataFrame":  # noqa: UP037
         """Read annotations from given file into DataFrame.
 
         Supports "xlsx", "tsv", "csv", "json", "*"

@@ -43,14 +43,17 @@ def tiny_simulation(output_dir: Path) -> Figure:
     sbml_path = tiny.create(output_dir=output_dir).sbml_path
 
     r = roadrunner.RoadRunner(str(sbml_path))
+    model = r.model
+    if model is None:
+        raise ValueError(f"roadrunner loaded no model from '{sbml_path}'")
     r.timeCourseSelections = [
         "time",
-        *r.model.getBoundarySpeciesIds(),
-        *r.model.getFloatingSpeciesIds(),
-        *r.model.getReactionIds(),
-        *r.model.getGlobalParameterIds(),
+        *model.getBoundarySpeciesIds(),
+        *model.getFloatingSpeciesIds(),
+        *model.getReactionIds(),
+        *model.getGlobalParameterIds(),
     ]
-    r.timeCourseSelections += [f"[{key}]" for key in r.model.getFloatingSpeciesIds()]
+    r.timeCourseSelections += [f"[{key}]" for key in model.getFloatingSpeciesIds()]
     s = r.simulate(0, 400, steps=400)
     df = pd.DataFrame(s, columns=s.colnames)
 

@@ -8,21 +8,18 @@ from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 from urllib.parse import quote
 
 import libsbml
-from rich.console import Group
+from rich.console import Console, Group
 from rich.markup import escape
 from rich.padding import Padding
 from rich.style import Style
+from rich.table import Table
 from rich.text import Text
 
 from sbmlutils.console import console as package_console
-
-if TYPE_CHECKING:
-    from rich.console import Console
-    from rich.table import Table
 
 logger = logging.getLogger(__name__)
 
@@ -242,15 +239,14 @@ def check(value: int | None, message: str) -> bool:
     if value is None:
         logger.error("Error: LibSBML returned a null value trying to <%s>.", message)
         valid = False
-    elif isinstance(value, int):
-        if value != libsbml.LIBSBML_OPERATION_SUCCESS:
-            logger.error("Error encountered trying to '%s'.", message)
-            logger.error(
-                "LibSBML returned error code %s: %s",
-                value,
-                libsbml.OperationReturnValue_toString(value).strip(),
-            )
-            valid = False
+    elif isinstance(value, int) and value != libsbml.LIBSBML_OPERATION_SUCCESS:
+        logger.error("Error encountered trying to '%s'.", message)
+        logger.error(
+            "LibSBML returned error code %s: %s",
+            value,
+            libsbml.OperationReturnValue_toString(value).strip(),
+        )
+        valid = False
 
     if not valid:
         record_construction_diagnostic(
@@ -356,7 +352,7 @@ class ValidationOptions:
     comp_flat_model: bool = True
 
     @classmethod
-    def fast(cls, *, log_errors: bool = True) -> "ValidationOptions":
+    def fast(cls, *, log_errors: bool = True) -> ValidationOptions:
         """Check structure and identifiers without expensive unit analysis.
 
         Use the default options for comprehensive validation before sharing
@@ -388,7 +384,7 @@ class SBMLErrorInfo:
     package: str
 
     @staticmethod
-    def from_error(error: libsbml.SBMLError) -> "SBMLErrorInfo":
+    def from_error(error: libsbml.SBMLError) -> SBMLErrorInfo:
         """Take a snapshot of a libsbml error."""
         return SBMLErrorInfo(
             error_id=error.getErrorId(),
@@ -542,7 +538,7 @@ class ValidationResult:
         return self.error_count + self.warning_count
 
     @staticmethod
-    def from_results(results: Iterable["ValidationResult"]) -> "ValidationResult":
+    def from_results(results: Iterable[ValidationResult]) -> ValidationResult:
         """Parse from ValidationResult."""
         errors = []
         warnings = []
@@ -552,7 +548,7 @@ class ValidationResult:
         return ValidationResult(errors=errors, warnings=warnings)
 
     def show(
-        self, max_per_error: int | None = None, console: "Console | None" = None
+        self, max_per_error: int | None = None, console: Console | None = None
     ) -> None:
         """Print the errors and warnings, colored by their severity.
 
@@ -599,7 +595,7 @@ class ValidationResult:
         """
         self.show(max_per_error=max_per_error)
 
-    def groups(self) -> list["ValidationGroup"]:
+    def groups(self) -> list[ValidationGroup]:
         """Group the findings by error id, the most severe and frequent first.
 
         Returns:
@@ -641,7 +637,7 @@ class ValidationResult:
             f"warnings={self.warning_count})"
         )
 
-    def __rich__(self) -> "Table":
+    def __rich__(self) -> Table:
         """Render the findings grouped by error id as a rich table.
 
         `console.print(result)` gives an overview of a validation, also of a
@@ -652,7 +648,7 @@ class ValidationResult:
         """
         return self.table()
 
-    def table(self, title: bool = True) -> "Table":
+    def table(self, title: bool = True) -> Table:
         """Get the findings grouped by error id as a rich table.
 
         Args:
@@ -661,8 +657,6 @@ class ValidationResult:
         Returns:
             the table, with a row per error id, see `groups`
         """
-        from rich.table import Table
-
         if self.is_perfect():
             title_text = "[green]valid[/green], no errors or warnings"
         else:
