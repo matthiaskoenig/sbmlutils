@@ -242,15 +242,14 @@ def check(value: int | None, message: str) -> bool:
     if value is None:
         logger.error("Error: LibSBML returned a null value trying to <%s>.", message)
         valid = False
-    elif isinstance(value, int):
-        if value != libsbml.LIBSBML_OPERATION_SUCCESS:
-            logger.error("Error encountered trying to '%s'.", message)
-            logger.error(
-                "LibSBML returned error code %s: %s",
-                value,
-                libsbml.OperationReturnValue_toString(value).strip(),
-            )
-            valid = False
+    elif isinstance(value, int) and value != libsbml.LIBSBML_OPERATION_SUCCESS:
+        logger.error("Error encountered trying to '%s'.", message)
+        logger.error(
+            "LibSBML returned error code %s: %s",
+            value,
+            libsbml.OperationReturnValue_toString(value).strip(),
+        )
+        valid = False
 
     if not valid:
         record_construction_diagnostic(

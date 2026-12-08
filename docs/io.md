@@ -115,13 +115,13 @@ The round trip is tested on the semantic cases of the [SBML test suite](https://
 
 | Outcome | Cases |
 | --- | --- |
-| the round trip simulates like the original | 1465 |
+| the round trip simulates like the original | 1569 |
 | the round trip simulates differently: the file an external model definition references is not next to the round trip | 10 |
 | the round trip simulates differently: an id shadows a MathML constant | 7 |
-| roadrunner does not simulate the original: algebraic rules (108), delay equations (49), fbc (34), solver failures (3) | 194 |
-| the original is not deterministic: events with the same or no priority fire at once, in random order | 14 |
+| roadrunner does not simulate the original: delay equations (52), fbc (34), solver failures (3) | 89 |
+| the original is not deterministic: events with the same or no priority fire at once, in random order | 15 |
 
-So 1465 of the 1482 cases which can be compared round trip. Of those which use no package, 1362 of 1369 round trip, 99.5%; the other seven are the shadowed constants, see below. Of the comp cases, 103 of the 113 which can be compared round trip; the other ten reference a file which the comparison does not copy next to the document it writes. `scripts/roundtrip_report.py` runs this sweep, and `tests/test_roundtrip.py` lists every case which does not round trip yet with its reason.
+So 1569 of the 1586 cases which can be compared round trip. Of those which use no package, 1461 of 1468 round trip, 99.5%; the other seven are the shadowed constants, see below. Of the comp cases, 108 of the 118 which can be compared round trip; the other ten reference a file which the comparison does not copy next to the document it writes. `scripts/roundtrip_report.py` runs this sweep, and `tests/test_roundtrip.py` lists every case which does not round trip yet with its reason.
 
 ### The packages
 
@@ -131,7 +131,7 @@ Simulation and validation cannot check this: roadrunner refuses to simulate fbc,
 
 **Attribute by attribute.** The package content of the document read is compared with the package content of the document written, element by element and attribute by attribute, over 265 documents: the 157 SBML L3V2 test-suite cases which declare a package and 108 package files of `sbmlutils.resources`, among them `e_coli_core`, `Recon3D` and the whole-body model `icg_body`. Every construct of every package is preserved in every document which has it, with a single exception: the SBO terms of the `and` and `or` nodes of a gene product association, in two of the files, which the association string has no place for. The comparison reads both documents through libsbml, so what libsbml itself does not read back cannot show up in it, i.e. the key value pairs of a reactant or a product, see [Flux balance constraints](fbc.md#what-round-trips). The only differences accepted as equal are three normalizations which preserve the meaning: a nested group of the same operator in an association written back without the inner parentheses, a `<cn>` of integral value gaining `type="integer"`, and an annotation resource canonicalized to its compact identifiers.org URL.
 
-**By simulating the flattened model.** For comp, the original and the round trip are flattened with `flatten_sbml` and simulated. All 113 of the 123 comp test-suite cases which roadrunner can simulate at all agree, as does `icg_body` with its external model definition; the other ten have an algebraic rule, a delay or a system the solver does not integrate, before the round trip as well as after.
+**By simulating the flattened model.** For comp, the original and the round trip are flattened with `flatten_sbml` and simulated. All 118 of the 123 comp test-suite cases which roadrunner can simulate at all agree, as does `icg_body` with its external model definition; the other five have a delay or a system the solver does not integrate, before the round trip as well as after.
 
 **FBC analysis is separate.** The structural comparison checks that flux bounds, objectives, gene product associations and the other fbc constructs survive the round trip. The tests do not run a flux optimization solver. Applications that need to compare optimization results can read both documents directly with [COBRApy](https://cobrapy.readthedocs.io/).
 

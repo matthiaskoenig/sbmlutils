@@ -124,11 +124,13 @@ def _simulate(sbml_path: Path) -> Simulation:
         the selection names and the simulation data
     """
     rr = roadrunner.RoadRunner(str(sbml_path))
+    model = rr.model
+    assert model is not None
     rr.timeCourseSelections = [
         "time",
-        *rr.model.getFloatingSpeciesIds(),
-        *rr.model.getBoundarySpeciesIds(),
-        *rr.model.getGlobalParameterIds(),
+        *model.getFloatingSpeciesIds(),
+        *model.getBoundarySpeciesIds(),
+        *model.getGlobalParameterIds(),
     ]
     result = rr.simulate(0.0, T_END, T_STEPS)
     return list(result.colnames), np.array(result)
@@ -237,8 +239,8 @@ class Outcome(StrEnum):
     #: the original simulates, but the round trip raises or the round-tripped
     #: model simulates differently: a genuine round-trip failure
     FAILED = "failed"
-    #: roadrunner cannot simulate the original, e.g. an algebraic rule, so
-    #: there is nothing to compare against
+    #: roadrunner cannot simulate the original, e.g. a delay, so there is
+    #: nothing to compare against
     NOT_SIMULATABLE = "original does not simulate"
     #: the process crashed in native code, which is no evidence that the
     #: round trip is wrong
@@ -520,7 +522,8 @@ def sbml_case_idfn(sbml_path: Path) -> str:
 NONDETERMINISTIC: dict[str, str] = dict.fromkeys(
     [
         "00952", "00953", "00962", "00964", "00965", "00966", "01466",
-        "01588", "01590", "01591", "01599", "01605", "01626", "01627",
+        "01588", "01589", "01590", "01591", "01599", "01605", "01626",
+        "01627",
     ],
     "events with the same or no priority trigger at once, their order is random",
 )  # fmt: skip
@@ -1087,9 +1090,8 @@ def test_parse_algebraic_rule_without_id() -> None:
     whenever the source rule had no id of its own, which is the case for
     every one of the 109 l3v2 test-suite cases with an `<algebraicRule>`,
     raising `TypeError: AlgebraicRule.__init__() missing 1 required
-    positional argument: 'sid'` on every one of them. roadrunner cannot
-    simulate algebraic rules, so this only checks that parsing succeeds and
-    that no spurious id was invented.
+    positional argument: 'sid'` on every one of them. This checks that
+    parsing succeeds and that no spurious id was invented.
     """
     model = sbml_to_model(suite_case("00039"))
 

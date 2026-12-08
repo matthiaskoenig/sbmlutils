@@ -140,7 +140,7 @@ The suite is safe to run in parallel with pytest-xdist, which every tox environm
 pytest -m "not sbml_testsuite and not slow and not network"
 ```
 
-Python 3.15 tests the core package without the `examples` extra because libroadrunner does not yet publish CPython 3.15 wheels. Tests requiring simulation skip in that environment; Python 3.12 to 3.14 still install the extra and run them.
+Every environment installs the `examples` extra and runs the whole suite, python 3.15 included: libroadrunner 2.12.0 publishes abi3 wheels, which are built for CPython 3.10 and work on every newer interpreter.
 
 The `lowest` environment installs the oldest version of every dependency which the lower bounds in `pyproject.toml` allow (`uv_resolution = lowest-direct`, their own dependencies stay at the newest) on python 3.12 and runs the suite against it, so a lower bound is only ever raised or lowered together with a run of it. `pymetadata` requires newer releases of `rich` and `requests` than sbmlutils does, which would lift them above the bounds; `lowest-overrides.txt` therefore overrides `rich`, `requests` and `markdown-it-py` to exactly their bounds (through `UV_OVERRIDE`), and has to be kept equal to them. It runs locally only, as part of `tox run-parallel`.
 

@@ -39,9 +39,9 @@ dependencies = [
 	# which nobody touched; its `Omex` API is the one of 0.8
 	"pymetadata>=0.9.2",
 	"python-libsbml>=5.22.0",
-	"antimony>=3.1.3",
-	# the win_amd64 wheel of antimony 3.2.0 raises a C++ exception in loadAntimonyString
-	"antimony!=3.2.0; sys_platform == 'win32'",
+	# 3.2.1 fixed the crash when setting notes, which made the win_amd64 wheel of
+	# 3.2.0 raise a C++ exception in `loadAntimonyString`
+	"antimony>=3.3.0",
 	# data structures, units and output
 	"pint>=0.25.3",
 	"numpy>=2.2.2",
@@ -59,31 +59,34 @@ dependencies = [
 	# the CA bundle of requests, without the distrusted emSign root (GHSA-6q48-6c7w-9gw2)
 	"certifi>=2026.10.19",
 	# Shared Rust equation analysis and standalone source generation.
-	"sbmlsim-core>=0.36.0",
+	# 0.46.0 and newer require python 3.14, so python 3.12 and 3.13 resolve to
+	# 0.45.2, the newest release which supports them
+	"sbmlsim-core>=0.45.2",
 ]
 
 [project.optional-dependencies]
 # simulation and plotting; the package itself does neither, the examples do
 examples = [
-	"libroadrunner>=2.10.0",
+	# 2.12.0 simulates a flat model with an algebraic rule, which the comp
+	# semantics of the test suite rely on, and ships abi3 wheels, which work on
+	# every python from 3.10 on, python 3.15 included
+	"libroadrunner>=2.12.0",
 	"matplotlib>=3.11.1",
 	# the images of matplotlib, pillow 13.0.0 fixes the advisories of 12.3.0 (GHSA-332p-7hrc-92wf, GHSA-8g5g-8vmr-9782, GHSA-v9pv-5gc8-w2m6, GHSA-w889-685w-c8fh and others)
 	"pillow>=13.0.0",
 ]
 dev = [
 	"sbmlutils[examples]",
-	"bump-my-version>=1.5.1",
-	"ruff>=0.16.6",
-	"pre-commit>=4.6.2",
-	"ty>=0.0.109",
-	# 4.67.5 refuses its package staging directory when it was created under
-	# umask 002, tox-dev/tox#4357
-	"tox>=4.61.2,!=4.67.5",
-	"pytest>=9.1.1",
+	"bump-my-version>=1.8.7",
+	"ruff>=0.17.6",
+	"pre-commit>=4.7.0",
+	"ty>=1.3.0",
+	"tox>=4.67.21",
+	"pytest>=9.2.0",
 	"pytest-cov>=7.1.0",
 	"pytest-xdist>=3.8.0",
-	"zensical>=0.0.60",
-	"mkdocstrings-python>=2.0.8",
+	"zensical>=0.1.5",
+	"mkdocstrings-python>=2.0.11",
 ]
 
 
