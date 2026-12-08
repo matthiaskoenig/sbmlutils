@@ -4,7 +4,7 @@ This file provides guidance when working with code in this repository.
 
 ## Project
 
-`sbmlutils` is a python library for models in the Systems Biology Markup Language (SBML), built on libsbml: model creation from a python definition, annotation, validation, reports, converters and support for the `comp`, `fbc`, `distrib` and `layout` packages; the documentation also shows direct libSBML support for `groups`. Pure library, no CLI entry points. Requires python >= 3.12, packaged with hatchling (version is read from `src/sbmlutils/__init__.py`). Runtime dependencies are `python-libsbml` and `antimony` (SBML), `pymetadata` (annotations and COMBINE archives), `sbmlsim-core` (Rust ODE export), `pint`, `numpy`, `pandas`, `rich`, `lxml`, `jinja2`, `markdown-it-py`, `xmltodict`, `openpyxl`, `requests` and `certifi` (its CA bundle, at least 2026.10.19 for GHSA-6q48-6c7w-9gw2). The package neither simulates nor plots: `libroadrunner` and `matplotlib` are in the `examples` extra, which `dev` includes.
+`sbmlutils` is a python library for models in the Systems Biology Markup Language (SBML), built on libsbml: model creation from a python definition, annotation, validation, reports, converters and support for the `comp`, `fbc`, `distrib` and `layout` packages; the documentation also shows direct libSBML support for `groups`. Pure library, no CLI entry points. Requires python >= 3.14, packaged with hatchling (version is read from `src/sbmlutils/__init__.py`). Runtime dependencies are `python-libsbml` and `antimony` (SBML), `pymetadata` (annotations and COMBINE archives), `sbmlsim-core` (Rust ODE export), `pint`, `numpy`, `pandas`, `rich`, `lxml`, `jinja2`, `markdown-it-py`, `xmltodict`, `openpyxl`, `requests` and `certifi` (its CA bundle, at least 2026.10.19 for GHSA-6q48-6c7w-9gw2). The package neither simulates nor plots: `libroadrunner` and `matplotlib` are in the `examples` extra, which `dev` includes.
 
 ## Commands
 
@@ -18,9 +18,9 @@ uv lock                                       # after every change of a dependen
 pytest                                        # all tests
 pytest tests/test_factory.py                  # single file
 pytest tests/test_factory.py::test_model_units  # single test
-tox r -e py3.14                               # single tox env (py3.12-3.15 available)
+tox r -e py3.14                               # single tox env (py3.14, py3.15 available)
 tox r -e py3.14 -- tests/test_factory.py      # one file in that env, `--` passes through to pytest
-tox r -e lowest                               # the suite against the lower bounds of the dependencies, on python 3.12
+tox r -e lowest                               # the suite against the lower bounds of the dependencies, on python 3.14
 tox run-parallel                              # full matrix + ty + lowest, run before opening a pull request
 
 # lint / format / types

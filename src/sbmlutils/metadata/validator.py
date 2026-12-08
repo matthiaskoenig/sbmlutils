@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def validate_sbml_annotations(source: Path | str) -> "pd.DataFrame":
+def validate_sbml_annotations(source: Path | str) -> "pd.DataFrame":  # noqa: UP037
     """Validate annotations in a given SBML file.
 
     :param source: SBML to check

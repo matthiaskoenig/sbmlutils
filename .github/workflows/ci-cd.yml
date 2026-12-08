@@ -52,13 +52,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Test the newest stable Python on every platform and the minimum
-        # supported Python with the lowest direct dependency versions.
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python-version: ["3.14"]
+        # the oldest supported python, which is the newest stable one, on every
+        # platform, and the same python with the lowest direct dependency
+        # versions. Every job is listed: an `include` whose `os` and
+        # `python-version` match a combination of a matrix vector is merged into
+        # that combination instead of adding a job of its own
         include:
           - os: ubuntu-latest
-            python-version: "3.12"
+            python-version: "3.14"
+            tox-env: py3.14
+          - os: windows-latest
+            python-version: "3.14"
+            tox-env: py3.14
+          - os: macos-latest
+            python-version: "3.14"
+            tox-env: py3.14
+          - os: ubuntu-latest
+            python-version: "3.14"
             tox-env: lowest
 
     steps:
@@ -92,7 +102,7 @@ jobs:
       shell: bash
     - name: Test with tox
       env:
-        TOX_ENV: ${{ matrix.tox-env || format('py{0}', matrix.python-version) }}
+        TOX_ENV: ${{ matrix.tox-env }}
       # the tests run in parallel on every core of the runner; the `slow` tests
       # (many seconds each) run locally only, the later `-m` replaces the one of
       # tox.ini. The slowest tests are listed, so that new ones are noticed.

@@ -299,7 +299,7 @@ def test_interrupted_download_keeps_the_previous_file(
     """
 
     class _BrokenResponse:
-        def __enter__(self) -> "_BrokenResponse":
+        def __enter__(self) -> _BrokenResponse:
             return self
 
         def __exit__(self, *_args: object) -> None:
