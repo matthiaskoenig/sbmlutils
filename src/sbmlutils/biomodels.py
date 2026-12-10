@@ -1,9 +1,9 @@
 """Utilities for downloading biomodel models.
 
-The downloads go through the shared session of
+The downloads go through the shared client of
 [pymetadata](https://matthiaskoenig.github.io/pymetadata/api/webservices.webservice/),
 which retries the transient error responses (429, 500, 502, 503, 504) with an
-exponential backoff and times out after 30 seconds, so a single hiccup of the
+exponential backoff, follows redirects and times out after 30 seconds, so a single hiccup of the
 BioModels service does not fail a download.
 """
 
@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 
 from pymetadata.omex import EntryFormat, ManifestEntry, Omex
-from pymetadata.webservices.webservice import get_session
+from pymetadata.webservices.webservice import get_client
 from rich.text import Text
 
 from sbmlutils.console import console, path_text
@@ -48,8 +48,9 @@ def download_file(url: str, path: Path) -> Path:
         The path the content was written to.
 
     Raises:
-        HTTPError: if the server answered with an error status
-        RequestException: if the server could not be reached
+        httpx2.HTTPStatusError: if the server answered with an error status
+        httpx2.HTTPError: if the server could not be reached or the download
+            broke off
     """
     path = Path(path)
     # the content goes into a file next to the target, which replaces the
@@ -57,10 +58,10 @@ def download_file(url: str, path: Path) -> Path:
     # leaves neither a truncated file nor the previous one damaged
     partial = path.with_name(f".{path.name}.part")
     try:
-        with get_session().get(url, stream=True) as response:
+        with get_client().stream("GET", url) as response:
             response.raise_for_status()
             with partial.open("wb") as f_out:
-                for chunk in response.iter_content(chunk_size=CHUNK_SIZE):
+                for chunk in response.iter_bytes(chunk_size=CHUNK_SIZE):
                     f_out.write(chunk)
         partial.replace(path)
     finally:
