@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import datetime
 import inspect
-import json
 import logging
 import time
 from collections.abc import Iterable, Iterator, Sequence
@@ -32,7 +31,6 @@ from typing import (
 )
 
 import libsbml
-import xmltodict
 from pymetadata.core.creator import Creator
 from rich.syntax import Syntax
 from rich.text import Text
@@ -1640,11 +1638,6 @@ class Document(Sbase):
         if self.doc is None:
             self.create_sbml()
         return str(libsbml.writeSBMLToString(self.doc))
-
-    def get_json(self) -> str:
-        """Get JSON representation."""
-        o = xmltodict.parse(self.get_sbml())
-        return json.dumps(o, indent=2)
 
 
 @dataclass
