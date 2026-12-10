@@ -245,7 +245,6 @@ _DEPRECATED_NAMES: dict[str, tuple[str, str | None]] = {
     "re": ("re", None),
     "sbml_to_antimony": ("sbmlutils.io", "sbml_to_antimony"),
     "write_sbml": ("sbmlutils.io", "write_sbml"),
-    "xmltodict": ("xmltodict", None),
 }
 
 
