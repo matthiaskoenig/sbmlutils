@@ -5,8 +5,8 @@ import logging
 from collections.abc import Sequence
 from pathlib import Path
 
-from pymetadata.webservices.webservice import get_session
-from requests.exceptions import RequestException
+import httpx2
+from pymetadata.webservices.webservice import get_client
 from rich.console import Console
 
 from sbmlutils import RESOURCES_DIR
@@ -25,26 +25,26 @@ logger = logging.getLogger(__name__)
 def query_curated_biomodels() -> list[str]:
     """Return sorted identifiers of manually curated models.
 
-    The shared pymetadata session retries transient responses and applies a
+    The shared pymetadata client retries transient responses and applies a
     timeout. Request failures abort the search.
 
     Raises:
-        RequestException: if any page could not be retrieved.
+        httpx2.HTTPError: if any page could not be retrieved.
     """
-    session = get_session()
+    client = get_client()
     url = f"{BIOMODELS_URL}/search"
     params: dict[str, str | int] = {
         "query": 'curationstatus:"Manually curated"',
         "format": "json",
     }
-    response = session.get(url, params={**params, "numResults": 1})
+    response = client.get(url, params={**params, "numResults": 1})
     response.raise_for_status()
     matches: int = response.json()["matches"]
 
     page_size = 100
     biomodel_ids: list[str] = []
     for offset in range(0, matches, page_size):
-        response = session.get(
+        response = client.get(
             url, params={**params, "numResults": page_size, "offset": offset}
         )
         response.raise_for_status()
@@ -63,7 +63,7 @@ def create_biomodels_testfiles(
         caching: skip existing fixture archives when true.
 
     Raises:
-        RequestException: if a model could not be downloaded.
+        httpx2.HTTPError: if a model could not be downloaded.
         ValueError: if a model identifier or archive destination is unsafe, or
             an archive contains no SBML entries.
     """
@@ -109,7 +109,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             create_biomodels_testfiles(
                 biomodel_ids, output_dir, caching=not args.no_cache
             )
-    except (OSError, RequestException, ValueError) as err:
+    except (OSError, httpx2.HTTPError, ValueError) as err:
         Console(stderr=True).print(
             f"BioModels {args.command} failed. {err}", style="red", markup=False
         )

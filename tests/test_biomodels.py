@@ -18,10 +18,11 @@ from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+import httpx2
 import pytest
 from pymetadata.omex import EntryFormat, ManifestEntry, Omex
-from pymetadata.webservices.webservice import get_session
-from requests.exceptions import HTTPError, RequestException
+from pymetadata.webservices import webservice
+from pymetadata.webservices.webservice import create_client, get_client
 
 from sbmlutils.biomodels import (
     BIOMODELS_URL,
@@ -45,7 +46,7 @@ def test_biomodel_identifier_is_checked_before_downloading(
     def forbidden(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("Download was attempted")
 
-    monkeypatch.setattr("sbmlutils.biomodels.get_session", forbidden)
+    monkeypatch.setattr("sbmlutils.biomodels.get_client", forbidden)
     with pytest.raises(ValueError, match="Invalid BioModels identifier"):
         download_biomodel_omex(identifier, tmp_path / "model.omex")
     with pytest.raises(ValueError, match="Invalid BioModels identifier"):
@@ -57,7 +58,7 @@ def test_biomodel_identifier_is_checked_before_downloading(
 def biomodels_available() -> None:
     """Skip the test when the BioModels download service does not answer.
 
-    The request goes through the retrying session of `sbmlutils.biomodels`, so a
+    The request goes through the retrying client of `sbmlutils.biomodels`, so a
     transient error is retried before the tests are given up on.
 
     Raises:
@@ -65,9 +66,9 @@ def biomodels_available() -> None:
     """
     url = f"{BIOMODELS_URL}/model/download/{BIOMODEL_ID}"
     try:
-        with get_session().get(url, stream=True) as response:
+        with get_client().stream("GET", url) as response:
             response.raise_for_status()
-    except RequestException as err:
+    except httpx2.HTTPError as err:
         pytest.skip(f"BioModels does not answer '{url}': {err}")
 
 
@@ -88,7 +89,7 @@ def test_download_biomodel_omex_success(tmp_path: Path) -> None:
 def test_download_biomodel_omex_failure(tmp_path: Path) -> None:
     """Download OMEX for a biomodel which does not exist."""
     omex_path = tmp_path / "tests.omex"
-    with pytest.raises(HTTPError):
+    with pytest.raises(httpx2.HTTPStatusError):
         download_biomodel_omex(biomodel_id=BIOMODEL_ID_INVALID, omex_path=omex_path)
 
 
@@ -127,7 +128,7 @@ def test_download_biomodel_sbml_omex_success(tmp_path: Path) -> None:
 @pytest.mark.usefixtures("biomodels_available")
 def test_download_biomodel_sbml_failure(tmp_path: Path) -> None:
     """Download SBML for a biomodel which does not exist."""
-    with pytest.raises(HTTPError):
+    with pytest.raises(httpx2.HTTPStatusError):
         download_biomodel_sbml(biomodel_id=BIOMODEL_ID_INVALID, output_dir=tmp_path)
 
 
@@ -298,30 +299,22 @@ def test_interrupted_download_keeps_the_previous_file(
     it was and no partial file is left behind.
     """
 
-    class _BrokenResponse:
-        def __enter__(self) -> _BrokenResponse:
-            return self
-
-        def __exit__(self, *_args: object) -> None:
-            return None
-
-        def raise_for_status(self) -> None:
-            return None
-
-        def iter_content(self, chunk_size: int) -> Iterator[bytes]:  # noqa: ARG002
+    class _BrokenStream(httpx2.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
             yield b"partial content"
-            raise RequestException("connection reset")
+            raise httpx2.ReadError("connection reset")
 
-    class _Session:
-        def get(self, *_args: object, **_kwargs: object) -> _BrokenResponse:
-            return _BrokenResponse()
-
-    monkeypatch.setattr("sbmlutils.biomodels.get_session", _Session)
     target = tmp_path / "model.omex"
     target.write_bytes(b"previous download")
 
-    with pytest.raises(RequestException, match="connection reset"):
-        download_file("https://biomodels.org/model/download/X", target)
+    with create_client(
+        transport=httpx2.MockTransport(
+            lambda _request: httpx2.Response(200, stream=_BrokenStream())
+        )
+    ) as client:
+        monkeypatch.setattr(webservice, "_CLIENT", client)
+        with pytest.raises(httpx2.ReadError, match="connection reset"):
+            download_file("https://biomodels.org/model/download/X", target)
 
     assert target.read_bytes() == b"previous download"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["model.omex"]

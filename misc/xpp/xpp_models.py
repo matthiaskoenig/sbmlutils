@@ -7,7 +7,7 @@ import zipfile
 import re
 
 from bs4 import BeautifulSoup
-import requests
+import httpx2
 import urllib.request
 import shutil
 import warnings
@@ -26,7 +26,11 @@ def xpp_model_ids():
 
     :return:
     """
-    r = requests.get("https://senselab.med.yale.edu/modeldb/ModelList.cshtml?id=33977&celldescr=&allsimu=")
+    r = httpx2.get(
+        "https://senselab.med.yale.edu/modeldb/ModelList.cshtml?id=33977&celldescr=&allsimu=",
+        follow_redirects=True,
+        timeout=60,
+    )
     data = r.text
     soup = BeautifulSoup(data)
     model_ids = []

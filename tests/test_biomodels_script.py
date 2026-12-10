@@ -1,61 +1,81 @@
 """Offline tests of the curated BioModels maintenance script."""
 
-import json
 import runpy
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest.mock import Mock, call
 
+import httpx2
 import pytest
-from requests import Response
-from requests.exceptions import HTTPError
+from pymetadata.webservices import webservice
+from pymetadata.webservices.webservice import create_client
 
 from scripts import biomodels
 
 
-def _response(payload: dict[str, object], status: int = 200) -> Response:
-    """Build a response with normal JSON and HTTP error handling."""
-    response = Response()
-    response.status_code = status
-    response.url = f"{biomodels.BIOMODELS_URL}/search"
-    response._content = json.dumps(payload).encode("utf-8")
-    return response
+class _Service:
+    """Answer the requests of the shared client in turn, the last answer repeats."""
+
+    def __init__(self, *answers: tuple[dict[str, object], int]) -> None:
+        """Store the JSON payloads and their status codes."""
+        self.answers = answers
+        self.requests: list[httpx2.Request] = []
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        """Answer the next request."""
+        self.requests.append(request)
+        payload, status = self.answers[min(len(self.requests), len(self.answers)) - 1]
+        return httpx2.Response(status, json=payload)
 
 
-def test_search_paginates_and_sorts(monkeypatch: pytest.MonkeyPatch) -> None:
-    """All pages use the curated query and one retrying session."""
+@pytest.fixture
+def serve(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[_Service], None]]:
+    """Let the shared client answer with a service and its retries not wait."""
+    clients: list[httpx2.Client] = []
+    monkeypatch.setattr(webservice.time, "sleep", lambda _seconds: None)
+
+    def install(service: _Service) -> None:
+        client = create_client(transport=httpx2.MockTransport(service))
+        clients.append(client)
+        monkeypatch.setattr(webservice, "_CLIENT", client)
+
+    yield install
+    for client in clients:
+        client.close()
+
+
+def test_search_paginates_and_sorts(serve: Callable[[_Service], None]) -> None:
+    """All pages use the curated query and the shared retrying client."""
     ids = [f"BIOMD{i:010d}" for i in range(101)]
-    session = Mock()
-    session.get.side_effect = [
-        _response({"matches": len(ids)}),
-        _response({"models": [{"id": model_id} for model_id in reversed(ids[1:])]}),
-        _response({"models": [{"id": ids[0]}]}),
-    ]
-    get_session = Mock(return_value=session)
-    monkeypatch.setattr(biomodels, "get_session", get_session)
+    service = _Service(
+        ({"matches": len(ids)}, 200),
+        ({"models": [{"id": model_id} for model_id in reversed(ids[1:])]}, 200),
+        ({"models": [{"id": ids[0]}]}, 200),
+    )
+    serve(service)
 
     assert biomodels.query_curated_biomodels() == ids
-    get_session.assert_called_once_with()
     assert [
-        (request.kwargs["params"]["numResults"], request.kwargs["params"].get("offset"))
-        for request in session.get.call_args_list
-    ] == [(1, None), (100, 0), (100, 100)]
+        (request.url.params["numResults"], request.url.params.get("offset"))
+        for request in service.requests
+    ] == [("1", None), ("100", "0"), ("100", "100")]
     assert all(
-        request.kwargs["params"]["query"] == 'curationstatus:"Manually curated"'
-        for request in session.get.call_args_list
+        request.url.params["query"] == 'curationstatus:"Manually curated"'
+        for request in service.requests
     )
 
 
 def test_search_reports_http_failure_on_a_later_page(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    serve: Callable[[_Service], None], capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A partial result cannot appear as a complete search."""
-    session = Mock()
-    session.get.side_effect = [
-        _response({"matches": 101}),
-        _response({"models": [{"id": "BIOMD0000000001"}]}),
-        _response({}, status=503),
-    ]
-    monkeypatch.setattr(biomodels, "get_session", Mock(return_value=session))
+    serve(
+        _Service(
+            ({"matches": 101}, 200),
+            ({"models": [{"id": "BIOMD0000000001"}]}, 200),
+            ({}, 503),
+        )
+    )
 
     assert biomodels.main(["search"]) == 1
     captured = capsys.readouterr()
@@ -93,10 +113,12 @@ def test_refresh_caches_archives_and_creates_directory(
 
 
 @pytest.mark.parametrize(
-    "failure", [HTTPError("503 Service Unavailable"), []], ids=["http", "no-sbml"]
+    "failure",
+    [httpx2.HTTPError("503 Service Unavailable"), []],
+    ids=["http", "no-sbml"],
 )
 def test_refresh_reports_failure(
-    failure: HTTPError | list[str],
+    failure: httpx2.HTTPError | list[str],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -107,7 +129,7 @@ def test_refresh_reports_failure(
     )
     download = (
         Mock(side_effect=failure)
-        if isinstance(failure, HTTPError)
+        if isinstance(failure, httpx2.HTTPError)
         else Mock(return_value=failure)
     )
     monkeypatch.setattr(biomodels, "download_biomodel_sbml", download)
@@ -133,15 +155,15 @@ def test_import_and_no_command_do_not_touch_network_or_disk(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Importing or invoking the CLI without a command does no maintenance."""
-    get_session = Mock()
-    monkeypatch.setattr("pymetadata.webservices.webservice.get_session", get_session)
+    get_client = Mock()
+    monkeypatch.setattr("pymetadata.webservices.webservice.get_client", get_client)
     monkeypatch.chdir(tmp_path)
     module = runpy.run_path(biomodels.__file__)
     with pytest.raises(SystemExit) as exc:
         module["main"]([])
 
     assert exc.value.code == 2
-    get_session.assert_not_called()
+    get_client.assert_not_called()
     assert list(tmp_path.iterdir()) == []
 
 
