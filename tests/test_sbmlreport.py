@@ -40,6 +40,8 @@ def test_server_serves_only_the_model(tmp_path: Path) -> None:
             with pytest.raises(urllib.error.HTTPError) as exc:
                 _get(base + other)
             assert exc.value.code == 404
+            # the error holds the response of the server, whose socket it closes
+            exc.value.close()
     finally:
         httpd.shutdown()
         httpd.server_close()
