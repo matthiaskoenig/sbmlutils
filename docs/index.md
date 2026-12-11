@@ -109,7 +109,7 @@ Continue with [Installation](installation.md) and the [model creation guide](cre
 
 If you use `sbmlutils` please cite the archived software on [Zenodo](https://doi.org/10.5281/zenodo.597149):
 
-> König, M. (2026). *sbmlutils: Python utilities for SBML* (Version 0.21.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.24965010
+> König, M. (2026). *sbmlutils: Python utilities for SBML* (Version 0.22.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25068770
 
 ```bibtex
 @software{konig_sbmlutils,
@@ -117,10 +117,10 @@ If you use `sbmlutils` please cite the archived software on [Zenodo](https://doi
   title     = {sbmlutils: Python utilities for SBML},
   year      = {2026},
   month     = dec,
-  version   = {0.21.0},
+  version   = {0.22.0},
   publisher = {Zenodo},
-  doi       = {10.5281/zenodo.24965010},
-  url       = {https://doi.org/10.5281/zenodo.24965010},
+  doi       = {10.5281/zenodo.25068770},
+  url       = {https://doi.org/10.5281/zenodo.25068770},
 }
 ```
 
