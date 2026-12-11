@@ -121,7 +121,7 @@ and the complete matrix, including the `ty` environment, in parallel with
 tox run-parallel
 ```
 
-This needs the interpreters to be available, which uv installs with `uv python install 3.14 3.15`. It is the complete test and is run before a pull request is opened: continuous integration runs only `py3.14`, on linux, macos and windows, as `uvx --with tox-uv tox -e py3.14`.
+This needs the interpreters to be available, which uv installs with `uv python install 3.14 3.15`. It is the complete test, a couple of minutes, and is run before a pull request is opened: continuous integration runs only `py3.14`, on linux, macos and windows, as `uvx --with tox-uv tox -e py3.14`, and `lowest` on linux, without the `slow` tests.
 
 What follows `--` is passed on to pytest, so a single module or test can be run in the environment of a tox run rather than against the development environment, which is what continuous integration runs:
 
@@ -134,7 +134,7 @@ Without it the whole suite runs, with the `sbml_testsuite` sweep deselected, whi
 
 Two more markers run by default but can be deselected for a quick local run: `slow` marks the tests which take many seconds (the fbc round trip of `Recon3D`) and runs locally only, continuous integration deselects it; `network` marks the tests which query the live BioModels service and skip when it does not answer.
 
-The suite is safe to run in parallel with pytest-xdist, which every tox environment installs: `tox r -e py3.14 -- -n auto` spreads it over all cores. Continuous integration runs it so, with `--durations=15`, so that a new slow test shows up in the log; a test which takes seconds gets the `slow` marker or is made faster.
+The suite is safe to run in parallel with pytest-xdist, and every tox environment runs it so (`pytest -n auto` in `tox.ini`), spread over all cores; `tox r -e py3.14 -- -n 0` runs it in one process, e.g. for `--pdb`. Continuous integration runs it the same way, with `--durations=15`, so that a new slow test shows up in the log; a test which takes seconds gets the `slow` marker or is made faster.
 
 ```bash
 pytest -m "not sbml_testsuite and not slow and not network"
@@ -142,7 +142,7 @@ pytest -m "not sbml_testsuite and not slow and not network"
 
 Every environment installs the `examples` extra and runs the whole suite, python 3.15 included: libroadrunner 2.12.0 publishes abi3 wheels, which are built for CPython 3.10 and work on every newer interpreter.
 
-The `lowest` environment installs the oldest version of every dependency which the lower bounds in `pyproject.toml` allow (`uv_resolution = lowest-direct`, their own dependencies stay at the newest) on python 3.14 and runs the suite against it, so a lower bound is only ever raised or lowered together with a run of it. `pymetadata` requires a newer release of `rich` than sbmlutils does, which would lift it above the bound; `lowest-overrides.txt` therefore overrides `rich` and `markdown-it-py` to exactly their bounds (through `UV_OVERRIDE`), and has to be kept equal to them. It runs locally only, as part of `tox run-parallel`.
+The `lowest` environment installs the oldest version of every dependency which the lower bounds in `pyproject.toml` allow (`uv_resolution = lowest-direct`, their own dependencies stay at the newest) on python 3.14 and runs the suite against it, so a lower bound is only ever raised or lowered together with a run of it. `pymetadata` requires a newer release of `rich` than sbmlutils does, which would lift it above the bound; `lowest-overrides.txt` therefore overrides `rich` and `markdown-it-py` to exactly their bounds (through `UV_OVERRIDE`), and has to be kept equal to them. It runs in continuous integration on linux and locally as part of `tox run-parallel`.
 
 ```bash
 tox r -e lowest
@@ -272,7 +272,7 @@ A release is made from `develop`. Since `develop` only accepts pull requests, th
 
 1. branch off `develop`: `git switch -c release/x.y.z develop`
 2. write the release notes for the version in `release-notes/x.y.z.md`
-3. make sure everything passes: `tox run-parallel`, `ruff check`, `tox r -e ty`
+3. make sure everything passes: `tox run-parallel` (every python, `lowest` and `ty`, with the `slow` tests, a couple of minutes) and `ruff check`
 4. check the version bump: `uvx bump-my-version bump [major|minor|patch] --dry-run -vv`
 5. bump the version: `uvx bump-my-version bump [major|minor|patch]`, which updates `src/sbmlutils/__init__.py` and `CITATION.cff` and commits. It does not create the tag; a squash or rebase merge would rewrite the commit and leave the tag behind on a commit which is not part of `develop`
 6. push the branch, open the pull request against `develop` and merge it once the checks are green
@@ -285,7 +285,7 @@ A release is made from `develop`. Since `develop` only accepts pull requests, th
     git push origin x.y.z
     ```
 
-    Only a repository admin can push a tag, see `tag-creation.json`. This starts the `CI-CD` workflow. A release does not run the test matrix again: the push of the merged commit to `develop` ran it on exactly this tree, and the job `tested on develop` waits for that run and fails unless it succeeded (or if there is none, or the tag is not on `develop`), so the tag can be pushed right after the merge. Then the workflow builds the distributions in a job without write permissions (`build`), publishes them to [pypi](https://pypi.org/project/sbmlutils/) with attestations by trusted publishing from the `pypi` environment (`publish`), creates the GitHub release from `release-notes/x.y.z.md` (`github-release`) and fast-forwards `main` to the tagged commit (`sync-main`). Check the version before pushing, a tag cannot be moved or deleted afterwards. If the run on `develop` failed, re-run its failed jobs and then those of the release.
+    Only a repository admin can push a tag, see `tag-creation.json`. This starts the `CI-CD` workflow. A release does not run the test matrix again: the push of the merged commit to `develop` ran it on exactly this tree, and the job `tested on develop` waits for that run and fails unless it succeeded (or if there is none, or the tag is not on `develop`), so the tag can be pushed right after the merge. Next to it the workflow builds the distributions in a job without write permissions (`build`); once both passed it publishes them to [pypi](https://pypi.org/project/sbmlutils/) with attestations by trusted publishing from the `pypi` environment (`publish`), creates the GitHub release from `release-notes/x.y.z.md` (`github-release`) and fast-forwards `main` to the tagged commit (`sync-main`). Check the version before pushing, a tag cannot be moved or deleted afterwards. If the run on `develop` failed, re-run its failed jobs and then those of the release.
 
     The path of a release up to the upload can be tried without a tag: run the `CI-CD` workflow on `develop` by hand with `dry_run` (`gh workflow run ci-cd.yml --ref develop -f dry_run=true`), which runs `tested on develop` and `build` for the newest commit of `develop`, checks the release notes of the version of the package and publishes nothing.
 
