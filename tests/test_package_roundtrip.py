@@ -32,6 +32,7 @@ from structural import (
     Normalization,
     Snapshot,
     comparable_document,
+    declares_package,
     diff_snapshots,
     roundtrip_document,
     snapshot,
@@ -1029,11 +1030,11 @@ def fbc_v1_cases() -> list[Path]:
     Returns:
         the path of every l3v2 case which declares fbc version 1
     """
-    candidates: list[Path] = []
-    for sbml_path in sorted(SEMANTIC_DIR.glob("*/*-sbml-l3v2.xml")):
-        with sbml_path.open(encoding="utf-8") as f:
-            if "/fbc/version" in f.read(4000):
-                candidates.append(sbml_path)
+    candidates = (
+        path
+        for path in sorted(SEMANTIC_DIR.glob("*/*-sbml-l3v2.xml"))
+        if declares_package(path, ("fbc",))
+    )
     return [path for path in candidates if _fbc_version(path) == 1]
 
 
@@ -3443,11 +3444,11 @@ def comp_cases() -> list[Path]:
     Returns:
         the path of every l3v2 case which declares comp, by case
     """
-    candidates: list[Path] = []
-    for sbml_path in sorted(SEMANTIC_DIR.glob("*/*-sbml-l3v2.xml")):
-        with sbml_path.open(encoding="utf-8") as f:
-            if "/comp/version" in f.read(4000):
-                candidates.append(sbml_path)
+    candidates = (
+        path
+        for path in sorted(SEMANTIC_DIR.glob("*/*-sbml-l3v2.xml"))
+        if declares_package(path, ("comp",))
+    )
     return [path for path in candidates if _declares_comp(path)]
 
 
@@ -3969,6 +3970,20 @@ def test_key_value_pairs_declare_the_fbc_package_they_need(
     assert "fbc/version3" in sbml
     assert sbml.count("<keyValuePair ") == 3
     assert [record.getMessage() for record in caplog.records] == []
+
+
+def test_level_two_key_value_pairs_require_level_three(tmp_path: Path) -> None:
+    """The remedy for omitted pairs must work at the stated SBML level."""
+    result = create_model(
+        _key_value_pair_model([]),
+        tmp_path / "l2.xml",
+        sbml_level=2,
+        sbml_version=4,
+        validate=False,
+    )
+    loss = next(d for d in result.diagnostics if d.code == "unsupported_content")
+    assert "L2V4" in loss.message
+    assert "Use SBML Level 3 with fbc version 3" in loss.message
 
 
 def test_key_value_pairs_without_an_fbc_plugin_are_reported(

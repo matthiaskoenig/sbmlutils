@@ -1,5 +1,7 @@
 # layout
 
+Import layouts and glyphs from `sbmlutils.factory.layout`. Replace `from sbmlutils.layout.layout import Layout` with `from sbmlutils.factory.layout import Layout`. The shorter `from sbmlutils.layout import Layout` still works.
+
 The SBML layout package stores a diagram alongside the model. A layout defines a canvas and glyphs that refer to compartments, species, and reactions. Compatible viewers can use those positions and connections to draw the network.
 
 Run the examples in order. The first example saves an unwritten model template for the later diagrams. Other examples edit a document read from an earlier file. Layout coordinates describe drawing geometry; they do not change compartment volumes, species amounts or reaction rates.

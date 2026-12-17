@@ -213,6 +213,9 @@ class SbaseRef(Sbase):
     every nested level as a plain `SbaseRef`.
     """
 
+    _hint_name: ClassVar[bool] = False
+    _hint_sbo_term: ClassVar[bool] = False
+
     def __init__(
         self,
         sid: str | None = None,
@@ -333,9 +336,6 @@ class ReplacedElement(SbaseRef):
     metaid is the id of an element or of a unit definition of the same model,
     see `_replaced_element_ref`.
     """
-
-    _hint_name: ClassVar[bool] = False
-    _hint_sbo_term: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -471,9 +471,6 @@ class ReplacedElement(SbaseRef):
 class ReplacedBy(SbaseRef):
     """ReplacedBy: an element of this model is replaced by one of a submodel."""
 
-    _hint_name: ClassVar[bool] = False
-    _hint_sbo_term: ClassVar[bool] = False
-
     def __init__(
         self,
         sid: str | None = None,
@@ -568,9 +565,6 @@ class Deletion(SbaseRef):
     like a replaced element, so it is not hinted to carry a name or an sboTerm.
     """
 
-    _hint_name: ClassVar[bool] = False
-    _hint_sbo_term: ClassVar[bool] = False
-
     def __init__(
         self,
         sid: str,
@@ -657,9 +651,6 @@ class Port(SbaseRef):
     document either carries an sboTerm or it does not, and inventing one would
     make a round trip of a port without an sboTerm write one.
     """
-
-    _hint_name: ClassVar[bool] = False
-    _hint_sbo_term: ClassVar[bool] = False
 
     #: the SBO term which stands for each port type
     _SBO_FOR_PORT_TYPE: ClassVar[dict[PortType, SBO]] = {

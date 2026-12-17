@@ -13,7 +13,6 @@ The suite asserts the class of each case. The mutation tests also damage a round
 The full comp sweep runs each case in its own Python process so a crash in the native flattening or simulation code ends only that case. See `run_case_isolated` in `tests/test_roundtrip.py`. The sweep is marked `sbml_testsuite`. The default run checks `COMP_SUBSET` and `COMP_ICG_BODY`.
 """
 
-import shutil
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -35,6 +34,8 @@ from test_roundtrip import (
     _record,
     _simulate,
     assert_simulations_equal,
+    copy_external_sources,
+    external_sources,
     requires_roadrunner,
     requires_testsuite,
     run_case_isolated,
@@ -54,40 +55,6 @@ WORKER: Path = Path(__file__)
 # ---------------------------------------------------------------------------
 # layer 2: comp, by flattening and simulating
 # ---------------------------------------------------------------------------
-def external_sources(sbml_path: Path) -> list[Path]:
-    """Collect the files the external model definitions of a document name.
-
-    A file which is named may name files of its own, so the sources are followed to the end. A `comp:source` which is a URL, or which names a file that is not there, resolves to no file and is left out: the round trip preserves such a reference as it is.
-
-    Args:
-        sbml_path: path of the SBML file
-
-    Returns:
-        the existing files named by a `comp:source` of the document or of a file it names, without the document itself
-    """
-    found: dict[Path, None] = {}
-    pending: list[Path] = [sbml_path.resolve()]
-    while pending:
-        current = pending.pop()
-        doc: libsbml.SBMLDocument = libsbml.readSBMLFromFile(str(current))
-        comp: libsbml.CompSBMLDocumentPlugin | None = doc.getPlugin("comp")
-        if comp is None:
-            continue
-        definition: libsbml.ExternalModelDefinition
-        for definition in comp.getListOfExternalModelDefinitions():
-            if not definition.isSetSource():
-                continue
-            source = (current.parent / definition.getSource()).resolve()
-            if (
-                source.is_file()
-                and source != sbml_path.resolve()
-                and source not in found
-            ):
-                found[source] = None
-                pending.append(source)
-    return list(found)
-
-
 def roundtrip_file(
     sbml_path: Path, out_dir: Path, sbml_level: int = 3, sbml_version: int = 2
 ) -> Path:
@@ -130,17 +97,7 @@ def roundtrip_comp_document(sbml_path: Path, out_dir: Path) -> Path:
     Returns:
         the path of the round-tripped SBML
     """
-    for source in external_sources(sbml_path):
-        try:
-            relative = source.relative_to(sbml_path.resolve().parent)
-        except ValueError:
-            # a source outside the directory of the document, which no model of
-            # the corpus has; it is copied by its name
-            relative = Path(source.name)
-        target = out_dir / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(source, target)
-
+    copy_external_sources(sbml_path, out_dir)
     doc: libsbml.SBMLDocument = libsbml.readSBMLFromFile(str(sbml_path))
     return roundtrip_file(sbml_path, out_dir, doc.getLevel(), doc.getVersion())
 
@@ -222,6 +179,9 @@ def comp_semantic_diff(
     reference, failure = _flat_simulation(original_path, work_dir / ORIGINAL_FLAT)
     if reference is None:
         return CompComparison(f"the original {failure}", [])
+
+    if not any(column != "time" for column in reference[0]):
+        return CompComparison("the original has no observable besides time", [])
 
     roundtrip, failure = _flat_simulation(roundtrip_path, work_dir / ROUNDTRIP_FLAT)
     if roundtrip is None:

@@ -19,7 +19,6 @@ Every case runs in a python process of its own, as in `scripts/roundtrip_report.
 """
 
 import argparse
-import gzip
 import json
 import shutil
 import subprocess
@@ -43,7 +42,7 @@ ROOT: Path = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
 
 from structural import (  # noqa: E402
-    PACKAGES,
+    declares_package,
     diff_snapshots,
     roundtrip_document,
     snapshots,
@@ -59,30 +58,6 @@ RESOURCES_DIR: Path = ROOT / "src" / "sbmlutils" / "resources"
 
 #: the file the worker records its stage and its result in
 RESULT_FILE: str = "result.json"
-
-#: the namespace of each package, as every version of it starts
-_NAMESPACES: tuple[str, ...] = tuple(
-    f"http://www.sbml.org/sbml/level3/version1/{package}/version"
-    for package in PACKAGES
-)
-
-
-def declares_package(sbml_path: Path) -> bool:
-    """Test whether an SBML file declares fbc, distrib or comp.
-
-    Args:
-        sbml_path: path of an SBML file, possibly gzipped
-
-    Returns:
-        whether the start of the file names the namespace of one of the packages
-    """
-    if sbml_path.suffix == ".gz":
-        with gzip.open(sbml_path, "rt", encoding="utf-8") as f:
-            start = f.read(4000)
-    else:
-        with sbml_path.open(encoding="utf-8") as f:
-            start = f.read(4000)
-    return any(namespace in start for namespace in _NAMESPACES)
 
 
 def testsuite_cases(semantic_dir: Path) -> list[tuple[str, Path]]:

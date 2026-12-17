@@ -133,13 +133,12 @@ The round trip is tested on the semantic cases of the [SBML test suite](https://
 
 | Outcome | Cases |
 | --- | --- |
-| the round trip simulates like the original | 1569 |
-| the round trip simulates differently: the file an external model definition references is not next to the round trip | 10 |
+| the round trip simulates like the original | 1579 |
 | the round trip simulates differently: an id shadows a MathML constant | 7 |
 | roadrunner does not simulate the original: delay equations (52), fbc (34), solver failures (3) | 89 |
 | the original is not deterministic: events with the same or no priority fire at once, in random order | 15 |
 
-So 1569 of the 1586 cases which can be compared round trip. Of those which use no package, 1461 of 1468 round trip, 99.5%; the other seven are the shadowed constants, see below. Of the comp cases, 108 of the 118 which can be compared round trip; the other ten reference a file which the comparison does not copy next to the document it writes. `scripts/roundtrip_report.py` runs this sweep, and `tests/test_roundtrip.py` lists every case which does not round trip yet with its reason.
+Of 1,586 comparable cases, 1,579 produce matching trajectories. All 118 comparable comp cases agree when the test copies referenced models alongside the round trip. The remaining seven cases use identifiers that shadow MathML constants or symbols. Run `scripts/roundtrip_report.py` to reproduce the sweep. The individual cases and reasons are listed in `tests/test_roundtrip.py`.
 
 ### The packages
 
@@ -164,7 +163,9 @@ The SBML test suite has no distrib case at all, so distrib is verified only on t
 - **Rules are grouped by kind.** A model keeps its assignment rules, rate rules and algebraic rules in a list each, so the round trip writes them in that order rather than in the order of the file. The order of the rules has no meaning in SBML.
 - **Notes are wrapped into a body.** Notes which are a sequence of elements such as `<p>` are written inside a `<body>`, an equivalent form. Notes which are a `<body>` or a complete XHTML document rooted at `<html>` are kept as they are.
 - **Inherited species units are made explicit.** A species without `substanceUnits` is written with the `substanceUnits` of the model, which it inherits anyway.
-- **The model history** is not read. The document gains the notes in which `create_model` records that sbmlutils wrote it.
+- **Model history** generates a `model_history` finding. The parser does not transfer creators or timestamps to the model definition.
+- **FBC associations** use infix strings. The parser reports metadata on individual association nodes that cannot be expressed in the string. If a source objective lacks its required `fbc:type`, the parser reports `defaulted_objective_type` and uses `maximize`.
+- **Composition references** can be ambiguous when a metaid matches another element's id. The parser reports replacements it cannot identify unambiguously. It also reports a `substanceConversionFactor` on a submodel, which comp version 1 does not define.
 
 A round trip writes the SBML level and version `create_model` is given, which is L3V1 by default. The coverage above is measured writing L3V2, so only the L3V2 flavour of each test case is a true round trip. Reading an L1 or L2 file and writing L3 is a conversion: the model keeps its meaning, but not the file attribute for attribute.
 

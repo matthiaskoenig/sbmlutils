@@ -16,7 +16,7 @@ from sbmlutils.factory._core import (
     Sbase,
     _check_attribute,
     _fbc_plugin,
-    _fbc_version_allows,
+    _fbc_plugin_for_content,
     _set_variable_type,
 )
 from sbmlutils.factory.core_elements import Reaction
@@ -318,7 +318,7 @@ class UserDefinedConstraint(Sbase):
         that would be written is an empty `<fbc:userDefinedConstraint/>`,
         which is invalid. Such a document is reported once for the constraint
         and gets no element, the way a key-value pair is refused, see
-        `_fbc_version_allows`.
+        `_fbc_plugin_for_content`.
 
         Args:
             model: the libsbml.Model the constraint is created in
@@ -327,14 +327,10 @@ class UserDefinedConstraint(Sbase):
             the created constraint, `None` if the fbc version of the document
             cannot carry one
         """
-        model_fbc: libsbml.FbcModelPlugin | None = model.getPlugin("fbc")
-        if not _fbc_version_allows(model_fbc, 3, "user defined constraint(s)", 1, self):
-            return None
+        model_fbc = _fbc_plugin_for_content(
+            model, 3, "user defined constraint(s)", 1, self
+        )
         if model_fbc is None:
-            # not reachable: a document without an fbc plugin is one of the
-            # cases `_fbc_version_allows` refuses. Spelled out rather than
-            # asserted, which `python -O` removes, so that the plugin is
-            # known not to be `None` below
             return None
 
         udc: libsbml.UserDefinedConstraint = model_fbc.createUserDefinedConstraint()
