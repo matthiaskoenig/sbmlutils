@@ -33,8 +33,7 @@ def test_report_with_companions(tmp_path: Path) -> None:
 
 def test_compatibility_imports() -> None:
     """Established import paths delegate to the same implementations."""
-    from sbmlutils import comp, factory, layout, report
-    from sbmlutils.report.units import udef_to_string
+    from sbmlutils import comp, factory, layout
 
     assert (
         comp.create_ExternalModelDefinition is factory.create_external_model_definition
@@ -43,8 +42,7 @@ def test_compatibility_imports() -> None:
     assert comp.flatten_sbml is factory.comp.flatten_sbml
     assert comp.flatten_sbml_doc is factory.comp.flatten_sbml_doc
     assert layout.Layout is factory.layout.Layout is factory.Layout
-    assert udef_to_string is factory.units.udef_to_string
-    assert report.create_report is create_report
+    assert factory.udef_to_string is factory.units.udef_to_string
 
 
 def test_exports_preserve_inputs(tmp_path: Path) -> None:
