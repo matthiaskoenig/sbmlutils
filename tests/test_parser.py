@@ -11,6 +11,7 @@ from sbmlutils.factory import Model, UncertParameter, UncertSpan, create_model
 from sbmlutils.parser import sbml_to_model
 from sbmlutils.resources import sbml_paths_idfn
 from sbmlutils.validation import ValidationOptions
+from scripts.biomodels import FIXTURE_IDS
 
 #: the biomodels archives are test data of the repository, they are not part of
 #: the distribution, see `[tool.hatch.build]` in `pyproject.toml`
@@ -23,16 +24,16 @@ BIOMODELS_DIR = (
     / "biomodels"
 )
 
-omex_paths: list[Path] = []
-for k in range(100):
-    path: Path = BIOMODELS_DIR / f"BIOMD0000000{k:0>3}.omex"
-    if path.exists():
-        omex_paths.append(path)
+omex_paths = [BIOMODELS_DIR / f"{identifier}.omex" for identifier in FIXTURE_IDS]
 
 
+@pytest.mark.skipif(
+    (Path(__file__).parent.parent / "PKG-INFO").is_file(),
+    reason="Source distributions exclude the BioModels fixtures.",
+)
 @pytest.mark.parametrize("omex_path", omex_paths, ids=sbml_paths_idfn)
 def test_model_from_biomodels_omex(omex_path: Path, tmp_path: Path) -> None:
-    """Test creation of json for paths."""
+    """Parse and rewrite each SBML entry in a curated BioModels archive."""
     assert omex_path.exists()
 
     omex = Omex().from_omex(omex_path)
@@ -41,9 +42,7 @@ def test_model_from_biomodels_omex(omex_path: Path, tmp_path: Path) -> None:
         if entry.is_sbml():
             sbml_path: Path = omex.get_path(entry.location)
 
-            print(str(sbml_path))
             m: Model = sbml_to_model(sbml_path)
-            print(m)
             create_model(
                 model=m,
                 filepath=tmp_path / "models.xml",

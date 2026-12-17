@@ -169,7 +169,7 @@ uv run python scripts/biomodels.py search
 uv run python scripts/biomodels.py refresh
 ```
 
-Search prints sorted IDs, one per line. Refresh writes to the repository fixture directory by default and reuses existing archives. Pass `--output-dir PATH` to write elsewhere or `--no-cache` to rebuild existing archives. Refresh exits with a nonzero status if any model fails. For downloading a known model by ID in Python, see [Reading and writing](io.md#downloading-from-biomodels).
+Search prints sorted IDs, one per line. By default, refresh downloads only missing parser fixtures, BioModels IDs 1 through 99. Use `--no-cache` to rebuild existing archives. Pass `--output-dir PATH` with a separate directory to download the full curated collection. Refresh exits with a nonzero status if any model fails. For downloading a known model by ID in Python, see [Reading and writing](io.md#downloading-from-biomodels).
 
 ## Linting and formatting
 
