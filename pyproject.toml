@@ -89,12 +89,15 @@ Download = "https://pypi.org/project/sbmlutils"
 path = "./src/sbmlutils/__init__.py"
 
 [tool.hatch.build]
-# large test data, only needed from a checkout of the repository: the models of
-# the SBML test suite (56 MB) and the biomodels archives (21 MB), which
-# `sbmlutils.biomodels` downloads
+# The semantic suite and BioModels parser fixtures are checkout-only.
 exclude = [
 	"src/sbmlutils/resources/models/sbml-test-suite-3.4.0",
 	"src/sbmlutils/resources/models/biomodels",
+	# Historical resources outside the public catalogs and package test corpus.
+	"src/sbmlutils/resources/examples/compartment_species_reaction.xml",
+	"src/sbmlutils/resources/models/BIOMD0000000507_urn.xml",
+	"src/sbmlutils/resources/models/galactose/galactose_annotations.xlsx.csv",
+	"src/sbmlutils/resources/testdata/annotation/annotations.xlsx",
 ]
 
 [tool.hatch.build.targets.sdist]

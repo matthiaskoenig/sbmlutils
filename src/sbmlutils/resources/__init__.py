@@ -1,4 +1,4 @@
-"""Resources for testing."""
+"""Packaged SBML models, annotation tables, and COMBINE archives."""
 
 from pathlib import Path
 
@@ -7,9 +7,7 @@ from sbmlutils import RESOURCES_DIR
 TESTDATA_DIR = RESOURCES_DIR / "testdata"
 EXAMPLES_DIR: Path = RESOURCES_DIR / "examples"
 
-# -------------------------------------------------------------------------------------
-# COMBINE ARCHIVES
-# -------------------------------------------------------------------------------------
+# COMBINE archives
 OMEX_SHOWCASE = TESTDATA_DIR / "omex" / "CombineArchiveShowCase.omex"
 OMEX_COMPMODELS = TESTDATA_DIR / "omex" / "CompModels.omex"
 OMEX_ICGMODEL = TESTDATA_DIR / "omex" / "icg_model.omex"
@@ -22,9 +20,7 @@ API_EXAMPLES_OMEX = [
     OMEX_SHOWCASE,
 ]
 
-# -------------------------------------------------------------------------------------
 # Models
-# -------------------------------------------------------------------------------------
 MODELS_DIR = RESOURCES_DIR / "models"
 BASIC_SBML = MODELS_DIR / "basic" / "basic_7.xml"
 
@@ -69,31 +65,17 @@ COMP_SPT_BODY_FLAT = MODELS_DIR / "comp" / "spt_body_flat.xml"
 COMP_SPT_BODY = MODELS_DIR / "comp" / "spt_body.xml"
 
 # distrib
-DISTRIB_DISTRIBUTIONS_SBML = RESOURCES_DIR / "examples" / "distrib_distributions.xml"
-DISTRIB_UNCERTAINTIES_SBML = RESOURCES_DIR / "examples" / "distrib_uncertainties.xml"
-DISTRIB_COMP_SBML = RESOURCES_DIR / "examples" / "distrib_comp.xml"
-DISTRIB_COMP_FLAT_SBML = RESOURCES_DIR / "examples" / "distrib_comp_flat.xml"
+DISTRIB_DISTRIBUTIONS_SBML = EXAMPLES_DIR / "distrib_distributions.xml"
+DISTRIB_UNCERTAINTIES_SBML = EXAMPLES_DIR / "distrib_uncertainties.xml"
+DISTRIB_COMP_SBML = EXAMPLES_DIR / "distrib_comp.xml"
+DISTRIB_COMP_FLAT_SBML = EXAMPLES_DIR / "distrib_comp_flat.xml"
 
 
 def all_distrib_paths() -> list[Path]:
-    """Get distrib paths."""
-    distrib_model_ids = [
-        *list(range(40, 48)),
-        49,
-        50,
-        51,
-        52,
-        56,
-        65,
-        69,
-        *list(range(69, 104)),
-    ]
-
-    # FIXME: EXCLUDING FAILING TESTS DUE TO https://github.com/matthiaskoenig/sbmlutils/issues/208
-    distrib_model_ids = [
-        i for i in distrib_model_ids if i not in [45, 46, 85, 86, 94, 95]
-    ]
-
+    """Return the four examples and the selected distrib test cases once each."""
+    # Exclusions for https://github.com/matthiaskoenig/sbmlutils/issues/208.
+    excluded = {45, 46, 85, 86, 94, 95}
+    case_ids = [*range(40, 48), 49, 50, 51, 52, 56, 65, *range(69, 104)]
     distrib_paths = [
         DISTRIB_UNCERTAINTIES_SBML,
         DISTRIB_DISTRIBUTIONS_SBML,
@@ -102,8 +84,9 @@ def all_distrib_paths() -> list[Path]:
     ]
     for level_ver in ["l3v1", "l3v2"]:
         distrib_paths.extend(
-            MODELS_DIR / "distrib" / "testsuite" / f"00{i:0>3}-sbml-{level_ver}.xml"
-            for i in distrib_model_ids
+            MODELS_DIR / "distrib" / "testsuite" / f"{i:05d}-sbml-{level_ver}.xml"
+            for i in case_ids
+            if i not in excluded
         )
     return distrib_paths
 
@@ -166,7 +149,7 @@ API_EXAMPLES_MODEL = [
 ] + [EXAMPLES_DIR / f"{eid}.xml" for eid in example_ids]
 
 
-# concatenated model paths for uncertainty tests
+# Core, distrib and dynamic FBA model fixtures.
 ALL_SBML_PATHS = [
     BASIC_SBML,
     DEMO_SBML,
