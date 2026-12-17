@@ -45,6 +45,26 @@ def test_unknown_target_policy(tmp_path: Path, element: type) -> None:
     assert not path.with_suffix(".ant").exists()
 
 
+@pytest.mark.parametrize("element", [AssignmentRule, RateRule, InitialAssignment])
+def test_unwritable_port_identifies_target(tmp_path: Path, element: type) -> None:
+    """Strict construction must not write a model missing the requested port."""
+    item = element("target", "2", port=True)
+    model = Model("m", parameters=[Parameter("target", None, constant=False)])
+    if element is InitialAssignment:
+        model.assignments.append(item)
+    else:
+        model.rules.append(item)
+    path = tmp_path / "strict.xml"
+    with pytest.raises(ConstructionError) as caught:
+        create_model(model, path, strict=True, validate=False)
+    (loss,) = caught.value.diagnostics
+    assert loss.code == "unsupported_content"
+    assert loss.example is not None
+    assert f"{element.__name__} 'target'" in loss.example
+    assert "metaId" in loss.example
+    assert not path.exists()
+
+
 def test_declared_target_strict(tmp_path: Path) -> None:
     """Explicit targets need no implicit parameter diagnostics."""
     model = Model(

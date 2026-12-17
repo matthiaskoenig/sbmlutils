@@ -101,6 +101,7 @@ Through the libsbml getters, the `isSet` getter first: an unset attribute is `No
   The term of a source of form 2 or 3 is the term without its decoration: pymetadata, from 0.7 on, drops the query string, the fragment and one trailing `/` of the term of an `http(s)://identifiers.org` URL, empty or not, so `http://identifiers.org/refseq_synonym/iex?` is written as `https://identifiers.org/refseq_synonym/iex`, and `http://identifiers.org/BTO:0000131/` as `https://identifiers.org/BTO:0000131`. This widens what the entry accepts for those two forms, and only that: the term still has to be unchanged otherwise, and a MIRIAM URN and a bare compact identifier have no decoration dropped (pymetadata percent-encodes a `?` or `#` of theirs, which is a different term and is not accepted).
 """
 
+import gzip
 import math
 import re
 import xml.etree.ElementTree as ElementTree
@@ -117,6 +118,18 @@ from sbmlutils.parser import sbml_to_model
 
 #: the packages compared
 PACKAGES: tuple[str, ...] = ("fbc", "distrib", "comp")
+
+
+def declares_package(sbml_path: Path, packages: tuple[str, ...] = PACKAGES) -> bool:
+    """Screen plain or gzipped SBML headers for the requested package namespaces."""
+    opener = gzip.open if sbml_path.suffix == ".gz" else open
+    with opener(sbml_path, "rt", encoding="utf-8") as stream:
+        header = stream.read(4000)
+    return any(
+        f"http://www.sbml.org/sbml/level3/version1/{package}/version" in header
+        for package in packages
+    )
+
 
 #: the start of the `definitionURL` of every distribution of distrib
 DISTRIB_CSYMBOL: str = "http://www.sbml.org/sbml/symbols/distrib/"

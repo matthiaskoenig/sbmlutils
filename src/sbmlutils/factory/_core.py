@@ -406,13 +406,13 @@ class _ContentLoss:
         count: how many pieces of the content are lost, e.g. 7 key-value pairs
         elements: how many elements carried them
         example: the first of those elements, named in the report
-        needed: the fbc version which would carry the content
+        advice: how to keep the content in the document
     """
 
     count: int = 0
     elements: int = 0
     example: str = ""
-    needed: int = 0
+    advice: str = ""
 
 
 def _report_content_loss(key: tuple[str, ...], loss: _ContentLoss) -> None:
@@ -425,14 +425,13 @@ def _report_content_loss(key: tuple[str, ...], loss: _ContentLoss) -> None:
     """
     what, reason = key
     logger.error(
-        "The %s %s of %s element(s) are not written: %s, e.g. '%s'. Declare "
-        "fbc version %s to keep them.",
+        "The %s %s of %s element(s) are not written: %s, e.g. '%s'. %s",
         loss.count,
         what,
         loss.elements,
         reason,
         loss.example,
-        loss.needed,
+        loss.advice,
     )
 
 
@@ -554,36 +553,35 @@ def _record_authoring_hint(attribute: str, element: Sbase) -> None:
 
 
 def _record_content_loss(
-    what: str, reason: str, needed: int, count: int, element: Any
+    what: str, reason: str, advice: str, count: int, element: Any
 ) -> None:
     """Record content the document being written cannot carry.
 
     Args:
         what: the content, named in the report, e.g. `key-value pair(s)`
         reason: why the document cannot carry it, a clause of the report
-        needed: the fbc version which would carry the content
+        advice: how to keep the content in the document
         count: how many pieces of the content are lost
         element: the model element the content belongs to
     """
     record_construction_diagnostic(
         "unsupported_content",
-        f"{what} not written: {reason}; requires fbc {needed}.",
+        f"{what} not written: {reason}. {advice}",
         severity="error",
         example=str(element),
         count=count,
     )
     loss = _content_losses.group(
-        (what, reason), lambda: _ContentLoss(example=str(element), needed=needed)
+        (what, reason), lambda: _ContentLoss(example=str(element), advice=advice)
     )
     if loss is None:
         logger.error(
-            "The %s %s of '%s' are not written: %s. Declare fbc version %s to "
-            "keep them.",
+            "The %s %s of '%s' are not written: %s. %s",
             count,
             what,
             element,
             reason,
-            needed,
+            advice,
         )
         return
     loss.count += count
@@ -591,60 +589,31 @@ def _record_content_loss(
     logger.debug("The %s %s of '%s' are not written: %s.", count, what, element, reason)
 
 
-def _fbc_version_allows(
-    plugin: Any, needed: int, what: str, count: int, element: Any
-) -> bool:
-    """Say whether the fbc version of a document can carry this content.
+def _fbc_plugin_for_content(
+    sbase: libsbml.SBase, needed: int, what: str, count: int, element: Any
+) -> Any:
+    """Return a usable fbc plugin or report why this document cannot carry the content.
 
-    The one place which answers that, and which reports the content it
-    refuses. A `<fbc:keyValuePair>` and an `<fbc:userDefinedConstraint>` are
-    both fbc version 3, and in an fbc version 2 document libsbml creates the
-    element and answers every attribute of it with
-    `LIBSBML_UNEXPECTED_ATTRIBUTE` (measured with libsbml 5.21.2), so what
-    gets written is an empty element which no reader can use. The version is
-    read from the plugin of the created libsbml object, which is the version
-    of the document being written, rather than from the packages of the
-    `Model`, the way `Species._set_charge` reads it.
-
-    Declaring that version is one decision which keeps the content of every
-    element of the document, so the loss is collected and reported once per
-    kind of content and per reason, see `collect_content_losses`. A charge
-    which fbc version 2 cannot express is the other case and stays one report
-    per species: it is a refused **value**, different on each of them, and no
-    decision about the document rounds it, see `Species._set_charge`.
-
-    Args:
-        plugin: the fbc plugin the content would be created on, `None` for a
-            document which does not declare fbc at all
-        needed: the fbc version the content needs
-        what: the content, named in the report, e.g. `key-value pair(s)`
-        count: how many of them would be lost
-        element: the model element the content belongs to
-
-    Returns:
-        `True` if the content can be written, `False` if it was reported and
-        nothing is to be written
+    libSBML can create empty key-value pairs and user-defined constraints in
+    fbc v2 even though their attributes require v3. Check before creating them.
     """
+    plugin = sbase.getPlugin("fbc")
     if plugin is None:
-        _record_content_loss(
-            what,
-            "the document does not declare the fbc package",
-            needed,
-            count,
-            element,
+        reason = _no_plugin_reason(sbase, "fbc")
+    else:
+        have = plugin.getPackageVersion()
+        if have >= needed:
+            return plugin
+        reason = (
+            f"the content is fbc version {needed}, the document is fbc version {have}"
         )
-        return False
-    have: int = plugin.getPackageVersion()
-    if have < needed:
-        _record_content_loss(
-            what,
-            f"the content is fbc version {needed}, the document is fbc version {have}",
-            needed,
-            count,
-            element,
-        )
-        return False
-    return True
+    advice = (
+        f"Use SBML Level 3 with fbc version {needed} to keep them."
+        if sbase.getLevel() < 3
+        else f"Declare fbc version {needed} to keep them."
+    )
+    _record_content_loss(what, reason, advice, count, element)
+    return None
 
 
 def _sbo_term(sbo_term: Any) -> Any:
@@ -1280,7 +1249,12 @@ class Sbase:
         """
         if self.port is None or self.port is False:
             return None
-        what = f"The port of {type(self).__name__} '{self.sid}'"
+        identifier = (
+            self.sid or getattr(self, "variable", None) or getattr(self, "symbol", None)
+        )
+        what = f"The port of {type(self).__name__}"
+        if identifier:
+            what += f" '{identifier}'"
         if not in_model:
             return (
                 f"{what} is not created: the element is nested in an uncert "
@@ -1336,16 +1310,16 @@ class Sbase:
         """
         if self.port is None or self.port is False:
             return None
-        if model is None:
-            # the element is written without a model, which `_port_loss`
-            # states as one of its three reasons; the level and version are
-            # not looked at on that path
-            logger.error("%s", self._port_loss(False, SBML_LEVEL, SBML_VERSION))
-            return None
-        level: int = model.getLevel()
-        version: int = model.getVersion()
-        loss = self._port_loss(True, level, version)
-        if loss is not None:
+        level = model.getLevel() if model is not None else SBML_LEVEL
+        version = model.getVersion() if model is not None else SBML_VERSION
+        loss = self._port_loss(model is not None, level, version)
+        if model is None or loss is not None:
+            record_construction_diagnostic(
+                "unsupported_content",
+                "The requested comp port cannot be written.",
+                severity="error",
+                example=loss,
+            )
             logger.error("%s", loss)
             return None
 
@@ -1473,7 +1447,7 @@ class KeyValuePair(Sbase):
     `LIBSBML_UNEXPECTED_ATTRIBUTE` in fbc version 2 and attaches no fbc
     plugin without the package. Both are reported once for the element which
     carries the pairs, see `KeyValuePair.create_pairs` and
-    `_fbc_version_allows`, which answers the same question for an
+    `_fbc_plugin_for_content`, which answers the same question for an
     `<fbc:userDefinedConstraint>`.
 
     Neither `uncertainties` nor a nested list of `keyValuePairs` is offered:
@@ -1597,9 +1571,9 @@ class KeyValuePair(Sbase):
         if not pairs:
             return None
 
-        sbase_fbc: libsbml.FbcSBasePlugin | None = sbase.getPlugin("fbc")
-        if not _fbc_version_allows(
-            sbase_fbc, 3, "key-value pair(s)", len(pairs), element
+        if (
+            _fbc_plugin_for_content(sbase, 3, "key-value pair(s)", len(pairs), element)
+            is None
         ):
             return None
 

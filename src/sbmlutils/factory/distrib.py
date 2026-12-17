@@ -766,7 +766,8 @@ class Uncertainty(Sbase):
         parameter = _distribution_parameter(formula) if formula else None
         self._formula_parameter = parameter
 
-        if previous is None:
+        # The public list may have been edited since the last assignment.
+        if previous is None or previous not in self.uncertParameters:
             if parameter is not None:
                 self.uncertParameters.append(parameter)
             return

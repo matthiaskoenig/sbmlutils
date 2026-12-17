@@ -416,6 +416,18 @@ def _assert_nested_sbaseref_chain(sbaseref: libsbml.SBaseRef, prefix: str) -> No
     assert not level3.isSetSBaseRef()
 
 
+def test_nested_reference_needs_no_authoring_hints(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Plain nested references need neither a name nor an SBO term."""
+    model = Model("m", ports=[Port("p", idRef="sub", sBaseRef=SbaseRef(idRef="x"))])
+    with caplog.at_level(logging.WARNING, logger="sbmlutils.factory"):
+        doc = _write(model, tmp_path, validate=False)
+    port = doc.getModel().getPlugin("comp").getPort(0)
+    assert port.getSBaseRef().getIdRef() == "x"
+    assert not any("SbaseRef" in record.getMessage() for record in caplog.records)
+
+
 def test_nested_sbaseref_chain_is_written(tmp_path: Path) -> None:
     """Test that a three deep chain of nested `sBaseRef` survives a write and re-read.
 
@@ -1782,6 +1794,12 @@ def test_a_model_definition_cannot_be_written_as_a_document(tmp_path: Path) -> N
         )
     with pytest.raises(ValueError, match="not the model of a document"):
         model_definition.get_sbml()
+    path = tmp_path / "merged.xml"
+    with pytest.raises(ValueError, match="not the model of a document"):
+        create_model([Model(sid="main"), model_definition], filepath=path)
+    assert not path.exists()
+    with pytest.raises(ValueError, match="not the model of a document"):
+        Model.merge_definitions(model_definition)
 
 
 def test_create_sbml_of_a_model_says_what_it_takes() -> None:

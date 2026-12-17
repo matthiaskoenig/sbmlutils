@@ -32,6 +32,7 @@ end.
 import json
 import logging
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -136,6 +137,52 @@ def _simulate(sbml_path: Path) -> Simulation:
     return list(result.colnames), np.array(result)
 
 
+def external_sources(sbml_path: Path) -> list[Path]:
+    """Collect the files the external model definitions of a document name.
+
+    Follow nested references within the fixture directory only. Skip missing
+    files, remote sources and cycles back to the original document.
+
+    Args:
+        sbml_path: path of the SBML file
+
+    Returns:
+        the local files referenced directly or through other models
+    """
+    root = sbml_path.resolve().parent
+    found: dict[Path, None] = {}
+    pending: list[Path] = [sbml_path.resolve()]
+    while pending:
+        current = pending.pop()
+        doc: libsbml.SBMLDocument = libsbml.readSBMLFromFile(str(current))
+        comp: libsbml.CompSBMLDocumentPlugin | None = doc.getPlugin("comp")
+        if comp is None:
+            continue
+        definition: libsbml.ExternalModelDefinition
+        for definition in comp.getListOfExternalModelDefinitions():
+            if not definition.isSetSource():
+                continue
+            source = (current.parent / definition.getSource()).resolve()
+            if (
+                source.is_relative_to(root)
+                and source.is_file()
+                and source != sbml_path.resolve()
+                and source not in found
+            ):
+                found[source] = None
+                pending.append(source)
+    return list(found)
+
+
+def copy_external_sources(sbml_path: Path, out_dir: Path) -> None:
+    """Preserve relative paths for comp models simulated in a scratch directory."""
+    root = sbml_path.resolve().parent
+    for source in external_sources(sbml_path):
+        target = out_dir / source.relative_to(root)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+
+
 def roundtrip_sbml(sbml_path: Path, tmp_path: Path) -> Path:
     """Round trip an SBML file through the internal model.
 
@@ -147,6 +194,8 @@ def roundtrip_sbml(sbml_path: Path, tmp_path: Path) -> Path:
         the path of the round-tripped SBML
     """
     model = sbml_to_model(sbml_path)
+    if model.external_model_definitions:
+        copy_external_sources(sbml_path, tmp_path)
     roundtrip_path = tmp_path / "roundtrip.xml"
     create_model(
         model=model,
@@ -528,21 +577,6 @@ NONDETERMINISTIC: dict[str, str] = dict.fromkeys(
     "events with the same or no priority trigger at once, their order is random",
 )  # fmt: skip
 
-#: the cases which fail: each declares a `<comp:externalModelDefinition>`
-#: whose `comp:source` names a sibling file of the case, and the round trip
-#: preserves that reference rather than resolving it, as a reference is
-#: preserved. `roundtrip_sbml` writes into `tmp_path`, where the file the
-#: source names is not, so roadrunner cannot flatten the model it writes;
-#: every one of them loads once the file is next to it.
-#: Every other comp case round trips and simulates since `sbml_to_model` reads
-#: the comp package, see https://github.com/matthiaskoenig/sbmlutils/issues/469.
-# fmt: off
-CASES_EXTERNAL_MODEL: list[str] = [
-    "01165", "01167", "01168", "01471", "01472", "01473", "01475", "01476",
-    "01477", "01778",
-]
-# fmt: on
-
 #: math round trips as an L3 infix string. `libsbml.formulaToL3String` spells
 #: a MathML constant or csymbol by its name (`pi`, `INF`, `NaN`, `time`,
 #: `avogadro`), and `libsbml.parseL3FormulaWithModel` reads that name back as
@@ -552,11 +586,6 @@ _SHADOWED = "an id shadows a MathML constant in the L3 infix math"
 #: cases which do not round trip yet, with the reason, see
 #: https://github.com/matthiaskoenig/sbmlutils/issues/469
 KNOWN_FAILURES: dict[str, str] = {
-    **dict.fromkeys(
-        CASES_EXTERNAL_MODEL,
-        "the external model definition it references is not next to the "
-        "round trip, which preserves the reference rather than resolving it",
-    ),
     "01760": (
         f"{_SHADOWED}: the local parameter `avogadro` comes back as the "
         "avogadro csymbol, local parameters are not in scope of the parser"
@@ -840,18 +869,6 @@ def test_roundtrip_invents_no_cvterms(tmp_path: Path) -> None:
     assert cvterm_resource_count(roundtrip_path) == cvterm_resource_count(
         Path(REPRESSILATOR_SBML)
     )
-
-
-#: cases whose round trip depends on unit definitions being preserved
-CASES_UNITS: list[str] = ["00001", "00002", "00003", "00004"]
-
-
-@requires_roadrunner
-@pytest.mark.parametrize("case", CASES_UNITS)
-@requires_testsuite
-def test_roundtrip_units(case: str, tmp_path: Path) -> None:
-    """Test that unit definitions and unit references survive a round trip."""
-    assert_roundtrip_simulates_equal(suite_case(case), tmp_path)
 
 
 def _unit_references(sbml_path: Path) -> dict[str, Any]:

@@ -1143,7 +1143,7 @@ class Model(Sbase, FrozenClass):
         return packages
 
     @staticmethod
-    def merge_definitions(models: Iterable[Model]) -> Model:
+    def merge_definitions(models: Model | Iterable[Model]) -> Model:
         """Merge information from multiple models into a single model.
 
         The lists of the models are concatenated, the creators and the unit
@@ -1157,9 +1157,10 @@ class Model(Sbase, FrozenClass):
             the merged model
 
         Raises:
-            ValueError: if no models are provided
+            ValueError: if no models are provided or a model is a ModelDefinition
         """
         if isinstance(models, Model):
+            _check_document_model(models)
             return models
         models = list(models)
         if not models:
@@ -1170,6 +1171,7 @@ class Model(Sbase, FrozenClass):
         udefs: dict[str, UnitDefinition] = {}
         creators: dict[Creator, Any] = {}  # using a dict to keep order of insertion
         for m2 in models:
+            _check_document_model(m2)
             for key, value in m2.__dict__.items():
                 if key == "_preservation_diagnostics":
                     model._preservation_diagnostics += value
@@ -1421,6 +1423,18 @@ def _derive_model_keys() -> dict[str, Any]:
 Model._keys = _derive_model_keys()
 
 
+def _check_document_model(model: Model) -> None:
+    """Only a main model can be written or merged as a document root."""
+    if isinstance(model, ModelDefinition):
+        raise ValueError(
+            f"A ModelDefinition is not the model of a document: "
+            f"'{model.sid}' cannot be written on its own, a "
+            f"<comp:modelDefinition> lives next to the <model> of a "
+            f"document. Put it in the `model_definitions` of a `Model` "
+            f"and write that model."
+        )
+
+
 class Document(Sbase):
     """The SBML document a model is written into.
 
@@ -1465,14 +1479,7 @@ class Document(Sbase):
             ValueError: if the model is a `ModelDefinition`, which is a model
                 of the document but not the model of the document
         """
-        if isinstance(model, ModelDefinition):
-            raise ValueError(
-                f"A ModelDefinition is not the model of a document: "
-                f"'{model.sid}' cannot be written on its own, a "
-                f"<comp:modelDefinition> lives next to the <model> of a "
-                f"document. Put it in the `model_definitions` of a `Model` "
-                f"and write that model."
-            )
+        _check_document_model(model)
         self.model = model
         self.sid = sid
         self.name = name

@@ -1472,6 +1472,19 @@ def test_a_formula_assigned_after_construction_is_written() -> None:
     assert libsbml.formulaToL3String(distribution.getMath()) == "uniform(0, 1)"
 
 
+def test_reassign_formula_after_removing_distribution() -> None:
+    """A removed distribution can be replaced or cleared through the shortcut."""
+    uncertainty = Uncertainty(formula="normal(0, 1)")
+    uncertainty.uncertParameters.clear()
+    uncertainty.formula = "uniform(0, 1)"
+    doc = _uncertainty_document(uncertainty)
+    (distribution,) = _children(doc)
+    assert libsbml.formulaToL3String(distribution.getMath()) == "uniform(0, 1)"
+    uncertainty.uncertParameters.clear()
+    uncertainty.formula = None
+    assert not uncertainty.uncertParameters
+
+
 def test_a_formula_unset_after_construction_writes_no_distribution() -> None:
     """Test that an uncertainty whose formula is unset loses the distribution.
 

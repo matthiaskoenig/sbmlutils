@@ -34,8 +34,6 @@ def test_report_with_companions(tmp_path: Path) -> None:
 def test_compatibility_imports() -> None:
     """Established import paths delegate to the same implementations."""
     from sbmlutils import comp, factory, layout, report
-    from sbmlutils.comp import flatten
-    from sbmlutils.layout.layout import Layout
     from sbmlutils.report.units import udef_to_string
 
     assert (
@@ -43,8 +41,8 @@ def test_compatibility_imports() -> None:
     )
     assert comp.create_ports is factory.comp.create_ports
     assert comp.flatten_sbml is factory.comp.flatten_sbml
-    assert flatten.flatten_sbml_doc is factory.comp.flatten_sbml_doc
-    assert Layout is layout.Layout is factory.Layout
+    assert comp.flatten_sbml_doc is factory.comp.flatten_sbml_doc
+    assert layout.Layout is factory.layout.Layout is factory.Layout
     assert udef_to_string is factory.units.udef_to_string
     assert report.create_report is create_report
 

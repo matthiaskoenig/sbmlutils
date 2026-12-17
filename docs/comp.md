@@ -1,5 +1,7 @@
 # Model composition
 
+Import composition helpers from `sbmlutils.factory.comp`. This replaces the old `sbmlutils.comp.comp` and `sbmlutils.comp.flatten` modules. Existing imports such as `from sbmlutils.comp import flatten_sbml` still work.
+
 Large models are built from smaller ones. The SBML [comp](https://sbml.org/documents/specifications/level-3/version-1/comp/) package makes this explicit: a model includes other models as *submodels*, exposes elements through *ports*, and connects them by *replacing* an element of a submodel with one of the parent model.
 
 ## Ports
