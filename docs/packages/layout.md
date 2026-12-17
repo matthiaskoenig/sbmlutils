@@ -12,7 +12,7 @@ The factory writes the entries in `Model.layouts` into the SBML document. Each c
 from copy import deepcopy
 from pathlib import Path
 
-from sbmlutils import layout
+from sbmlutils.factory import layout
 from sbmlutils.factory import (
     Compartment,
     Model,
@@ -263,4 +263,4 @@ assert connection.getCurve().getCurveSegment(0).getEnd().getZOffset() == box.get
 
 `read_sbml` and `write_sbml` preserve layout through libSBML. Keep the `SBMLDocument` alive while editing its graphical objects. The factory parser `sbml_to_model` omits layouts, so use the libSBML document when changing an existing diagram.
 
-See the [layout API](../api/layout.layout.md) for factory signatures and `python -m examples.tiny.tiny` for a larger pathway. Rendering and image export with Cytoscape belong to the [cy3sbml Python package](https://pypi.org/project/cy3sbml/).
+See the [layout API](../api/factory.md#sbmlutils.factory.Layout) for factory signatures and `python -m examples.tiny.tiny` for a larger pathway. Rendering and image export with Cytoscape belong to the [cy3sbml Python package](https://pypi.org/project/cy3sbml/).

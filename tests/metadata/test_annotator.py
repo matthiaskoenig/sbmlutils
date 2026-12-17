@@ -4,6 +4,7 @@ import logging
 import re
 from collections.abc import Iterable
 from pathlib import Path
+from zipfile import ZipFile
 
 import libsbml
 import pytest
@@ -570,3 +571,24 @@ def test_annotate_sbml_requires_an_annotation_file(
             annotations_path=annotations_path or tmp_path,
             filepath=tmp_path / "annotated.xml",
         )
+
+
+def test_annotation_sheet_rejects_xml_entities(tmp_path: Path) -> None:
+    """An XML entity declaration in an XLSX worksheet must stop the reader."""
+    from defusedxml.common import EntitiesForbidden
+
+    path = tmp_path / "entities.xlsx"
+    with ZipFile(DEMO_ANNOTATIONS) as source, ZipFile(path, "w") as target:
+        for name in source.namelist():
+            data = source.read(name)
+            if name == "xl/worksheets/sheet1.xml":
+                data = data.replace(
+                    b"<worksheet ",
+                    b'<!DOCTYPE worksheet [<!ENTITY x "test">]><worksheet ',
+                    1,
+                )
+            target.writestr(name, data)
+
+    with pytest.raises((EntitiesForbidden, ValueError)) as exc:
+        ModelAnnotator.read_annotations_df(path)
+    assert isinstance(exc.value.__cause__ or exc.value, EntitiesForbidden)

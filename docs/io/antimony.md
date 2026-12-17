@@ -1,11 +1,12 @@
 # Antimony
 
-[Antimony](https://tellurium.readthedocs.io/en/latest/antimony.html) is a compact text notation for models. `sbmlutils.parser` reads it as SBML or as a Python model definition.
+[Antimony](https://tellurium.readthedocs.io/en/latest/antimony.html) is a compact text notation for models. `sbmlutils.io` converts between Antimony and SBML. Use `sbmlutils.parser` to build a Python model definition.
 
 ## Reading
 
 ```python
-from sbmlutils.parser import antimony_to_model, antimony_to_sbml
+from sbmlutils.io import antimony_to_sbml
+from sbmlutils.parser import antimony_to_model
 
 source = """
 model example
@@ -17,7 +18,7 @@ sbml_str = antimony_to_sbml(source)
 model = antimony_to_model(source)
 ```
 
-Both functions accept Antimony as a string or as a path to an `.ant` file.
+Both functions accept Antimony as a string or as a path to an `.ant` file. The original `sbmlutils.parser.antimony_to_sbml` import remains available.
 
 ## Writing
 

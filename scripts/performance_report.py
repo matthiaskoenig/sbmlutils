@@ -1,4 +1,4 @@
-"""Measure imports, validation and reporting in fresh processes.
+"""Measure imports, parsing, validation and reporting in fresh processes.
 
 Run ``python scripts/performance_report.py --size 10000`` from an installed
 checkout. Output is JSON; Unix peak RSS includes native library allocations.
@@ -9,22 +9,22 @@ import argparse
 import importlib
 import json
 import logging
-import os
 import subprocess
 import sys
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from sbmlutils.console import console
+from sbmlutils.console import console, quiet
 
 CASES = (
     "import_io",
     "import_factory",
+    "import_parser",
+    "parse_model",
     "validate_full",
     "validate_fast",
-    "report_full",
-    "report_light",
-    "report_unnamed",
+    "report_html",
 )
 
 
@@ -42,7 +42,7 @@ def measure(case: str, size: int) -> dict[str, object]:
     """Measure one workflow after preparing its synthetic model."""
     logging.disable(logging.CRITICAL)
     if case.startswith("import_"):
-        module = "sbmlutils.io.sbml" if case == "import_io" else "sbmlutils.factory"
+        module = "sbmlutils." + case.removeprefix("import_")
         started = time.perf_counter()
         importlib.import_module(module)
         return {
@@ -53,21 +53,22 @@ def measure(case: str, size: int) -> dict[str, object]:
 
     import libsbml
 
-    from sbmlutils.report.sbmlinfo import SBMLDocumentInfo
     from sbmlutils.validation import ValidationOptions, validate_doc
 
     doc = libsbml.SBMLDocument(3, 2)
     model = doc.createModel()
     model.setId("benchmark")
     for k in range(size):
-        if case == "report_unnamed":
-            model.createConstraint().setMath(libsbml.parseL3Formula("true"))
-        else:
-            parameter = model.createParameter()
-            parameter.setId(f"p{k}")
-            parameter.setValue(k)
-            parameter.setConstant(True)
-            parameter.setUnits("dimensionless")
+        parameter = model.createParameter()
+        parameter.setId(f"p{k}")
+        parameter.setValue(k)
+        parameter.setConstant(True)
+        parameter.setUnits("dimensionless")
+
+    if case == "parse_model":
+        from sbmlutils.parser import sbml_to_model
+
+        xml = libsbml.writeSBMLToString(doc)
 
     before = peak_memory_mib()
     started = time.perf_counter()
@@ -80,17 +81,17 @@ def measure(case: str, size: int) -> dict[str, object]:
         result = validate_doc(doc, options)
         if not result.is_valid():
             raise RuntimeError("The benchmark model did not validate")
+    elif case == "parse_model":
+        parsed = sbml_to_model(xml)
+        if len(parsed.parameters) != size:
+            raise RuntimeError("The parser lost parameters")
     else:
-        lightweight = case == "report_light"
-        report = SBMLDocumentInfo(
-            doc,
-            include_derived_units=not lightweight,
-            include_xml=not lightweight,
-            include_math=not lightweight,
-        )
-        # Exercise serialization without retaining a complete JSON string.
-        with Path(os.devnull).open("w") as stream:
-            report.write_json(stream)
+        from sbmlutils.io import create_report
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "benchmark.xml"
+            libsbml.writeSBMLToFile(doc, str(path))
+            create_report(path)
 
     return {
         "case": case,
@@ -111,7 +112,9 @@ def main() -> None:
         parser.error("--size must be positive")
     if args.case is not None:
         # machine readable for the parent process, which parses the line
-        sys.stdout.write(json.dumps(measure(args.case, args.size)) + "\n")
+        with quiet():
+            measurement = measure(args.case, args.size)
+        sys.stdout.write(json.dumps(measurement) + "\n")
         return
     measurements = []
     for case in CASES:

@@ -18,7 +18,8 @@ split along the SBML packages:
 - `sbmlutils.factory.core_elements`: the elements of SBML core
 - `sbmlutils.factory.distrib`: the uncertainties of the distrib package
 - `sbmlutils.factory.fbc`: the elements of the fbc package
-- `sbmlutils.factory.comp`: the elements of the comp package
+- `sbmlutils.factory.comp`: comp elements and model flattening
+- `sbmlutils.factory.layout`: diagrams and glyphs
 - `sbmlutils.factory.model`: `Model`, `ModelDefinition`, `Document` and
   `create_model`
 """
@@ -28,13 +29,8 @@ split along the SBML packages:
 # in them, which is the order of the API reference, and are therefore not
 # sorted. The API reference renders a re-exported class or function only when
 # `docs/api/factory.md` lists it in `members`, which a test keeps complete.
-import importlib as _importlib
-import warnings as _warnings
-from typing import TYPE_CHECKING as _TYPE_CHECKING
-from typing import Any as _Any
-
 from pymetadata.core.creator import Creator as Creator
-from numpy import nan as NaN
+from math import nan as NaN
 from sbmlutils.reaction_equation import (
     EquationPart as EquationPart,
     ReactionEquation as ReactionEquation,
@@ -66,6 +62,7 @@ from sbmlutils.factory.units import (
     UnitDefinition as UnitDefinition,
     Units as Units,
     ValueWithUnit as ValueWithUnit,
+    udef_to_string as udef_to_string,
 )
 from sbmlutils.factory.core_elements import (
     Function as Function,
@@ -78,7 +75,6 @@ from sbmlutils.factory.core_elements import (
     AssignmentRule as AssignmentRule,
     RateRule as RateRule,
     AlgebraicRule as AlgebraicRule,
-    Formula as Formula,
     KineticLaw as KineticLaw,
     Reaction as Reaction,
     EventAssignment as EventAssignment,
@@ -111,6 +107,17 @@ from sbmlutils.factory.comp import (
     Deletion as Deletion,
     PortType as PortType,
     Port as Port,
+    create_external_model_definition as create_external_model_definition,
+    add_submodel_from_emd as add_submodel_from_emd,
+    create_ports as create_ports,
+    flatten_sbml as flatten_sbml,
+    flatten_sbml_doc as flatten_sbml_doc,
+)
+from sbmlutils.factory.layout import (
+    SpeciesGlyph as SpeciesGlyph,
+    CompartmentGlyph as CompartmentGlyph,
+    ReactionGlyph as ReactionGlyph,
+    Layout as Layout,
 )
 from sbmlutils.factory import _core, units
 from sbmlutils.factory.model import (
@@ -135,6 +142,7 @@ __all__ = [
     "AlgebraicRule",
     "AssignmentRule",
     "Compartment",
+    "CompartmentGlyph",
     "Constraint",
     "Creator",
     "Delay",
@@ -146,12 +154,12 @@ __all__ = [
     "ExternalModelDefinition",
     "FactoryResult",
     "FluxObjective",
-    "Formula",
     "Function",
     "GeneProduct",
     "InitialAssignment",
     "KeyValuePair",
     "KineticLaw",
+    "Layout",
     "LocalParameter",
     "Model",
     "ModelDefinition",
@@ -167,10 +175,12 @@ __all__ = [
     "RateRule",
     "Reaction",
     "ReactionEquation",
+    "ReactionGlyph",
     "ReplacedBy",
     "ReplacedElement",
     "SbaseRef",
     "Species",
+    "SpeciesGlyph",
     "Submodel",
     "Trigger",
     "UncertParameter",
@@ -188,101 +198,6 @@ __all__ = [
 
 # `_core` and `units` import `Uncertainty` for the type checker only, since
 # `distrib` builds on them; it is bound into them here, after `distrib` was
-# imported, so that `typing.get_type_hints` resolves their annotations. The
-# layout package builds on this package and binds `Layout` into
-# `sbmlutils.factory.model` the same way once it defined it, it is imported
-# here so that this happens whenever the package is imported.
+# imported, so that `typing.get_type_hints` resolves their annotations.
 _core.Uncertainty = Uncertainty
 units.Uncertainty = Uncertainty
-_importlib.import_module("sbmlutils.layout.layout")
-
-#: the names the module `sbmlutils.factory` only imported, before it was split
-#: into a package, mapped to the module they come from and the name in it
-#: (`None` for a module)
-_DEPRECATED_NAMES: dict[str, tuple[str, str | None]] = {
-    "AbstractContextManager": ("contextlib", "AbstractContextManager"),
-    "Annotation": ("sbmlutils.metadata.annotator", "Annotation"),
-    "Any": ("typing", "Any"),
-    "BQB": ("sbmlutils.metadata", "BQB"),
-    "BQM": ("sbmlutils.metadata", "BQM"),
-    "ClassVar": ("typing", "ClassVar"),
-    "ContextVar": ("contextvars", "ContextVar"),
-    "FrozenClass": ("sbmlutils.utils", "FrozenClass"),
-    "Iterable": ("collections.abc", "Iterable"),
-    "Iterator": ("collections.abc", "Iterator"),
-    "Literal": ("typing", "Literal"),
-    "Notes": ("sbmlutils.notes", "Notes"),
-    "NotesFormat": ("sbmlutils.notes", "NotesFormat"),
-    "Path": ("pathlib", "Path"),
-    "SBO": ("sbmlutils.metadata", "SBO"),
-    "ScopedLossCollector": ("sbmlutils.validation", "ScopedLossCollector"),
-    "Sequence": ("collections.abc", "Sequence"),
-    "StrEnum": ("enum", "StrEnum"),
-    "TypeAlias": ("typing", "TypeAlias"),
-    "TypedDict": ("typing", "TypedDict"),
-    "UndefinedUnitError": ("pint", "UndefinedUnitError"),
-    "Union": ("typing", "Union"),
-    "UnionType": ("types", "UnionType"),
-    "UnitRegistry": ("pint", "UnitRegistry"),
-    "annotator": ("sbmlutils.metadata", "annotator"),
-    "check": ("sbmlutils.validation", "check"),
-    "contextmanager": ("contextlib", "contextmanager"),
-    "create_metaid": ("sbmlutils.utils", "create_metaid"),
-    "dataclass": ("dataclasses", "dataclass"),
-    "datetime": ("datetime", None),
-    "deepcopy": ("copy", "deepcopy"),
-    "detect_format": ("sbmlutils.notes", "detect_format"),
-    "get_args": ("typing", "get_args"),
-    "get_origin": ("typing", "get_origin"),
-    "get_type_hints": ("typing", "get_type_hints"),
-    "inspect": ("inspect", None),
-    "json": ("json", None),
-    "libsbml": ("libsbml", None),
-    "logging": ("logging", None),
-    "namedtuple": ("collections", "namedtuple"),
-    "np": ("numpy", None),
-    "numbers": ("numbers", None),
-    "re": ("re", None),
-    "sbml_to_antimony": ("sbmlutils.io", "sbml_to_antimony"),
-    "write_sbml": ("sbmlutils.io", "write_sbml"),
-}
-
-
-# The module `__getattr__` is defined for the runtime only: the type checker
-# would otherwise type every unknown attribute of the package as `Any` instead
-# of reporting it, and the deprecated names are not part of its API.
-if not _TYPE_CHECKING:
-
-    def __getattr__(name: str) -> _Any:
-        """Resolve a name the module `sbmlutils.factory` only imported.
-
-        Code imported such names from the module, e.g. `sbml_to_antimony`, which
-        the package does not re-export. They still resolve, with a
-        `DeprecationWarning` which names the import to use instead.
-
-        Args:
-            name: the name of the attribute
-
-        Returns:
-            the object the module had under the name
-
-        Raises:
-            AttributeError: if the module never had the name
-        """
-        if name not in _DEPRECATED_NAMES:
-            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-        module_name, attribute = _DEPRECATED_NAMES[name]
-        if attribute is not None:
-            instead = f"from {module_name} import {attribute}"
-        elif module_name != name:
-            instead = f"import {module_name} as {name}"
-        else:
-            instead = f"import {module_name}"
-        _warnings.warn(
-            f"`sbmlutils.factory.{name}` is deprecated and will be removed, "
-            f"use `{instead}`",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        module = _importlib.import_module(module_name)
-        return module if attribute is None else getattr(module, attribute)

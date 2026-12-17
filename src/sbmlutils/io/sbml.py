@@ -79,7 +79,7 @@ def read_sbml(
             doc=doc,
             options=validation_options,
             # an SBML string is named, not repeated in the report
-            title=label if _is_xml_source(source) else str(Path(source).resolve()),
+            title=label if files.is_xml_source(source) else str(Path(source).resolve()),
         )
 
     return doc
@@ -96,18 +96,6 @@ def _shorten(source: Path | str, limit: int = 200) -> str:
     """Shorten a source for a message, a string which is not a path can be a document."""
     text = str(source)
     return text if len(text) <= limit else text[:limit] + "..."
-
-
-def _is_xml_source(source: Path | str) -> bool:
-    """Recognize XML content, including namespace-prefixed or malformed SBML.
-
-    An existing string filename takes precedence; a Path always names a file.
-    """
-    return (
-        isinstance(source, str)
-        and source.lstrip("\ufeff \t\r\n").startswith("<")
-        and not files.is_file(source)
-    )
 
 
 def _read_document(
@@ -136,7 +124,7 @@ def _read_document(
     """
     if max_bytes is not None and max_bytes < 0:
         raise ValueError("max_bytes must be nonnegative")
-    if _is_xml_source(source):
+    if files.is_xml_source(source):
         if max_bytes is not None and (
             len(str(source)) > max_bytes or len(str(source).encode("utf-8")) > max_bytes
         ):
@@ -333,7 +321,7 @@ def validate_sbml(
     :raises FileNotFoundError: if `source` is no SBML string and no existing file
     :raises ValueError: if an optional input restriction is exceeded
     """
-    if not _is_xml_source(source):
+    if not files.is_xml_source(source):
         if files.is_dir(source):
             raise IsADirectoryError(
                 f"SBML source is a directory, not an SBML file: '{source}'"
@@ -345,7 +333,7 @@ def validate_sbml(
     if title is None:
         # the report names what was validated, a file by its absolute path,
         # which `validate_doc` turns into a link a terminal can open
-        title = label if _is_xml_source(source) else str(Path(source).resolve())
+        title = label if files.is_xml_source(source) else str(Path(source).resolve())
     return validate_doc(
         doc=doc,
         options=validation_options,

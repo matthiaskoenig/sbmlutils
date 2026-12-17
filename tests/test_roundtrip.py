@@ -793,10 +793,7 @@ def test_roundtrip_invents_no_cvterms(tmp_path: Path) -> None:
     `Sbase._set_fields` used to inject an `Annotation(BQB.IS, f"sbo/{sboTerm}")`
     whenever an sboTerm was set, which duplicated the sboTerm attribute as a
     CVTerm and forced a metaid onto elements which had none. The same
-    duplication happened a second time on the read side: `sbml_to_model` built
-    an element's annotations from `SBMLDocumentInfo.sbase_dict`, which also
-    synthesizes a `BQB_IS` CVTerm for the sboTerm, a behaviour meant for the
-    sbml4humans report, not for a `Model` which is written back out.
+    duplication also happened when the parser synthesized a CVTerm for the SBO attribute.
 
     The count compares CVTerm resources rather than raw CVTerm objects,
     because `annotator.ModelAnnotator.annotate_sbase` calls libsbml's

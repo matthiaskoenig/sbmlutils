@@ -1,33 +1,39 @@
 # ODE export
 
-An SBML model describes a system of ordinary differential equations (ODEs), but it is not written as one: the equations follow from the reactions, rules, events and units of the model. The ODE export derives this system and writes it as code which simulates the model (**python**, **Diffrax/JAX**, **julia**, **R**) and as a document which describes it (**typst**, **LaTeX**, **markdown**).
-
-The ODE export uses the shared Rust generator in [sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/odes/). Import `OdeSystem` directly from `sbmlsim_core`.
-
-The system uses the native quantities of the SBML state variables. A species is a state in amount or concentration as the model declares it. For a species in concentration, the ODE includes dilution when its compartment changes size.
-
-## Quick start
+Use `export_ode` to write the equations of a kinetic model as a document or executable code. [sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/odes/) reads the original SBML and generates the output. The function returns the path it wrote.
 
 ```python
-from sbmlsim_core import OdeSystem
-from sbmlutils.resources import REPRESSILATOR_SBML
+from sbmlutils.io import export_ode
+from sbmlutils.resources import EXAMPLES_DIR
 
-system = OdeSystem.from_sbml(REPRESSILATOR_SBML)
-
-code: str = system.render("python")  # the code or document as a string
-system.write("model.py")  # the format from the suffix of the file
-system.write("model.typ")  # the Typst document of the system
-system.write("model.md")  # the markdown document of the system
+source = EXAMPLES_DIR / "minimal_model.xml"
+equations = export_ode(source, "equations.md")
+program = export_ode(source, "kinetics.py")
 ```
 
-The example uses the repressilator model bundled with sbmlutils. Pass original XML bytes or a trusted file path for another model. `system.write("model_jax.py", fmt="diffrax")` selects JAX explicitly because Python and Diffrax share `.py`. Mathematical analysis, comp expansion, formatting and templates run in Rust.
+For the reaction `S1 -> S2`, the same rate `k1 * S1` enters the two amount derivatives with opposite signs. Compare the rate in the Markdown document with the generated Python function.
 
-`create_model(..., create_markdown=True)` writes the markdown document of the ODE system next to the SBML file, see [Model creation](creation.md).
+```mermaid
+flowchart LR
+    A(["S1"]) --> J["J0 = k1 × S1"]
+    J --> B(["S2"])
+    J -.-> L["dS1/dt = −J0"]
+    J -.-> R["dS2/dt = +J0"]
+    classDef rate fill:#ccfbf1,stroke:#0f766e,color:#134e4a
+    class J rate
+```
 
-## Shared generator
+## Choose a format
 
-See [ODE source exports](https://matthiaskoenig.github.io/sbmlsim-core/odes/) for options, companion documents, typed equations, custom templates and native/browser usage.
+The output suffix usually selects the format. Pass `fmt` to override it, for example `export_ode(source, "solver.py", fmt="diffrax")`.
 
-The deprecated `sbmlutils.converters.ode` namespace retains the public `OdeSystem`, `FORMATS`, `Format`, `render`, `write` and `render_template` spellings, with `system` and `formats` aliases. Former Python printer internals are replaced by Rust and are no longer re-exported. Import the public API from `sbmlsim_core` for new code.
+| Goal | Format names |
+| --- | --- |
+| Review or publish equations | `markdown`, `latex`, `typst` |
+| Generate executable source | `python`, `diffrax`, `julia`, `r` |
 
-The shared `typeset()` target returns JSON-compatible linked LaTeX data instead of the former Python dataclasses. Pass original bytes or the factory's written file path; live libSBML document objects and Python printer callbacks are replaced by the Rust source API.
+Pass a trusted file path when the model refers to local files. For standalone SBML in memory, pass XML text or bytes. The backend reports unsupported model features. A [flux balance model](packages/fbc.md) with bounds alone has no kinetic rate law to export.
+
+## Export during model creation
+
+Set `create_markdown=True` in [`create_model`](creation.md) to write the equations next to the SBML file. The returned `FactoryResult.markdown_path` points to the document. For custom rendering options or several exports from one parsed model, use `sbmlsim_core.OdeSystem` directly.

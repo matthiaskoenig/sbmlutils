@@ -1,4 +1,3 @@
-"""Package for SBML Reports.
+"""Portable HTML reports from SBML4Humans."""
 
-This package allows to create human readable and browsable SBML reports.
-"""
+from sbmlutils.io import create_report as create_report

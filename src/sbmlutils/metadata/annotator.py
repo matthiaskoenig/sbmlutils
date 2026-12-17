@@ -11,6 +11,8 @@ A standard workflow is looking up the components for instance in things like OLS
 ontology lookup service.
 """
 
+from __future__ import annotations
+
 import logging
 import re
 from collections.abc import Iterable
@@ -674,7 +676,7 @@ class ModelAnnotator:
     # --- File IO ---
 
     @staticmethod
-    def read_annotations_df(file_path: Path, file_format: str = "*") -> "pd.DataFrame":  # noqa: UP037
+    def read_annotations_df(file_path: Path, file_format: str = "*") -> pd.DataFrame:
         """Read annotations from given file into DataFrame.
 
         Supports "xlsx", "tsv", "csv", "json", "*"

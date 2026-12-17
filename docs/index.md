@@ -1,36 +1,38 @@
-![](images/sbmlutils-logo-small.png)
+# sbmlutils
 
-# sbmlutils: python utilities for SBML
-[![GitHub Actions CI/CD Status](https://github.com/matthiaskoenig/sbmlutils/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/matthiaskoenig/sbmlutils/actions/workflows/ci-cd.yml) [![Documentation](https://img.shields.io/badge/docs-sbmlutils-008080.svg)](https://matthiaskoenig.github.io/sbmlutils) [![Version](https://img.shields.io/pypi/v/sbmlutils.svg)](https://pypi.org/project/sbmlutils/) [![Python Versions](https://img.shields.io/pypi/pyversions/sbmlutils.svg)](https://pypi.org/project/sbmlutils/) [![MIT License](https://img.shields.io/pypi/l/sbmlutils.svg)](https://opensource.org/licenses/MIT) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.597149.svg)](https://doi.org/10.5281/zenodo.597149)
+Build, validate and exchange [SBML](https://sbml.org) models in Python. Define a model with `sbmlutils.factory` or read an existing file with `sbmlutils.io`. Both workflows use [libSBML](https://sbml.org/software/libsbml/) to represent the document.
 
-`sbmlutils` is a collection of python utilities for working with models in the [Systems Biology Markup Language](https://sbml.org) (SBML), built on [libsbml](https://sbml.org/software/libsbml/). The source code is available from [https://github.com/matthiaskoenig/sbmlutils](https://github.com/matthiaskoenig/sbmlutils).
+[Install sbmlutils](installation.md){ .md-button .md-button--primary }
+[Explore examples](examples.md){ .md-button }
 
-## Background
+## From a model to a result
 
-SBML is the exchange format for computational models in systems biology ([Keating *et al.* 2020](references.md#sbml), [Hucka *et al.* 2019](references.md#sbml)), and libsbml is the reference implementation for reading and writing it. Working with libsbml directly is verbose: every element is created on the model, every attribute is set through a setter, and every call returns a status code which has to be checked. A compartment with a unit and an annotation is a dozen statements.
+```mermaid
+flowchart TB
+    A["Python model"] -->|create_model| S[("SBML file")]
+    E["Existing SBML"] -->|read_sbml| D["libSBML document"]
+    D -->|write_sbml| S
+    B["Antimony"] -->|antimony_to_model| A
+    S -->|validate_sbml| V["Validation findings"]
+    S -->|export_ode| O["Code or equations"]
+    S -->|create_report| R["Interactive HTML"]
+    classDef model fill:#ccfbf1,stroke:#0f766e,stroke-width:2px,color:#134e4a
+    classDef output fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e
+    class S model
+    class V,O,R output
+```
 
-`sbmlutils` is the layer above it. A model is written as a python object - a `Model` holding `Compartment`, `Species`, `Parameter` and `Reaction` objects - and `create_model` turns that definition into a validated SBML file. The definition is data, so it can be composed, parameterized and generated, and the units, annotations and notes belong to the element they describe instead of being applied afterwards.
-
-Around this core the package collects the tasks which come with SBML models: validating them, merging them, flattening a hierarchical model, converting them to other formats, and describing them in a human readable report.
-
-## Features
-
-- **[Model creation](creation.md)** - define a model as python objects and write it as SBML with `create_model`.
-- **Packages** - examples for [core](packages/core.md), hierarchical composition ([comp](packages/comp.md)), distributions and uncertainties ([distrib](packages/distrib.md)), flux balance constraints ([fbc](packages/fbc.md)), collections of model elements ([groups](packages/groups.md)), and diagram geometry ([layout](packages/layout.md)).
-- **[Reading and writing](io.md)** - read and write SBML files and strings, import [Antimony](io/antimony.md) and [XPP](io/xpp.md), or recover a Python model definition.
-- **[Validation](validation.md)** - the libsbml checks with a readable report and configurable consistency options.
-- **[Annotations](annotations.md)** - MIRIAM annotations and SBO terms on every element, either in the model definition or applied to an existing model from an annotation spreadsheet.
-- **[Notes](notes.md)** - element documentation written as markdown, converted to the XHTML notes SBML requires.
-- **[Units](units.md)** - units are written as strings (`mmole/min/l`), parsed with [pint](https://pint.readthedocs.io) and converted into SBML unit definitions; the model is checked for unit consistency.
-- **[COMBINE archives](omex.md)** - models packaged as OMEX archives through [pymetadata](https://github.com/matthiaskoenig/pymetadata).
-- **[Reports](reports.md)** - the complete content of a model as JSON, the basis of the reports on [sbml4humans.de](https://sbml4humans.de).
-- **[ODE export](ode.md)** - the system of ordinary differential equations of a model as code which simulates it (python, julia, R) and as a document which describes it (typst, LaTeX, markdown), by the package [sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/odes/).
-
-[How it works](architecture.md) explains with diagrams what happens between a model definition and a validated file, how findings are reported, what makes a large model fast and how untrusted files are handled. The specifications behind the language and its packages are cited in [References](references.md).
+| Start with | Follow this guide |
+| --- | --- |
+| A reaction network | [Create a model](creation.md), set [units](units.md) and [validate](validation.md) |
+| An existing file | [Read SBML](io.md), convert [Antimony](io/antimony.md) or open a [COMBINE archive](omex.md) |
+| Model metadata | Add [annotations](annotations.md) and [notes](notes.md) |
+| A specialized model | [Composition](packages/comp.md), [uncertainty](packages/distrib.md), [flux bounds](packages/fbc.md), [groups](packages/groups.md) or [layout](packages/layout.md) |
+| A model to share | Write an [HTML report](reports.md) or [export equations and code](ode.md) |
 
 ## Quickstart
 
-A model is a python object, `create_model` writes it as SBML:
+This example converts glucose to glucose 6-phosphate. The rate depends on glucose concentration, a maximum rate and a half-saturation constant.
 
 ```python
 from pathlib import Path
@@ -88,20 +90,16 @@ model = Model(
 result = create_model(model=model, filepath=Path("glucose_uptake.xml"))
 ```
 
-Existing models are read, validated and described:
+Use the written file to generate a report and a Markdown document with the equations.
 
 ```python
-from sbmlutils.io import read_sbml, validate_sbml
-from sbmlutils.report.sbmlinfo import SBMLDocumentInfo
+from sbmlutils.io import create_report, export_ode
 
-doc = read_sbml("glucose_uptake.xml")
-validate_sbml("glucose_uptake.xml")
-
-info = SBMLDocumentInfo.from_sbml("glucose_uptake.xml")
-print(info.to_json()[:200])
+create_report(result.sbml_path, "glucose_uptake.html")
+export_ode(result.sbml_path, "glucose_uptake.md")
 ```
 
-Continue with [Installation](installation.md) and the [model creation guide](creation.md).
+See [How it works](architecture.md) for the model lifecycle and [References](references.md) for the specifications.
 
 ## How to cite
 

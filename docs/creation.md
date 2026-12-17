@@ -69,7 +69,9 @@ result = create_model(model=model, filepath=Path("glycolysis.xml"))
 
 `create_model` returns a `FactoryResult` with the `sbml_path` it wrote and the created `Model`. It validates the model by default, see [Validation](validation.md). The steps it runs, and what to tune for a large model, are drawn in [How it works](architecture.md#creating-a-model).
 
-The created model can be serialized to additional formats next to the SBML file, which makes the result easy to inspect: `create_antimony=True` writes the [Antimony](io/antimony.md) notation of the model to `glycolysis.ant`, and `create_markdown=True` writes the [ODE system](ode.md) as markdown to `glycolysis.md`. Both are off by default; the paths of the written files are on the result as `antimony_path` and `markdown_path`.
+### Optional output files
+
+By default, `create_model` writes only SBML. Choose additional outputs independently. Each uses the final SBML file, including any annotations applied from a spreadsheet.
 
 ```python
 result = create_model(
@@ -77,8 +79,19 @@ result = create_model(
     filepath=Path("glycolysis.xml"),
     create_antimony=True,
     create_markdown=True,
+    create_report=True,
 )
 ```
+
+| Option | File | Result field |
+| --- | --- | --- |
+| [`create_antimony`](io/antimony.md) | `glycolysis.ant` | `antimony_path` |
+| [`create_markdown`](ode.md) | `glycolysis.md` | `markdown_path` |
+| [`create_report`](reports.md) | `glycolysis.html` | `report_path` |
+
+A disabled output has a `None` path. For models without kinetic laws, leave `create_markdown` off.
+
+### Add elements programmatically
 
 The elements can be passed to the constructor or assigned afterwards, which is useful when they are built programmatically:
 
@@ -125,7 +138,7 @@ Reaction("R5", equation="=> cit")  # no reactants
 Reaction("R6", equation="acoa =>")  # no products
 ```
 
-The rate is given as `formula`, either as a plain string or as a `(formula, unit)` tuple, which is what makes the [unit check](units.md#unit-consistency) meaningful. The full grammar of the equations is documented in `sbmlutils.reaction_equation`.
+Use a `KineticLaw` for a reaction with local parameters. For simple rates, pass a math string or a `(math, unit)` tuple as `formula`. Both forms become a `KineticLaw`. The tuple also supplies the rate unit for [unit checks](units.md#unit-consistency). The full grammar of the equations is documented in `sbmlutils.reaction_equation`.
 
 ## Packages
 
@@ -145,31 +158,36 @@ model = Model(
 | `Package.FBC_V2`, `Package.FBC_V3` | [Flux balance constraints](fbc.md) |
 | `Package.DISTRIB_V1` | [Distributions and uncertainties](distrib.md) |
 
-A model also declares what its content needs: gene products, an objective or key value pairs declare fbc, an uncertainty declares distrib, and a port, a submodel or a replacement declares comp, in the main model as well as in a model definition. `packages` states the version to use and declares a package for content which is only added later, e.g. by `sbmlutils.comp.create_ports` on the written document.
+A model also declares what its content needs: gene products, an objective or key value pairs declare fbc, an uncertainty declares distrib, and a port, a submodel or a replacement declares comp, in the main model as well as in a model definition. `packages` states the version to use and declares a package for content which is only added later, e.g. by `sbmlutils.factory.comp.create_ports` on the written document.
 
-The layout package needs no entry in `packages`: assigning `model.layouts` with the objects of `sbmlutils.layout` activates it.
+The layout package needs no entry in `packages`: assigning `model.layouts` with the objects of `sbmlutils.factory.layout` activates it.
 
 ## Several models at once
 
 `create_model` accepts an iterable of models, which are merged into one before the file is written. This keeps a large model in several files:
 
 ```python
-from examples import compartments, reactions, species
+from pathlib import Path
 
-create_model(
-    model=[compartments.model, species.model, reactions.model], filepath="model.xml"
+from sbmlutils.factory import Compartment, Model, Species, create_model
+
+space = Model("space", compartments=[Compartment("cell", value=1.0)])
+contents = Model(
+    "contents",
+    species=[Species("S", compartment="cell", initialConcentration=1.0)],
 )
+create_model(model=[space, contents], filepath=Path("model.xml"))
 ```
 
-The later model wins where the definitions overlap, which is how a base model is parameterized for a specific case.
+`create_model` calls `Model.merge_definitions` to concatenate element lists and deduplicate units and creators. For scalar fields, the last model that sets a value wins. Call `Model.merge_definitions` directly to inspect the combined definition before writing. Its original name, `Model.merge_models`, remains available. To combine existing files as submodels, use [`merge_sbml_files`](comp.md#merging-models).
 
 ## Examples
 
-The [`examples/`](https://github.com/matthiaskoenig/sbmlutils/tree/develop/examples) directory of the repository holds a runnable model for every concept: species in amounts and concentrations, reactions with units, assignments and rules, events, annotations, notes, and complete models from a small demo to a whole body physiological model. They are run as modules from the root of the repository:
+Browse the [example models](examples.md) by task, or run the following modules from the checkout after installing the example dependencies.
 
 ```bash
 python -m examples.species
 python -m examples.tutorial.minimal_model
 ```
 
-The examples are not part of the installed package, so they need a clone of the repository and the `examples` extra (`uv sync --extra examples`); run from any other directory python stops with `No module named 'examples'`. An example writes the files it creates into the current working directory, i.e., the root of the repository, and saves its plots there instead of opening a window.
+The example scripts live in the source checkout. Run `uv sync --extra examples` before using them.

@@ -5,8 +5,8 @@ from pathlib import Path
 import libsbml
 
 from examples import templates
-from sbmlutils.comp import flatten_sbml
 from sbmlutils.factory import *
+from sbmlutils.factory.comp import flatten_sbml
 
 
 class U(Units):

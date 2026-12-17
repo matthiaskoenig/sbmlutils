@@ -64,6 +64,24 @@ The parent directory of `filepath` is created if it does not exist, and a write 
 
 ## Reading a model definition back
 
+Use `read_sbml` to inspect native elements. Use `sbml_to_model` to edit a Python definition and write it again. The parser reads metadata and CVTerms directly from the SBML elements.
+
+```mermaid
+flowchart TD
+    F[("SBML input")] -->|read_sbml| D["SBMLDocument"]
+    D --> I["Inspect elements"]
+    D --> P["Parse supported fields"]
+    P --> M["Editable Model"]
+    P -.-> L["Preservation diagnostics"]
+    M -->|create_model| O[("SBML output")]
+    classDef model fill:#ccfbf1,stroke:#0f766e,stroke-width:2px,color:#134e4a
+    classDef file fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e
+    classDef issue fill:#fef3c7,stroke:#b45309,color:#78350f
+    class F,O file
+    class M model
+    class L issue
+```
+
 `sbml_to_model` parses an SBML file into the `Model` object of the [model creation](creation.md), which is the inverse of `create_model`:
 
 ```python
@@ -158,9 +176,9 @@ The 'name' of 2 <assignmentRule> element(s) is not written: SBML L3V1 has no suc
 
 The same is done for the version of a package, which decides whether a key value pair or a user defined constraint can be written at all. An attribute whose *value* libsbml refuses is a different matter and is reported for the element it is on.
 
-## Other model formats
+## Antimony
 
-[Antimony](io/antimony.md) is a compact text notation which can be read as SBML or a Python model definition, and written from SBML. [XPP/XPPAUT](io/xpp.md) `.ode` files can be imported as SBML.
+[Antimony](io/antimony.md) is a compact text notation which can be read as SBML or a Python model definition, and written from SBML.
 
 ## Promoting local parameters
 

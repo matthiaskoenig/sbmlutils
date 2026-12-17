@@ -8,48 +8,16 @@ The top level modules: the model definition, reading and writing, validation and
 
 | module | description |
 | --- | --- |
-| [factory](factory.md) | the model definition and `create_model`, the entry point of the package |
-| [io](io.md) | reading and writing SBML |
+| [factory](factory.md) | model definitions, `create_model`, [composition](../comp.md) and [layout](../packages/layout.md) |
+| [io](io.md) | SBML and Antimony files, [ODE export](../ode.md) and [HTML reports](../reports.md) |
 | [validation](validation.md) | validation of a document against the SBML specification |
-| [parser](parser.md) | SBML and antimony into a model definition |
+| [parser](parser.md) | SBML and Antimony into a model definition |
 | [notes](notes.md) | element documentation written as markdown |
 | [reaction_equation](reaction_equation.md) | the stoichiometry of a reaction as a string |
 | [biomodels](biomodels.md) | download SBML and COMBINE archives by BioModels ID |
 | [console](console.md) | shared rich console |
 | [log](log.md) | logging of the package |
 | [utils](utils.md) | meta ids and the frozen base class |
-
-## sbmlutils.comp
-
-Hierarchical models with the comp package, see [Model composition](../comp.md).
-
-| module | description |
-| --- | --- |
-| [comp.comp](comp.comp.md) | ports, external model definitions and replacements |
-| [comp.flatten](comp.flatten.md) | flattening a comp model into a single model |
-
-## sbmlutils.converters
-
-Import XPP/XPPAUT models under [Reading and writing](../io/xpp.md), or derive differential equations with [ODE export](../ode.md).
-
-| module | description |
-| --- | --- |
-| [converters.ode](converters.ode.md) | deprecated compatibility imports for sbmlsim-core |
-| [converters.xpp](converters.xpp.md) | XPP/XPPAUT ode files to SBML |
-
-## sbmlutils.fbc
-
-Constraint based models, see [Flux balance constraints](../fbc.md).
-
-| module | description |
-| --- | --- |
-| [fbc.fbc](fbc.fbc.md) | flux bounds and boundary conditions |
-
-## sbmlutils.layout
-
-| module | description |
-| --- | --- |
-| [layout.layout](layout.layout.md) | layout information in the model, see [layout](../packages/layout.md) |
 
 ## sbmlutils.manipulation
 
@@ -66,14 +34,3 @@ Annotation of models, see [Annotations](../annotations.md). The qualifiers `BQB`
 | [metadata.annotator](metadata.annotator.md) | annotations from a file applied to a model |
 | [metadata.validator](metadata.validator.md) | validation of the annotations of a model |
 | [metadata.miriam](metadata.miriam.md) | the MIRIAM qualifiers of libsbml |
-
-## sbmlutils.report
-
-The content of a model for a human reader, see [Reports](../reports.md).
-
-| module | description |
-| --- | --- |
-| [report.sbmlinfo](report.sbmlinfo.md) | the complete content of a document as JSON |
-| [report.sbmlreport](report.sbmlreport.md) | a report on a local sbml4humans |
-| [report.units](report.units.md) | unit definitions rendered as a string or latex |
-| [report.mathml](report.mathml.md) | math rendered as latex |

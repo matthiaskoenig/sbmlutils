@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-from sbmlutils.comp import flatten_sbml
 from sbmlutils.factory import *
+from sbmlutils.factory.comp import flatten_sbml
 
 n_cells = 5
 # -------------------------------------------------------------------------------------

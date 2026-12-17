@@ -114,11 +114,15 @@ Unit errors are reported like any other validation problem, see [Validation](val
 
 ## Rendering a unit
 
-`sbmlutils.report.units.udef_to_string` renders a libsbml `UnitDefinition` as a readable string or as latex, which is what the [reports](reports.md) use:
+`sbmlutils.factory.udef_to_string` renders a libSBML `UnitDefinition` as plain text or LaTeX.
 
 ```python
-from sbmlutils.report.units import udef_to_string
+import libsbml
 
+from sbmlutils.factory import UnitDefinition, udef_to_string
+
+doc = libsbml.SBMLDocument(3, 2)
+udef = UnitDefinition("rate", "mmole/min/l").create_sbml(doc.createModel())
 udef_to_string(udef, format="str")  # 'mmol/min/l'
 udef_to_string(udef, format="latex")  # '\\frac{mmol}{min \\cdot l}'
 ```

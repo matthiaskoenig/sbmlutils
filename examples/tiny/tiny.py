@@ -3,9 +3,9 @@
 from math import inf
 from pathlib import Path
 
-import sbmlutils.layout as layout
 from examples import templates
 from sbmlutils.factory import *
+from sbmlutils.factory import layout
 from sbmlutils.metadata import SBO
 
 

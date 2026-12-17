@@ -42,14 +42,6 @@ model.reactions = [
 ]
 ```
 
-`add_default_flux_bounds` supplies missing bounds on the reactions of an SBML document:
-
-```python
-from sbmlutils.fbc.fbc import add_default_flux_bounds
-
-add_default_flux_bounds(doc, lower=-1000.0, upper=1000.0)
-```
-
 ## Strict models
 
 `fbc:strict` on the model promises that the model is a proper constraint based model: every reaction has both bounds, the bounds are constant parameters with a value, and every species reference is constant. `Model.strict` sets it:

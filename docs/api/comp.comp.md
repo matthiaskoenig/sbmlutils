@@ -1,3 +1,0 @@
-# comp
-
-::: sbmlutils.comp.comp

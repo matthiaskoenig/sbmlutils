@@ -8,7 +8,7 @@ import libsbml
 import pytest
 from paths import NON_ASCII_DIR, NON_ASCII_DIR_WITH_EXTERNALS, SPACE_DIR
 
-from sbmlutils.comp import flatten_sbml, flatten_sbml_doc
+from sbmlutils.factory.comp import flatten_sbml, flatten_sbml_doc
 from sbmlutils.io import read_sbml
 from sbmlutils.resources import COMP_DEX_BODY, COMP_ICG_BODY, COMP_ICG_LIVER
 

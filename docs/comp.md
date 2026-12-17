@@ -17,7 +17,7 @@ model = Model(
 )
 ```
 
-A model declares the comp package when it has comp content: a `port` or a `replacedBy` on any of its elements, also on a parameter or a rule of a reaction, a submodel, a port, a replaced element, a deletion or a model definition. `Package.COMP_V1` in `packages` declares it explicitly, for a model which gets its comp content later, e.g. from `sbmlutils.comp.create_ports` on the written document.
+A model declares the comp package when it has comp content: a `port` or a `replacedBy` on any of its elements, also on a parameter or a rule of a reaction, a submodel, a port, a replaced element, a deletion or a model definition. `Package.COMP_V1` in `packages` declares it explicitly, for a model which gets its comp content later, e.g. from `sbmlutils.factory.comp.create_ports` on the written document.
 
 The port of an element gets the id of the element plus `PORT_SUFFIX` (`_port`), so the port of `cell` is `cell_port`. A unit port uses `PORT_UNIT_SUFFIX` (`_unit_port`). A `Port` object is created explicitly when the id or the reference has to be different.
 
@@ -109,6 +109,23 @@ A nested level is written as a plain `<comp:sBaseRef>`, which has only the four 
 
 ## A grid of coupled cells
 
+The diagram shows two neighboring cells in the five-cell example. Each top-level species replaces the internal `S1` exposed by its submodel. A transport reaction connects the top-level species. Dotted lines identify the replacement targets.
+
+```mermaid
+flowchart TB
+    J["Transport rate<br/>J0 = D(S0 − S1)"]
+    J -->|"−J0"| A(["S0 in cell0"])
+    J -->|"+J0"| B(["S1 in cell1"])
+    A -.-> P["submodel0<br/>S1_port"]
+    B -.-> Q["submodel1<br/>S1_port"]
+    P --> X["Local species S1"]
+    Q --> Y["Local species S1"]
+    classDef model fill:#ccfbf1,stroke:#0f766e,stroke-width:2px,color:#134e4a
+    classDef file fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e
+    class A,B model
+    class P,Q file
+```
+
 Because the model definition is python, a composite model is built in a loop. This couples `n_cells` copies of the same model through a transport reaction:
 
 ```python
@@ -158,7 +175,7 @@ The complete example is `examples/tutorial/minimal_model_comp.py`, the whole bod
 Most simulators do not read comp models. `flatten_sbml` resolves the submodels, applies the replacements and writes a single flat model:
 
 ```python
-from sbmlutils.comp import flatten_sbml
+from sbmlutils.factory.comp import flatten_sbml
 
 flatten_sbml(sbml_path="model_comp.xml", sbml_flat_path="model_flat.xml")
 ```
@@ -169,7 +186,7 @@ The comp model is not validated before the flattening, since the full consistenc
 
 External model definitions are resolved relative to the file they are referenced from, so the comp model and the models it includes stay together.
 
-libsbml opens the file of an external model definition itself, and on Windows it does so with the narrow (ANSI) file API, which cannot open a path with a non-ASCII character. On Windows a comp model with external model definitions, and the output directory of `merge_models`, must therefore be in a directory without non-ASCII characters; a comp model whose definitions are all in the document is flattened in any directory.
+libsbml opens the file of an external model definition itself, and on Windows it does so with the narrow (ANSI) file API, which cannot open a path with a non-ASCII character. On Windows a comp model with external model definitions, and the output directory of `merge_sbml_files`, must therefore be in a directory without non-ASCII characters; a comp model whose definitions are all in the document is flattened in any directory.
 
 ## What round trips
 
@@ -206,13 +223,13 @@ Merging is the other way to combine models: several independent models become th
 ```python
 from pathlib import Path
 
-from sbmlutils.manipulation import merge_models
+from sbmlutils.manipulation import merge_sbml_files
 
 model_paths = {
     "BIOMD0000000001": Path("BIOMD0000000001.xml"),
     "BIOMD0000000002": Path("BIOMD0000000002.xml"),
 }
-doc = merge_models(model_paths, output_dir=Path("merged"))
+doc = merge_sbml_files(model_paths, output_dir=Path("merged"))
 ```
 
-This is what `create_model` does when it is given several model definitions, see [Model creation](creation.md#several-models-at-once).
+`merge_sbml_files` writes a hierarchical model and, by default, a flattened copy. Its original name, `sbmlutils.manipulation.merge_models`, remains available. To combine Python definitions in memory, use [`Model.merge_definitions`](creation.md#several-models-at-once).

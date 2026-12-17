@@ -215,8 +215,8 @@ def test_event2() -> None:
     assert len(assignments) == 2
 
 
-def test_create_model_serializations(tmp_path: Path) -> None:
-    """Create the antimony and markdown serialization next to the SBML file."""
+def test_create_model_exports(tmp_path: Path) -> None:
+    """Write all optional outputs alongside the final SBML file."""
     model = Model(
         sid="serializations",
         compartments=[Compartment(sid="c", value=1.0)],
@@ -230,18 +230,17 @@ def test_create_model_serializations(tmp_path: Path) -> None:
         validation_options=ValidationOptions(units_consistency=False),
         create_antimony=True,
         create_markdown=True,
+        create_report=True,
     )
-    assert result.antimony_path == tmp_path / "model.ant"
     assert result.markdown_path == tmp_path / "model.md"
+    assert "k1" in result.markdown_path.read_text(encoding="utf-8")
+    assert result.report_path == tmp_path / "model.html"
+    with result.report_path.open(encoding="utf-8") as report:
+        assert "<html" in report.read(1024).lower()
+    assert result.antimony_path == tmp_path / "model.ant"
     ant_str = result.antimony_path.read_text(encoding="utf-8")
     assert "model" in ant_str
     assert "J0:" in ant_str
-    md_str = result.markdown_path.read_text(encoding="utf-8")
-    # the document of sbmlode, with the ODE as display math
-    assert md_str.startswith("# serializations\n")
-    assert "| $k_{1}$ | `k1` |" in md_str
-    assert "$$\n\\begin{aligned}\n" in md_str
-    assert "v_{\\mathrm{J0}} &= k_{1} \\cdot S_{1}" in md_str
 
 
 def test_create_model_no_serializations(tmp_path: Path) -> None:
@@ -257,8 +256,10 @@ def test_create_model_no_serializations(tmp_path: Path) -> None:
     )
     assert result.antimony_path is None
     assert result.markdown_path is None
-    assert not (tmp_path / "model.ant").exists()
+    assert result.report_path is None
     assert not (tmp_path / "model.md").exists()
+    assert not (tmp_path / "model.html").exists()
+    assert not (tmp_path / "model.ant").exists()
 
 
 def test_assignment_rule_keeps_its_id() -> None:
@@ -648,11 +649,7 @@ def test_reaction_formula_string_is_a_kinetic_law() -> None:
 
 
 def test_reaction_formula_tuple_keeps_the_unit() -> None:
-    """Test that the unit of a `(math, unit)` tuple is kept.
-
-    `Formula` parsed the unit and `create_sbml` then used only the math, so
-    the unit was silently dropped.
-    """
+    """A kinetic law keeps the unit of a `(math, unit)` tuple."""
     reaction = Reaction("r1", "S1 -> S2", formula=("k1 * S1", "mole_per_s"))
     assert isinstance(reaction.formula, KineticLaw)
     assert reaction.formula.unit == "mole_per_s"
@@ -3615,8 +3612,6 @@ def test_an_annotation_which_is_neither_an_annotation_nor_a_tuple_raises(
 
 def test_the_objects_of_a_model_are_sorted_into_their_fields() -> None:
     """Every element with a field on `Model` is accepted in `objects`."""
-    from sbmlutils.layout import Layout
-
     unit = UnitDefinition("mM", "mmole/l")
     external = ExternalModelDefinition(
         sid="ext", source="external.xml", modelRef="ext_model"

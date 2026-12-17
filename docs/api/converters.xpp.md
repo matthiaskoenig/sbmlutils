@@ -1,3 +1,0 @@
-# xpp
-
-::: sbmlutils.converters.xpp

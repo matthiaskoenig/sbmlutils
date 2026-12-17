@@ -41,8 +41,28 @@ def is_file(source: Path | str) -> bool:
     """
     try:
         return Path(source).is_file()
-    except OSError, ValueError:
+    except (OSError, ValueError):
         return False
+
+
+def is_xml_source(source: Path | str) -> bool:
+    """Recognize XML content, including namespace-prefixed or malformed SBML.
+
+    An existing string filename takes precedence; a Path always names a file.
+    """
+    return (
+        isinstance(source, str)
+        and source.lstrip("\ufeff \t\r\n").startswith("<")
+        and not is_file(source)
+    )
+
+
+def check_output_path(source: Path, output: Path) -> None:
+    """Reject output paths that would overwrite an input, including aliases."""
+    if source.resolve() == output.resolve() or (
+        source.exists() and output.exists() and source.samefile(output)
+    ):
+        raise ValueError(f"Output must differ from input: {source}")
 
 
 def is_dir(source: Path | str) -> bool:
@@ -59,7 +79,7 @@ def is_dir(source: Path | str) -> bool:
     """
     try:
         return Path(source).is_dir()
-    except OSError, ValueError:
+    except (OSError, ValueError):
         return False
 
 

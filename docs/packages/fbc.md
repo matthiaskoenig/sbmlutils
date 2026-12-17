@@ -257,35 +257,4 @@ assert (scenario.getKey(), scenario.getValue(), scenario.getUri()) == (
 
 The example writes SBML Level 3 Version 2 so libSBML also reads back the key-value pair's optional ID.
 
-## Fill missing bounds on an existing document
-
-`add_default_flux_bounds` fills missing bounds in an SBML document that declares fbc. The helper keeps existing references, creates constant parameters for its default lower and upper values, and leaves their units for the caller to set. Here an in-memory draft is missing the upper conversion bound. The default fills that gap while retaining the uptake bound.
-
-```python
-from sbmlutils.fbc.fbc import add_default_flux_bounds
-from sbmlutils.io import write_sbml
-from sbmlutils.validation import validate_doc
-
-draft = read_sbml(Path("lactate_metadata.xml"))
-draft_model = draft.getModel()
-conversion = draft_model.getReaction("convert").getPlugin("fbc")
-conversion.unsetUpperFluxBound()
-add_default_flux_bounds(draft, lower=0.0, upper=12.0)
-for bound_id in ("lower", "upper"):
-    draft_model.getParameter(bound_id).setUnits(U.mmol_per_hour.sid)
-
-path = Path("lactate_default_bounds.xml")
-write_sbml(draft, path)
-doc = read_sbml(path)
-assert validate_doc(doc).error_count == 0
-sbml_model = doc.getModel()
-conversion = sbml_model.getReaction("convert").getPlugin("fbc")
-assert conversion.getLowerFluxBound() == "zero"
-upper_id = conversion.getUpperFluxBound()
-assert sbml_model.getParameter(upper_id).getValue() == 12.0
-assert sbml_model.getReaction("EX_L_lactate").getPlugin("fbc").getLowerFluxBound() == (
-    "uptake_limit"
-)
-```
-
 See [Flux balance constraints](../fbc.md) for package versions and round-trip behavior.

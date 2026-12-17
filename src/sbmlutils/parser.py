@@ -57,7 +57,6 @@ from typing import Any
 
 import libsbml
 
-from sbmlutils._antimony import antimony_session
 from sbmlutils.factory import (
     AlgebraicRule,
     AssignmentRule,
@@ -101,11 +100,11 @@ from sbmlutils.factory import (
     UserDefinedConstraint,
     UserDefinedConstraintComponent,
 )
-from sbmlutils.io.files import is_file
+from sbmlutils.io import antimony_to_sbml as antimony_to_sbml
 from sbmlutils.io.sbml import read_sbml
 from sbmlutils.metadata import BQB, BQM
+from sbmlutils.metadata.miriam import BiologicalQualifierType, ModelQualifierType
 from sbmlutils.reaction_equation import EquationPart
-from sbmlutils.report.sbmlinfo import SBMLDocumentInfo
 from sbmlutils.utils import all_elements
 from sbmlutils.validation import (
     PreservationError,
@@ -117,60 +116,6 @@ from sbmlutils.validation import (
 logger = logging.getLogger(__name__)
 
 
-def _looks_like_file_name(source: str) -> bool:
-    """Check if a string which names no existing file was meant as a file name.
-
-    A single line without `;` and with a suffix (`model.ant`) is no antimony.
-    """
-    text = source.strip()
-    return (
-        bool(text) and "\n" not in text and ";" not in text and bool(Path(text).suffix)
-    )
-
-
-def antimony_to_sbml(
-    source: Path | str,
-) -> str:
-    """Parse antimony model to SBML string.
-
-    The source is routed by its type: a `Path` is always an antimony file. A `str`
-    is the path of an antimony file if it names an existing file, otherwise it is
-    antimony content. A string is never classified by its content, so a path
-    containing "model" is a file and antimony without the `model` keyword is content.
-
-    Args:
-        source: path to an antimony file, or antimony content.
-
-    Returns:
-        The SBML string.
-
-    Raises:
-        FileNotFoundError: if `source` is a `Path` which is not an existing file,
-            or a `str` which looks like a file name (one line, no ';', with a
-            suffix) and names no existing file.
-        ValueError: if antimony cannot parse the source, with the antimony error.
-    """
-    with antimony_session() as antimony:
-        if isinstance(source, Path) or is_file(source):
-            path = Path(source)
-            if not path.is_file():
-                raise FileNotFoundError(f"Antimony file does not exist: {path}")
-            status: int = antimony.loadAntimonyFile(str(path))
-        else:
-            if _looks_like_file_name(source):
-                raise FileNotFoundError(
-                    f"Antimony file does not exist: {source} (a single line without "
-                    "';' and with a suffix is taken as a file name, not as antimony)"
-                )
-            status = antimony.loadAntimonyString(source)
-
-        # antimony returns -1 on failure, otherwise the index of the loaded module
-        if status == -1:
-            raise ValueError(f"Antimony error: {antimony.getLastError()}")
-
-        return str(antimony.getSBMLString())
-
-
 def antimony_to_model(
     source: Path | str,
     validate: bool = False,
@@ -178,12 +123,8 @@ def antimony_to_model(
     validation_options: ValidationOptions | None = None,
 ) -> Model:
     """Parse antimony model."""
-    sbml_str = antimony_to_sbml(
-        source=source,
-    )
-
     return sbml_to_model(
-        source=sbml_str,
+        source=antimony_to_sbml(source),
         validate=validate,
         promote=promote,
         validation_options=validation_options,
@@ -242,31 +183,31 @@ def _parse_sbase_kwargs(sbase: libsbml.SBase) -> dict[str, Any]:
     Returns:
         the kwargs accepted by `Sbase.__init__`
     """
-    # the sboTerm is already carried by the `sboTerm` kwarg below; a real
-    # CVTerm must not be synthesized for it, or a round trip would turn the
-    # sboTerm attribute into a duplicated annotation, see
-    # https://github.com/matthiaskoenig/sbmlutils/issues/469
-    d = SBMLDocumentInfo.sbase_dict(sbase, include_sbo_cvterm=False, include_xml=False)
-    kwargs = {
-        "sid": d["id"],
-        "name": d["name"],
-        "metaId": d["metaId"],
-        "sboTerm": d["sbo"],
-        "annotations": [],
+    # Keep the SBO attribute separate from explicit CVTerms (issue 469).
+    annotations: list[tuple[BQB | BQM, str]] = []
+    for i in range(sbase.getNumCVTerms()):
+        cv = sbase.getCVTerm(i)
+        kind = cv.getQualifierType()
+        qualifier: BQB | BQM
+        if kind == libsbml.MODEL_QUALIFIER:
+            qualifier = BQM[ModelQualifierType[cv.getModelQualifierType()][4:]]
+        elif kind == libsbml.BIOLOGICAL_QUALIFIER:
+            qualifier = BQB[
+                BiologicalQualifierType[cv.getBiologicalQualifierType()][4:]
+            ]
+        else:
+            raise ValueError(f"Unsupported qualifier type: '{kind}'")
+        annotations.extend(
+            (qualifier, cv.getResourceURI(j)) for j in range(cv.getNumResources())
+        )
+
+    kwargs: dict[str, Any] = {
+        "sid": sbase.getId() if sbase.isSetId() else None,
+        "name": sbase.getName() if sbase.isSetName() else None,
+        "metaId": sbase.getMetaId() if sbase.isSetMetaId() else None,
+        "sboTerm": sbase.getSBOTermID() if sbase.isSetSBOTerm() else None,
+        "annotations": annotations,
     }
-
-    # annotations
-    if d["cvterms"]:
-        for cvterm in d["cvterms"]:
-            qualifier_str = cvterm["qualifier"]
-            qualifier: BQB | BQM
-            if qualifier_str.startswith("BQB_"):
-                qualifier = BQB.__getitem__(qualifier_str[4:])
-            elif qualifier_str.startswith("BQM_"):
-                qualifier = BQM.__getitem__(qualifier_str[4:])
-
-            for resource in cvterm["resources"]:
-                kwargs["annotations"].append((qualifier, resource))
 
     # model history
     # FIXME: currently not supported consistently, see
@@ -295,8 +236,8 @@ def _parse_sbase_kwargs(sbase: libsbml.SBase) -> dict[str, Any]:
     kwargs["keyValuePairs"] = kvps
     # notes are the xhtml of the source document; `Sbase._process_notes`
     # detects that and stores them verbatim instead of rendering them
-    if d["notes"]:
-        kwargs["notes"] = d["notes"]
+    if sbase.isSetNotes():
+        kwargs["notes"] = sbase.getNotesString()
 
     # distrib uncertainties, which every element can carry
     kwargs["uncertainties"] = _parse_uncertainties(sbase)

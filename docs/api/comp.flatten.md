@@ -1,3 +1,0 @@
-# flatten
-
-::: sbmlutils.comp.flatten
