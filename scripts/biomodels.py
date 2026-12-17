@@ -21,6 +21,9 @@ from sbmlutils.utils import contained_path
 
 logger = logging.getLogger(__name__)
 
+# The parser regression corpus is stable even when the online collection changes.
+FIXTURE_IDS = tuple(f"BIOMD{i:010d}" for i in range(1, 100))
+
 
 def query_curated_biomodels() -> list[str]:
     """Return sorted identifiers of manually curated models.
@@ -88,7 +91,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("search", help="Print sorted curated model identifiers.")
     refresh = commands.add_parser("refresh", help="Download SBML-only OMEX fixtures.")
     refresh.add_argument(
-        "--output-dir", type=Path, help="Fixture directory (defaults to the checkout)."
+        "--output-dir",
+        type=Path,
+        help="Download the full curated collection to a separate directory.",
     )
     refresh.add_argument(
         "--no-cache", action="store_true", help="Download existing fixtures again."
@@ -96,16 +101,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        biomodel_ids = query_curated_biomodels()
         if args.command == "search":
-            for biomodel_id in biomodel_ids:
+            for biomodel_id in query_curated_biomodels():
                 console.print(biomodel_id, highlight=False)
         else:
-            output_dir = args.output_dir
-            if output_dir is None:
-                resource_path = BIOMODELS_CURATED_PATH.relative_to(RESOURCES_DIR)
-                root = Path(__file__).resolve().parent.parent
-                output_dir = root / "src" / "sbmlutils" / "resources" / resource_path
+            resource_path = BIOMODELS_CURATED_PATH.relative_to(RESOURCES_DIR)
+            root = Path(__file__).resolve().parent.parent
+            fixture_dir = root / "src" / "sbmlutils" / "resources" / resource_path
+            output_dir = args.output_dir or fixture_dir
+            biomodel_ids = (
+                FIXTURE_IDS
+                if output_dir.resolve() == fixture_dir.resolve()
+                else query_curated_biomodels()
+            )
             create_biomodels_testfiles(
                 biomodel_ids, output_dir, caching=not args.no_cache
             )

@@ -188,13 +188,14 @@ def test_refresh_defaults_to_the_checkout(
     monkeypatch.setattr(
         biomodels, "__file__", str(tmp_path / "scripts" / "biomodels.py")
     )
-    monkeypatch.setattr(biomodels, "query_curated_biomodels", Mock(return_value=[]))
+    search = Mock()
+    monkeypatch.setattr(biomodels, "query_curated_biomodels", search)
     refresh = Mock()
     monkeypatch.setattr(biomodels, "create_biomodels_testfiles", refresh)
+    fixtures = tmp_path / "src" / "sbmlutils" / "resources" / "models" / "biomodels"
+    expected = tuple(f"BIOMD{i:010d}" for i in range(1, 100))
 
     assert biomodels.main(["refresh"]) == 0
-    refresh.assert_called_once_with(
-        [],
-        tmp_path / "src" / "sbmlutils" / "resources" / "models" / "biomodels",
-        caching=True,
-    )
+    assert biomodels.main(["refresh", "--output-dir", str(fixtures)]) == 0
+    assert refresh.call_args_list == [call(expected, fixtures, caching=True)] * 2
+    search.assert_not_called()
