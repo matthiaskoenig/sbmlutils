@@ -20,13 +20,15 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def validate_sbml_annotations(source: Path | str) -> "pd.DataFrame":  # noqa: UP037
+def validate_sbml_annotations(source: Path | str) -> "pd.DataFrame":
     """Validate annotations in a given SBML file.
 
     :param source: SBML to check
     :return: DataFrame of invalid annotations, which is printed as a table on
         the console of the package, see `sbmlutils.console`
     """
+    import pandas as pd
+
     doc: libsbml.SBMLDocument = read_sbml(source=source)
 
     element: libsbml.SBase
@@ -37,7 +39,6 @@ def validate_sbml_annotations(source: Path | str) -> "pd.DataFrame":  # noqa: UP
             cvterms = element.getCVTerms()
 
             for cvterm in cvterms:
-                cvterm.getQualifierType()
                 for k in range(cvterm.getNumResources()):
                     resource_uri = cvterm.getResourceURI(k)
                     annotation = RDFAnnotation(
@@ -53,8 +54,6 @@ def validate_sbml_annotations(source: Path | str) -> "pd.DataFrame":  # noqa: UP
                                 "resource": resource_uri,
                             }
                         )
-    import pandas as pd
-
     df = pd.DataFrame(invalid_annotations)
     _print_invalid_annotations(source, invalid_annotations)
     return df

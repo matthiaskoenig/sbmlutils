@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from sbmlutils import layout
 from sbmlutils.factory import (
     Compartment,
     Model,
@@ -13,6 +12,7 @@ from sbmlutils.factory import (
     Species,
     Units,
     create_model,
+    layout,
 )
 from sbmlutils.io import read_sbml
 from sbmlutils.validation import validate_doc

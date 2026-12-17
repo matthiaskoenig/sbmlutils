@@ -7,8 +7,6 @@ with string patterns. In this example we create a kinetic model of a linear chai
 
 from pathlib import Path
 
-from sbmlsim_core import OdeSystem
-
 from examples import templates
 from sbmlutils.factory import *
 from sbmlutils.validation import ValidationOptions
@@ -54,12 +52,8 @@ if __name__ == "__main__":
 
     log.enable_rich_logging()
 
-    results = create_model(
+    create_model(
         model=model,
         filepath=Path.cwd() / f"{model.sid}.xml",
         validation_options=ValidationOptions(units_consistency=False),
     )
-    # the ODE system as markdown, python and R
-    system = OdeSystem.from_sbml(results.sbml_path)
-    for suffix in (".md", ".py", ".R"):
-        system.write(Path.cwd() / f"{model.sid}{suffix}")

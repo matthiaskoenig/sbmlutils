@@ -126,7 +126,7 @@ def test_custom_annotation_and_document_metadata() -> None:
 def test_merged_findings_survive_clean_last_input(tmp_path: Path) -> None:
     """A later input cannot erase an earlier source's preservation findings."""
     parsed = sbml_to_model(groups_source())
-    merged = Model.merge_models([parsed, Model("clean")])
+    merged = Model.merge_definitions([parsed, Model("clean")])
     assert merged.preservation_diagnostics == parsed.preservation_diagnostics
     with pytest.raises(PreservationError):
         create_model(

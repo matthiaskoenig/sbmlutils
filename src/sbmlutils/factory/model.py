@@ -19,7 +19,6 @@ from enum import StrEnum
 from pathlib import Path
 from types import UnionType
 from typing import (
-    TYPE_CHECKING,
     Any,
     ClassVar,
     TypeAliasType,
@@ -78,8 +77,10 @@ from sbmlutils.factory.core_elements import (
 )
 from sbmlutils.factory.distrib import _UncertChild
 from sbmlutils.factory.fbc import GeneProduct, Objective, UserDefinedConstraint
+from sbmlutils.factory.layout import Layout
 from sbmlutils.factory.units import ModelUnits, UnitDefinition, Units
-from sbmlutils.io import sbml_to_antimony, write_sbml
+from sbmlutils.io import exports, sbml_to_antimony, write_sbml
+from sbmlutils.io.files import check_output_path
 from sbmlutils.metadata import annotator
 from sbmlutils.notes import Notes
 from sbmlutils.utils import FrozenClass, create_metaid
@@ -93,10 +94,6 @@ from sbmlutils.validation import (
     check,
     collect_construction_diagnostics,
 )
-
-if TYPE_CHECKING:
-    # the layout package builds on this module, see `Model.__init__`
-    from sbmlutils.layout.layout import Layout
 
 logger = logging.getLogger(__name__)
 
@@ -527,7 +524,7 @@ class Model(Sbase, FrozenClass):
     #: `fbc:strict` of the model, `None` keeps today's default of writing it
     #: `False` when the model declares fbc, and unset otherwise (see
     #: `Document._create_sbml`). It is a scalar in `_keys` (not `list`-typed), so
-    #: `merge_models` overwrites it with the value of the last model that
+    #: `merge_definitions` overwrites it with the value of the last model that
     #: sets it, like `conversionFactor` and every other scalar field.
     strict: bool | None
     user_defined_constraints: list[UserDefinedConstraint]
@@ -537,7 +534,7 @@ class Model(Sbase, FrozenClass):
     layouts: list[Layout] | None
     parsed: bool
 
-    #: field name -> merge kind read by `merge_models` to decide whether a
+    #: field name -> merge kind read by `merge_definitions` to decide whether a
     #: field of two models is concatenated (`list`) or overwritten (`None`).
     #: Derived from the annotations above by `_derive_model_keys`, called once
     #: right after this class is defined, once every field annotation this
@@ -693,10 +690,6 @@ class Model(Sbase, FrozenClass):
             ValueError: if an object has no field on `Model`, which would
                 otherwise be dropped from the model in silence
         """
-        # the layout package builds on the factory, so it is imported here
-        # rather than at the top of the module, which it imports
-        from sbmlutils.layout.layout import Layout
-
         fields: list[tuple[type, str]] = [
             (UnitDefinition, "units"),
             (ExternalModelDefinition, "external_model_definitions"),
@@ -1150,7 +1143,7 @@ class Model(Sbase, FrozenClass):
         return packages
 
     @staticmethod
-    def merge_models(models: Iterable[Model]) -> Model:
+    def merge_definitions(models: Iterable[Model]) -> Model:
         """Merge information from multiple models into a single model.
 
         The lists of the models are concatenated, the creators and the unit
@@ -1214,6 +1207,9 @@ class Model(Sbase, FrozenClass):
         model.creators = list(creators)
 
         return model
+
+    # Compatibility with the original factory API.
+    merge_models = merge_definitions
 
 
 class ModelDefinition(Model):
@@ -1315,7 +1311,7 @@ class ModelDefinition(Model):
 def _model_field_kind(annotation: object) -> type | None:
     """Classify a resolved `Model` field annotation as list-valued or scalar.
 
-    `merge_models` concatenates a `list`-valued field of the merged models
+    `merge_definitions` concatenates a `list`-valued field of the merged models
     and overwrites every other field with the value of the last model that
     sets it. An annotation is list-valued when it is, once a `type` alias is
     resolved to its value and `| None` / `Optional[...]` is stripped, the bare
@@ -1386,20 +1382,20 @@ def _derive_model_keys() -> dict[str, Any]:
     not fields and are excluded.
 
     Two fields are `list`-typed on `Model` but forced to `None` here, because
-    `merge_models` merges them itself in a dedicated branch, deduplicated,
+    `merge_definitions` merges them itself in a dedicated branch, deduplicated,
     rather than through its generic list-extend branch:
 
     - `units`, deduplicated by unit id: marking it `list` would run the
       generic branch instead, which writes duplicate unit ids into the merged
       model.
     - `creators`, deduplicated by equality: marking it `list` would also run
-      the generic branch instead, and `merge_models` then unconditionally
+      the generic branch instead, and `merge_definitions` then unconditionally
       overwrites `model.creators` with the (never populated) dedup dict after
       its main loop, discarding the generic branch's result and leaving the
       merged model with no creators at all.
 
     Returns:
-        the field name -> merge kind mapping `merge_models` reads through
+        the field name -> merge kind mapping `merge_definitions` reads through
         `Model._keys`
 
     Raises:
@@ -1407,10 +1403,7 @@ def _derive_model_keys() -> dict[str, Any]:
             `_model_field_kind`
     """
     own_annotations = inspect.get_annotations(Model)
-    # `Layout` is imported for the type checker only, the layout package
-    # imports this module; the element type of a list does not change the
-    # kind of the field
-    resolved = get_type_hints(Model, localns={"Layout": Any})
+    resolved = get_type_hints(Model)
     keys: dict[str, Any] = {}
     for name in own_annotations:
         if name.startswith("_"):
@@ -1655,6 +1648,7 @@ class FactoryResult:
     validation: ValidationResult | None = None
     diagnostics: tuple[ConstructionDiagnostic, ...] = ()
     preservation_diagnostics: tuple[ConstructionDiagnostic, ...] = ()
+    report_path: Path | None = None
 
 
 def create_model(
@@ -1671,19 +1665,18 @@ def create_model(
     raise_on_error: bool = False,
     strict: bool = False,
     strict_preservation: bool = False,
+    *,
+    create_report: bool = False,
 ) -> FactoryResult:
     """Create SBML model from models.
 
-    This is the entry point for creating models. If multiple models are provided
-    these are merged in the process of model creation. See `merge_models` for more
-    details.
+    For multiple definitions, `Model.merge_definitions` combines their elements
+    in memory before writing a single SBML document.
 
     Additional model annotations can be provided via a file.
 
-    The created SBML can be serialized to additional formats for inspection, which
-    are written next to the SBML file: the antimony serialization of the model
-    (`create_antimony`, `*.ant`) and the markdown overview of the ODE system
-    (`create_markdown`, `*.md`, written by `sbmlsim_core.OdeSystem`).
+    Optional Antimony, Markdown and HTML outputs use the final SBML file.
+    Their paths are available on the returned `FactoryResult`.
 
     :param model: Model or iterable of Model instances which are merged in single model
     :param filepath: Path to write the SBML model to
@@ -1694,7 +1687,8 @@ def create_model(
     :param show_sbml: print the created SBML with syntax highlighting on the console of the package, see `sbmlutils.console`
     :param annotations: Path to annotations file
     :param create_antimony: write the antimony serialization to `*.ant`
-    :param create_markdown: write the markdown overview of the ODE system to `*.md`
+    :param create_markdown: export the ODE system to `*.md` with sbmlsim-core
+    :param create_report: write a standalone SBML4Humans report to `*.html`
     :param raise_on_error: validate the final file and raise if it has errors,
         even when `validate=False`; the file remains available for diagnosis
 
@@ -1719,6 +1713,13 @@ def create_model(
         when validation was skipped.
     """
     filepath = Path(filepath)
+    for enabled, suffix in (
+        (create_antimony, ".ant"),
+        (create_markdown, ".md"),
+        (create_report, ".html"),
+    ):
+        if enabled:
+            check_output_path(filepath, filepath.with_suffix(suffix))
     if validation_options is None:
         validation_options = ValidationOptions()
     start = time.perf_counter()
@@ -1728,7 +1729,7 @@ def create_model(
     if isinstance(model, Model):
         m = model
     elif isinstance(model, Iterable):
-        m = Model.merge_models(model)
+        m = Model.merge_definitions(model)
     else:
         raise ValueError(f"Unsupported `model` type: {type(model)}")
 
@@ -1790,7 +1791,7 @@ def create_model(
                 f"{validation.error_count} error(s).",
             )
 
-    # additional serializations (from the final file, including the annotations)
+    # Convert the final file, including any annotations.
     antimony_path: Path | None = None
     if create_antimony:
         antimony_path = filepath.with_suffix(".ant")
@@ -1801,17 +1802,12 @@ def create_model(
             )
         )
 
-    markdown_path: Path | None = None
-    if create_markdown:
-        from sbmlsim_core import OdeSystem
-
-        markdown_path = filepath.with_suffix(".md")
-        OdeSystem.from_sbml(filepath).write(markdown_path)
-        console.print(
-            Text.assemble(
-                ("Markdown", "bold"), " written to ", path_text(markdown_path)
-            )
-        )
+    markdown_path = (
+        exports.export_ode(filepath, filepath.with_suffix(".md"))
+        if create_markdown
+        else None
+    )
+    report_path = exports.create_report(filepath) if create_report else None
 
     # print created sbml
     if show_sbml:
@@ -1826,6 +1822,7 @@ def create_model(
         model=m,
         antimony_path=antimony_path,
         markdown_path=markdown_path,
+        report_path=report_path,
         validation=validation,
         diagnostics=construction.diagnostics,
         preservation_diagnostics=m.preservation_diagnostics,

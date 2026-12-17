@@ -11,11 +11,9 @@ import pytest
 from structural import roundtrip_document, snapshot, structural_diff
 from test_roundtrip import requires_testsuite, suite_case
 
-from sbmlutils import comp
 from sbmlutils.factory import *
-from sbmlutils.factory import PortType, SbaseRef, create_objects
+from sbmlutils.factory import PortType, SbaseRef, comp, create_objects
 from sbmlutils.io import read_sbml
-from sbmlutils.layout import Layout, SpeciesGlyph
 from sbmlutils.metadata import SBO
 from sbmlutils.utils import all_elements
 from sbmlutils.validation import ValidationOptions, validate_doc
@@ -107,6 +105,34 @@ def test_create_ports_list() -> None:
     assert comp_model.getPort("EX_A_port")
     assert comp_model.getPort("EX_C_port")
     assert comp_model.getPort("tests") is None
+
+
+@pytest.mark.parametrize(
+    ("port_type", "sbo"),
+    [(PortType.PORT, 599), (PortType.INPUT_PORT, 600), (PortType.OUTPUT_PORT, 601)],
+)
+def test_create_ports_preserves_names_and_types(port_type: PortType, sbo: int) -> None:
+    """The convenience API generates names and writes the factory port type."""
+    doc = create_port_doc()
+    model = doc.getModel()
+    (port,) = comp.create_ports(model, idRefs=("A",), suffix="_out", portType=port_type)
+    assert port.getId() == "A_out"
+    assert port.getIdRef() == "A"
+    assert port.getName() == "port A"
+    assert port.getSBOTerm() == sbo
+
+
+def test_create_ports_preserves_reference_kind() -> None:
+    """Unit and meta IDs must not be written as ordinary ID references."""
+    doc = create_port_doc()
+    model = doc.getModel()
+    model.getSpecies("A").setMetaId("meta_A")
+    model.createUnitDefinition().setId("custom_unit")
+    (unit,) = comp.create_ports(model, unitRefs={"unit_port": "custom_unit"})
+    (meta,) = comp.create_ports(model, metaIdRefs=["meta_A"])
+    assert unit.getUnitRef() == "custom_unit"
+    assert unit.getId() == "unit_port"
+    assert meta.getMetaIdRef() == "meta_A"
 
 
 def _write(model: Model, tmp_path: Path, validate: bool = True) -> libsbml.SBMLDocument:
@@ -3033,7 +3059,7 @@ def test_port_of_such_an_element_without_a_metaid_is_written_at_l3v2(
 def test_create_external_model_definition_model_ref(model_ref: str | None) -> None:
     """The modelRef of an external model definition is set only when given."""
     doc = libsbml.SBMLDocument(libsbml.SBMLNamespaces(3, 1, "comp", 1))
-    emd = comp.create_ExternalModelDefinition(
+    emd = comp.create_external_model_definition(
         doc.getPlugin("comp"), "emd1", source="model.xml", model_ref=model_ref
     )
 
@@ -3042,3 +3068,14 @@ def test_create_external_model_definition_model_ref(model_ref: str | None) -> No
     assert emd.isSetModelRef() == (model_ref is not None)
     if model_ref is not None:
         assert emd.getModelRef() == model_ref
+
+
+def test_create_ports_rejects_bad_groups_before_writing() -> None:
+    """A port cannot point to a port or silently lose a reference group."""
+    doc = create_port_doc()
+    model = doc.getModel()
+    with pytest.raises(ValueError, match="portRefs"):
+        comp.create_ports(model, portRefs=["other_port"])
+    with pytest.raises(ValueError, match="exactly one"):
+        comp.create_ports(model, idRefs=["A"], unitRefs=["time"])
+    assert model.getPlugin("comp").getNumPorts() == 0

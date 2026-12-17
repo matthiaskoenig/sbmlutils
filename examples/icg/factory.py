@@ -8,9 +8,9 @@ from pymetadata.omex import EntryFormat, ManifestEntry, Omex
 
 from examples.icg.model_body import model_body
 from examples.icg.model_liver import model as model_liver
-from sbmlutils.comp import flatten_sbml
 from sbmlutils.console import console, path_text
 from sbmlutils.factory import create_model
+from sbmlutils.factory.comp import flatten_sbml
 
 logger = logging.getLogger(__name__)
 

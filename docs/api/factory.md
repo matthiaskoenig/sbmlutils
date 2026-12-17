@@ -18,6 +18,7 @@
         - UnitDefinition
         - Units
         - ValueWithUnit
+        - udef_to_string
         - Function
         - Parameter
         - LocalParameter
@@ -28,7 +29,6 @@
         - AssignmentRule
         - RateRule
         - AlgebraicRule
-        - Formula
         - KineticLaw
         - Reaction
         - EventAssignment
@@ -54,6 +54,15 @@
         - Deletion
         - PortType
         - Port
+        - create_external_model_definition
+        - add_submodel_from_emd
+        - create_ports
+        - flatten_sbml
+        - flatten_sbml_doc
+        - SpeciesGlyph
+        - CompartmentGlyph
+        - ReactionGlyph
+        - Layout
         - set_model_history
         - date_now
         - Package

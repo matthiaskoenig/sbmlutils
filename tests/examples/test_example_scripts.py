@@ -1,9 +1,8 @@
 """Run the examples which are scripts.
 
-The model definitions are checked by `test_examples.py`, this runs the examples
-which do something with a model: convert a model, merge
-models or simulate one. Every example is run as a module in a temporary working
-directory, so the files it writes do not end up in the repository.
+`test_examples.py` checks the model definitions. This module runs scripts that
+use distributions, merge, annotate or simulate models. Each script runs in a temporary
+working directory so its output stays out of the repository.
 
 The examples which need network access are not run here.
 """
@@ -20,21 +19,18 @@ REPO_DIR = Path(__file__).parent.parent.parent
 
 #: examples which run without network access
 SCRIPTS = [
-    "examples.converters.xpp",
     "examples.distrib.distrib_packages_examples",
     "examples.distrib.distrib_uncertainty",
     "examples.merge_models.merge_models",
     "examples.tiny.simulation",
+    "examples.tutorial.minimal_model_annotations",
 ]
 
 
 @pytest.mark.parametrize("module", SCRIPTS)
 def test_example_script(module: str, tmp_path: Path) -> None:
     """Every example runs without an error and writes into the working directory."""
-    if module in {
-        "examples.converters.xpp",
-        "examples.tiny.simulation",
-    }:
+    if module == "examples.tiny.simulation":
         pytest.importorskip("roadrunner")
     # the examples print rich output; the child writes it as UTF-8 and it is
     # read as UTF-8, on Windows a pipe would otherwise use the ANSI code page

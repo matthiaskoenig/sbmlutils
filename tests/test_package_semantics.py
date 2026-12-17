@@ -1,6 +1,6 @@
 """Semantic verification of the comp package round trip by simulation.
 
-`tests/structural.py` compares package content element by element and attribute by attribute. The semantic tests flatten both documents with `sbmlutils.comp.flatten_sbml`, simulate them with roadrunner, and compare the trajectories with the tolerances of `tests/test_roundtrip.py`. Comparing against the original trajectory isolates changes introduced by the round trip.
+`tests/structural.py` compares package content element by element and attribute by attribute. The semantic tests flatten both documents with `sbmlutils.factory.comp.flatten_sbml`, simulate them with roadrunner, and compare the trajectories with the tolerances of `tests/test_roundtrip.py`. Comparing against the original trajectory isolates changes introduced by the round trip.
 
 Every case falls into exactly one of three classes:
 
@@ -41,8 +41,8 @@ from test_roundtrip import (
     suite_case,
 )
 
-from sbmlutils.comp import flatten_sbml
 from sbmlutils.factory import create_model
+from sbmlutils.factory.comp import flatten_sbml
 from sbmlutils.parser import sbml_to_model
 from sbmlutils.resources import COMP_ICG_BODY
 
@@ -208,7 +208,7 @@ def comp_semantic_diff(
 ) -> CompComparison:
     """Compare a comp document and its round trip by flattening and simulating both.
 
-    Both documents are flattened with `sbmlutils.comp.flatten_sbml` and the flat models are simulated with roadrunner over the uniform timecourse of `tests/test_roundtrip.py`; the trajectories are compared selection by selection with its tolerances. A round trip which does not flatten, does not simulate, or which simulates differently is a difference; the original doing so is not, it is the baseline this comparison has nothing to compare against.
+    Both documents are flattened with `sbmlutils.factory.comp.flatten_sbml` and the flat models are simulated with roadrunner over the uniform timecourse of `tests/test_roundtrip.py`; the trajectories are compared selection by selection with its tolerances. A round trip which does not flatten, does not simulate, or which simulates differently is a difference; the original doing so is not, it is the baseline this comparison has nothing to compare against.
 
     Args:
         original_path: path of the comp SBML file

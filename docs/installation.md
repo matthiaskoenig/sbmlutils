@@ -1,6 +1,6 @@
 # Installation
 
-`sbmlutils` requires python >= 3.14 and is available from [pypi](https://pypi.python.org/pypi/sbmlutils). It is tested on Linux, macOS and Windows.
+`sbmlutils` supports Python 3.12 through 3.15 and is available from [pypi](https://pypi.python.org/pypi/sbmlutils). It is tested on Linux, macOS and Windows.
 
 ## With uv
 
@@ -41,11 +41,11 @@ To work on the repository itself, with the test and documentation tooling, see [
 
 ## Extras
 
-`sbmlutils` reads, writes, annotates and validates models; it neither simulates nor plots, so the packages for that are not installed with it. The `examples` extra adds what the runnable examples need.
+The default installation includes annotation files, [ODE export](ode.md) and [HTML reports](reports.md). The `examples` extra adds simulation and plotting.
 
 | extra | install | what it adds |
 | --- | --- | --- |
-| `examples` | `pip install sbmlutils[examples]` | `libroadrunner` and `matplotlib`, which the [examples](https://github.com/matthiaskoenig/sbmlutils/tree/develop/examples) simulate and plot with |
+| `examples` | `pip install "sbmlutils[examples]"` | `libroadrunner` and `matplotlib`, which the [examples](https://github.com/matthiaskoenig/sbmlutils/tree/develop/examples) simulate and plot with |
 
 Install the development environment and runnable example dependencies together with `uv sync --extra dev`. See [Development](development.md).
 

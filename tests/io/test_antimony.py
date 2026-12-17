@@ -9,9 +9,14 @@ import antimony
 import libsbml
 import pytest
 
-from sbmlutils.io.antimony import sbml_to_antimony
-from sbmlutils.parser import antimony_to_sbml
+from sbmlutils import parser
+from sbmlutils.io import antimony_to_sbml, sbml_to_antimony
 from sbmlutils.resources import REPRESSILATOR_SBML
+
+
+def test_parser_keeps_antimony_import() -> None:
+    """The parser re-exports the same conversion used by the IO package."""
+    assert parser.antimony_to_sbml is antimony_to_sbml
 
 
 def test_antimony_conversions_release_loaded_models() -> None:

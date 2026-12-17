@@ -1,0 +1,75 @@
+# Example models
+
+Choose an example by the task you want to perform. Each source link opens the Python definition in [`examples/`](https://github.com/matthiaskoenig/sbmlutils/tree/develop/examples). The scripts run from a source checkout. The installed library also includes [ready-to-read SBML files](#explore-a-model-without-a-checkout).
+
+## Explore a model without a checkout
+
+```python
+from sbmlutils.io import create_report, read_sbml
+from sbmlutils.resources import EXAMPLES_DIR
+
+source = EXAMPLES_DIR / "minimal_model.xml"
+doc = read_sbml(source)
+reaction = doc.getModel().getReaction("J0")
+print(reaction.getReactant(0).getSpecies(), reaction.getProduct(0).getSpecies())
+create_report(source, "minimal_model.html")
+```
+
+The printed species are `S1` and `S2`. Open the HTML file to inspect the reaction and its kinetic law.
+
+## Run the tutorials
+
+From the repository root, install the example dependencies once. Run each module from the same directory. Scripts write their output into the working directory.
+
+```bash
+uv sync --extra examples
+uv run --extra examples python -m examples.tutorial.minimal_model
+uv run --extra examples python -m examples.tutorial.minimal_model_comp
+```
+
+The minimal model script writes `minimal_model.xml`. The composition script rebuilds this file, reuses it five times in `minimal_model_comp.xml` and writes `minimal_model_comp_flat.xml`. Compare the [ports and replacements](comp.md#ports) with the reactions in the flat model.
+
+```mermaid
+flowchart TD
+    A["Minimal model<br/>S1 to S2"] --> B["Add a second reaction"]
+    A --> C["Reuse five instances"]
+    B --> D[("One merged model")]
+    C --> E[("Hierarchical SBML")]
+    E -->|flatten_sbml| F[("Flat SBML")]
+    classDef file fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e
+    class D,E,F file
+```
+
+| Learn to | Source |
+| --- | --- |
+| Define a compartment, species, parameter and reaction | [Minimal model](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/tutorial/minimal_model.py) |
+| Add a source reaction to an existing definition | [Model composition](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/tutorial/model_composition.py) |
+| Connect compartments through transport reactions | [Coupled cells](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/tutorial/minimal_model_comp.py) |
+| Generate a chain of reactions in a loop | [Linear chain](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/tutorial/linear_chain.py) |
+| Set initial values and assignment rules | [Assignments](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/assignment.py) |
+| Check kinetic law units | [Reaction with units](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/reaction_with_units.py) |
+| Apply metadata from a spreadsheet | [Annotation tutorial](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/tutorial/minimal_model_annotations.py) |
+
+## Work with packages and files
+
+| Task | Source | Guide |
+| --- | --- | --- |
+| Define flux bounds, genes and an objective | [FBC version 2](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/fbc/fbc_v2.py) | [Flux constraints](packages/fbc.md) |
+| Constrain a combination of fluxes | [User-defined constraints](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/fbc/fbc_userdefinedconstraints.py) | [FBC version 3](fbc.md) |
+| Attach uncertainty to model quantities | [Uncertainties](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/distrib/distrib_uncertainties.py) | [Distributions](packages/distrib.md) |
+| Combine files as submodels | [Merge models](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/merge_models/merge_models.py) | [Merging files](comp.md#merging-models) |
+| Bundle hierarchical and flat SBML | [OMEX archive](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/combine_archive/omex_models.py) | [COMBINE archives](omex.md) |
+
+## Study complete models
+
+- **[Demo network](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/demo/demo.py)** writes annotated and unannotated versions of the same kinetic model. Compare their metadata.
+- **[Tiny](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/tiny/tiny.py)** combines kinetics, flux bounds and [diagram geometry](packages/layout.md). Its [simulation](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/tiny/simulation.py) plots species and reaction time courses with RoadRunner and Matplotlib.
+- **[Dalla Man](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/dallaman/dallaman.py)** models the glucose and insulin response after a meal. Follow the units through the rate rules.
+- **[Indocyanine green](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/icg/factory.py)** combines liver and whole-body models. Compare the hierarchical and flattened files in `icg_model.omex`.
+
+```bash
+uv run --extra examples python -m examples.tiny.simulation
+uv run --extra examples python -m examples.icg.factory
+```
+
+The simulation saves `tiny_example_roadrunner.png`. Open the archive with [`create_report`](reports.md) to explore its models.

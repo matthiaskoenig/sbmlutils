@@ -1,3 +1,0 @@
-# fbc
-
-::: sbmlutils.fbc.fbc

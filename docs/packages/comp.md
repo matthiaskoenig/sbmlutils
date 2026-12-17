@@ -11,7 +11,7 @@ from pathlib import Path
 
 import libsbml
 
-from sbmlutils.comp import flatten_sbml
+from sbmlutils.factory.comp import flatten_sbml
 from sbmlutils.factory import (
     PORT_SUFFIX,
     AssignmentRule,

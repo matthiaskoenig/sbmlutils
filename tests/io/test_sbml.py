@@ -85,14 +85,14 @@ def test_string_path_does_not_log_an_error(caplog: pytest.LogCaptureFixture) -> 
 @pytest.mark.parametrize(
     "module", ["sbmlutils.io.sbml", "sbmlutils.factory", "sbmlutils.parser"]
 )
-def test_converters_are_imported_only_when_used(module: str) -> None:
-    """Ordinary IO, factory and parser imports do not load optional workflows."""
+def test_export_backends_are_imported_only_when_used(module: str) -> None:
+    """Ordinary IO, factory and parser imports do not load export backends."""
     subprocess.run(
         [
             sys.executable,
             "-c",
             f"import {module}; import sys; "
-            "assert 'antimony' not in sys.modules; assert 'sbmlode' not in sys.modules",
+            "assert not {'antimony', 'sbmlsim_core', 'sbml4humans'} & sys.modules.keys()",
         ],
         check=True,
     )

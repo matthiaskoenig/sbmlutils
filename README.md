@@ -17,10 +17,12 @@ Features include
 - **annotations** - MIRIAM annotations and SBO terms, in the model definition or from an annotation spreadsheet
 - **notes** written as markdown
 - **model composition** - hierarchical models, merging and flattening
-- **reading and writing** - SBML files and strings, XPP to SBML, Antimony in both directions
-- **ODE export** - the system of ordinary differential equations of a model as code which simulates it (python, Diffrax/JAX, julia, R) and as a document (typst, LaTeX, markdown), through the shared Rust generator of [sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/odes/)
+- **reading and writing** - read and write SBML files and strings, convert between SBML and Antimony
+- **exports** - equations and executable code with [sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/odes/) and standalone HTML reports with [SBML4Humans](https://github.com/matthiaskoenig/sbml4humans)
 
-The documentation is available at [https://matthiaskoenig.github.io/sbmlutils](https://matthiaskoenig.github.io/sbmlutils).
+Install with `pip install sbmlutils`. Annotation tables, ODE exports and HTML reports are included.
+
+Browse the [example models](https://matthiaskoenig.github.io/sbmlutils/examples/). The documentation is available at [https://matthiaskoenig.github.io/sbmlutils](https://matthiaskoenig.github.io/sbmlutils).
 
 If you have any questions or issues please [open an issue](https://github.com/matthiaskoenig/sbmlutils/issues).
 

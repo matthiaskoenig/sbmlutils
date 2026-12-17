@@ -5,12 +5,6 @@ the integers to the names of the qualifiers. The qualifiers used to annotate a
 model are `BQB` and `BQM`, see `sbmlutils.metadata`.
 """
 
-QualifierType = {
-    0: "MODEL_QUALIFIER",
-    1: "BIOLOGICAL_QUALIFIER",
-    2: "UNKNOWN_QUALIFIER",
-}
-
 ModelQualifierType = {
     0: "BQM_IS",
     1: "BQM_IS_DESCRIBED_BY",

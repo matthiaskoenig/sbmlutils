@@ -1,5 +1,7 @@
 """Helpers for validation and checking of SBML and libsbml operations."""
 
+from __future__ import annotations
+
 import logging
 import re
 import time

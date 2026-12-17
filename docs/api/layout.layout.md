@@ -1,3 +1,0 @@
-# layout
-
-::: sbmlutils.layout.layout

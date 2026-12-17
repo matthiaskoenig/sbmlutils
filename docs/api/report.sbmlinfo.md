@@ -1,3 +1,0 @@
-# sbmlinfo
-
-::: sbmlutils.report.sbmlinfo

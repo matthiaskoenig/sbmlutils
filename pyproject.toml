@@ -7,7 +7,7 @@ name = "sbmlutils"
 dynamic = ["version"]
 description = "sbmlutils are python utilities for working with SBML."
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Matthias König", email = "konigmatt@googlemail.com" }]
@@ -16,6 +16,8 @@ classifiers = [
 	"Development Status :: 5 - Production/Stable",
 	"Intended Audience :: Science/Research",
 	"Operating System :: OS Independent",
+	"Programming Language :: Python :: 3.12",
+	"Programming Language :: Python :: 3.13",
 	"Programming Language :: Python :: 3.14",
 	"Programming Language :: Python :: 3.15",
 	"Programming Language :: Python :: Implementation :: CPython",
@@ -32,32 +34,25 @@ keywords = [
 ]
 dependencies = [
 	# SBML
-	# 0.9.0 reads and writes the COMBINE archives of `sbmlutils.biomodels`
-	# through the rust `pymetadata-core`, lazily and without inflating a member
-	# which nobody touched; its `Omex` API is the one of 0.8
 	"pymetadata>=0.10.0",
 	"python-libsbml>=5.22.0",
 	# 3.2.1 fixed the crash when setting notes, which made the win_amd64 wheel of
 	# 3.2.0 raise a C++ exception in `loadAntimonyString`
 	"antimony>=3.3.0",
-	# data structures, units and output
 	"pint>=0.25.3",
-	# the first release of each with CPython 3.14 wheels
-	"numpy>=2.3.2",
-	"pandas>=2.3.3",
-	"rich>=13.0.0",
-	# model reports, notes and converters
-	"lxml>=6.1.0",
+	"rich>=15.0.0",
 	"markdown-it-py>=3.0.0",
-	# annotation spreadsheets, visualization
+	"pandas>=2.3.3",
 	"openpyxl>=3.1.5",
-	# Shared Rust equation analysis and standalone source generation.
+	# Enable openpyxl's XML entity protection for XLSX input.
+	"defusedxml>=0.7.1",
 	"sbmlsim-core>=0.93.0",
+	"sbml4humans>=0.18.2",
 ]
 
 [project.optional-dependencies]
-# simulation and plotting; the package itself does neither, the examples do
 examples = [
+	"numpy>=2.3.2",
 	# 2.12.0 simulates a flat model with an algebraic rule, which the comp
 	# semantics of the test suite rely on, and ships abi3 wheels, which work on
 	# every python from 3.10 on, python 3.15 included
@@ -73,6 +68,7 @@ dev = [
 	"pre-commit>=4.7.0",
 	"ty>=1.3.0",
 	"tox>=4.67.21",
+	"tox-uv>=1.36.0",
 	"pytest>=9.2.0",
 	"pytest-cov>=7.1.0",
 	"pytest-xdist>=3.8.0",
@@ -103,8 +99,7 @@ exclude = [
 
 [tool.hatch.build.targets.sdist]
 # the package with what builds and tests it, nothing else of the repository:
-# the tests import `examples` and `scripts.package_report`, the documentation,
-# the presentations, `misc/` and the files of the tooling stay out
+# tests import `examples` and `scripts.package_report`. Exclude docs and tooling.
 only-include = [
 	"src",
 	"tests",
@@ -112,7 +107,6 @@ only-include = [
 	"scripts",
 	"conftest.py",
 	"tox.ini",
-	"lowest-overrides.txt",
 	"README.md",
 	"LICENSE",
 	"CITATION.cff",

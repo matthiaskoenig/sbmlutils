@@ -19,7 +19,7 @@ A pull request can only be merged once the four required checks are green:
 
 | check   | workflow      | content                                                              |
 | ------- | ------------- | -------------------------------------------------------------------- |
-| `tests` | `ci-cd.yml`   | Python 3.14 on Linux, macOS and Windows; Python 3.14 with minimum dependencies |
+| `tests` | `ci-cd.yml`   | Python 3.12 through 3.15 on Linux, 3.14 on macOS and Windows, 3.12 with minimum compatible dependencies |
 | `ruff`  | `ruff.yml`    | `ruff check` and `ruff format --check`                                |
 | `ty`    | `ty.yml`      | `tox r -e ty`                                                         |
 | `docs`  | `docs.yml`    | the zensical build including the api reference and the agent files    |
@@ -58,17 +58,9 @@ The script is idempotent: it updates the rulesets which exist and creates the mi
 
 ## Setup development environment
 
-The CI test matrix covers Python 3.14 on Linux, Windows and macOS, plus Python
-3.14 with the minimum direct dependency versions through the `lowest` tox
-environment. The remaining Python versions and optional workflows can also be
-tested locally with tox.
+CI tests Python 3.12 through 3.15 on Linux and Python 3.14 on Windows and macOS. The `lowest` tox environment also tests Python 3.12 on Linux with the lowest compatible direct dependencies.
 
-From an installed checkout, `python scripts/performance_report.py --size 10000`
-reports import time, full and fast validation, full and lightweight reports,
-and reporting unnamed elements. Each workflow runs in a fresh process. On Unix,
-peak RSS includes libsbml and other native allocations. Compare results on the
-same machine and dependency versions; normal regression tests also verify
-linear list indexing and that lightweight reports skip expensive calculations.
+Run `python scripts/performance_report.py --size 10000` from an installed checkout to measure imports, model parsing, full and fast validation, and HTML report creation in fresh processes. On Unix, peak RSS includes native allocations. Compare runs on the same machine with the same dependencies.
 
 Development needs [uv](https://docs.astral.sh/uv/) and a checkout of the repository:
 
@@ -85,7 +77,7 @@ uv sync --extra dev
 
 The environment is resolved from `uv.lock`, which is committed, so local development, including `uv run ty check`, and the documentation build use the same versions. The tox environments, i.e. the test matrix and the `ty` check of continuous integration, resolve from `pyproject.toml` and do not use the lock; the lower bounds in `pyproject.toml` are what a user of the library installs against. After changing a dependency in `pyproject.toml` run `uv lock`: the `documentation` workflow syncs with `uv sync --locked`, which fails when `pyproject.toml` and the lock disagree. `uv lock --upgrade` moves the lock to the newest releases.
 
-The `dev` extra contains everything used below, i.e., pytest, ruff, ty, tox, pre-commit, zensical and bump-my-version, so nothing has to be installed separately. The python version is taken from `.python-version` (currently 3.14), which is also the oldest supported version.
+The `dev` extra contains everything used below, i.e., pytest, ruff, ty, tox, tox-uv, pre-commit, zensical and bump-my-version, so nothing has to be installed separately. The python version is taken from `.python-version` (currently 3.14).
 
 The tools are then run either with `uv run <command>`, which uses the environment without activating it, or from the activated environment:
 
@@ -109,7 +101,7 @@ From now on every commit is checked with ruff (lint and format) and ty, i.e., th
 
 The tests are written with pytest, tox runs them against every supported python version.
 
-The tox environments are named after the interpreter (`py3.14` and `py3.15`, see `envlist` in `tox.ini`), a single one is run with
+The tox environments are named after the interpreter (`py3.12` through `py3.15`, see `envlist` in `tox.ini`), a single one is run with
 
 ```bash
 tox r -e py3.14
@@ -121,7 +113,7 @@ and the complete matrix, including the `ty` environment, in parallel with
 tox run-parallel
 ```
 
-This needs the interpreters to be available, which uv installs with `uv python install 3.14 3.15`. It is the complete test, a couple of minutes, and is run before a pull request is opened: continuous integration runs only `py3.14`, on linux, macos and windows, as `uvx --with tox-uv tox -e py3.14`, and `lowest` on linux, without the `slow` tests.
+This needs the interpreters to be available, which uv installs with `uv python install 3.12 3.13 3.14 3.15`. It is the complete test, a couple of minutes, and is run before a pull request is opened: continuous integration runs only `py3.14`, on linux, macos and windows, as `uvx --with tox-uv tox -e py3.14`, and `lowest` on linux, without the `slow` tests.
 
 What follows `--` is passed on to pytest, so a single module or test can be run in the environment of a tox run rather than against the development environment, which is what continuous integration runs:
 
@@ -142,7 +134,7 @@ pytest -m "not sbml_testsuite and not slow and not network"
 
 Every environment installs the `examples` extra and runs the whole suite, python 3.15 included: libroadrunner 2.12.0 publishes abi3 wheels, which are built for CPython 3.10 and work on every newer interpreter.
 
-The `lowest` environment installs the oldest version of every dependency which the lower bounds in `pyproject.toml` allow (`uv_resolution = lowest-direct`, their own dependencies stay at the newest) on python 3.14 and runs the suite against it, so a lower bound is only ever raised or lowered together with a run of it. `pymetadata` requires a newer release of `rich` than sbmlutils does, which would lift it above the bound; `lowest-overrides.txt` therefore overrides `rich` and `markdown-it-py` to exactly their bounds (through `UV_OVERRIDE`), and has to be kept equal to them. It runs in continuous integration on linux and locally as part of `tox run-parallel`.
+The `lowest` environment runs on Python 3.12 locally and in Linux CI. It uses `uv_resolution = lowest-direct` to select the lowest direct dependency versions compatible with the full dependency graph. Transitive requirements can raise the selected version above a declared lower bound. Run this environment whenever you change a lower bound.
 
 ```bash
 tox r -e lowest
@@ -178,10 +170,6 @@ uv run python scripts/biomodels.py refresh
 ```
 
 Search prints sorted IDs, one per line. Refresh writes to the repository fixture directory by default and reuses existing archives. Pass `--output-dir PATH` to write elsewhere or `--no-cache` to rebuild existing archives. Refresh exits with a nonzero status if any model fails. For downloading a known model by ID in Python, see [Reading and writing](io.md#downloading-from-biomodels).
-
-### The ODE export
-
-The [ODE export](ode.md) is the package [sbmlsim-core](https://github.com/matthiaskoenig/sbmlsim-core), a dependency used directly by the factory. The deprecated `sbmlutils.converters.ode` import path remains as a compatibility re-export. The export tests, with the julia, R and LaTeX toolchains and the verification against libroadrunner over the SBML test suite, live in that repository; sbmlutils only tests the re-export and `create_model(create_markdown=True)` (`tests/converters/test_ode_reexport.py`).
 
 ## Linting and formatting
 

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import libsbml
 
-from sbmlutils.comp import comp, flatten_sbml
+from sbmlutils.factory import comp
 from sbmlutils.io import read_sbml, validate_sbml, write_sbml
 from sbmlutils.utils import contained_path
 from sbmlutils.validation import ValidationOptions, log_sbml_errors_for_doc
@@ -18,7 +18,7 @@ from sbmlutils.validation import ValidationOptions, log_sbml_errors_for_doc
 logger = logging.getLogger(__name__)
 
 
-def merge_models(
+def merge_sbml_files(
     model_paths: Mapping[str, Path | str],
     output_dir: Path | str,
     merged_id: str = "merged",
@@ -29,7 +29,7 @@ def merge_models(
     sbml_level: int = 3,
     sbml_version: int = 1,
 ) -> libsbml.SBMLDocument:
-    """Merge SBML models.
+    """Combine SBML files as comp submodels and optionally flatten the result.
 
     Merges SBML models given in `model_paths` in the `output_dir`.
     Models are provided as dictionary
@@ -137,7 +137,7 @@ def merge_models(
         )
 
     if flat_path is not None:
-        flatten_sbml(sbml_path=merged_path, sbml_flat_path=flat_path)
+        comp.flatten_sbml(sbml_path=merged_path, sbml_flat_path=flat_path)
         if validate:
             validate_sbml(
                 source=flat_path,
@@ -146,6 +146,10 @@ def merge_models(
             )
 
     return merged_doc
+
+
+# Compatibility with the original file-based API.
+merge_models = merge_sbml_files
 
 
 def _create_merged_doc(
@@ -185,7 +189,7 @@ def _create_merged_doc(
     for emd_id, source in sources.items():
         # create ExternalModelDefinition, without a modelRef it is the main
         # model of the external document, whose id need not be `emd_id`
-        emd: libsbml.ExternalModelDefinition = comp.create_ExternalModelDefinition(
+        emd: libsbml.ExternalModelDefinition = comp.create_external_model_definition(
             comp_doc, emd_id, source=source
         )
 

@@ -13,7 +13,7 @@ import re
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, ClassVar, Generic, Literal, NamedTuple, TypeVar
+from typing import Any, ClassVar, Generic, Literal, TypeVar
 
 import libsbml
 
@@ -1041,17 +1041,6 @@ class AlgebraicRule(ValueWithUnit):
         return rule
 
 
-class Formula(NamedTuple):
-    """The math and the unit of a kinetic law, deprecated.
-
-    A kinetic law is a `KineticLaw`; a `Formula` is still accepted by
-    `Reaction._process_formula`.
-    """
-
-    value: str
-    unit: UnitType
-
-
 class KineticLaw(Sbase):
     """KineticLaw of a Reaction.
 
@@ -1298,7 +1287,7 @@ class Reaction(Sbase):
         self,
         sid: str,
         equation: ReactionEquation | str,
-        formula: KineticLaw | Formula | tuple[str, UnitType] | str | None = None,
+        formula: KineticLaw | tuple[str, UnitType] | str | None = None,
         pars: list[Parameter] | None = None,
         rules: list[AssignmentRule] | None = None,
         compartment: str | None = None,
@@ -1351,7 +1340,7 @@ class Reaction(Sbase):
 
     @staticmethod
     def _process_formula(
-        formula: KineticLaw | Formula | tuple[str, UnitType] | str | None,
+        formula: KineticLaw | tuple[str, UnitType] | str | None,
     ) -> KineticLaw | None:
         """Process the reaction formula into a KineticLaw.
 
@@ -2255,15 +2244,6 @@ class Event(Sbase):
 
         for assignment in self.assignments:
             assignment.create_sbml(sbase, model)
-
-    @staticmethod
-    def _trigger_from_time(t: float) -> str:
-        """Create trigger from given time point."""
-        return f"(time >= {t})"
-
-    @staticmethod
-    def _assignments_dict(species: list[str], values: list[str]) -> dict[str, str]:
-        return dict(zip(species, values, strict=False))
 
 
 class Constraint(Sbase):

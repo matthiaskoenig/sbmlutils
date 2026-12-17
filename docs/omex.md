@@ -50,17 +50,12 @@ The context manager removes the temporary directory the archive was extracted in
 
 ## Reports for an archive
 
-`SBMLDocumentInfo` describes a single model. For an archive, iterate the SBML entries and describe each of them, which is what the [report](reports.md) does:
+Pass the whole archive to [`create_report`](reports.md) to explore its models together.
 
 ```python
-from pymetadata.omex import Omex
+from sbmlutils.io import create_report
 
-from sbmlutils.report.sbmlinfo import SBMLDocumentInfo
-
-with Omex.from_omex(Path("study.omex")) as omex:
-    for entry in omex.entries_by_format("sbml"):
-        info = SBMLDocumentInfo.from_sbml(omex.get_path(entry.location))
-        print(entry.location, len(info.to_json()))
+report_path = create_report("study.omex", "study.html")
 ```
 
 ## Example

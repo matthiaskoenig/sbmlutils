@@ -1,6 +1,6 @@
 """Merging SBML models into one comp model.
 
-`sbmlutils.manipulation.merge_models` combines several models into a single
+`sbmlutils.manipulation.merge_sbml_files` combines several models into a single
 model of the comp package, in which every input model is a submodel.
 
 Run it from the root of the repository:
@@ -15,7 +15,7 @@ The merged models are written into the current working directory.
 from pathlib import Path
 
 from sbmlutils.console import console
-from sbmlutils.manipulation import merge_models
+from sbmlutils.manipulation import merge_sbml_files
 from sbmlutils.resources import TESTDATA_DIR
 
 
@@ -36,7 +36,7 @@ def merge_models_example(output_dir: Path) -> None:
 
     console.print(model_paths)
     output_dir.mkdir(parents=True, exist_ok=True)
-    merge_models(model_paths, output_dir=output_dir)
+    merge_sbml_files(model_paths, output_dir=output_dir)
 
 
 if __name__ == "__main__":

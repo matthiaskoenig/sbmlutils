@@ -8,9 +8,9 @@ from pathlib import Path
 from pymetadata.omex import EntryFormat, ManifestEntry, Omex
 
 from examples.templates import creators, terms_of_use
-from sbmlutils.comp import flatten_sbml
 from sbmlutils.console import console
 from sbmlutils.factory import *
+from sbmlutils.factory.comp import flatten_sbml
 
 # -------------------------------------------------------------------------------------
 model = Model(

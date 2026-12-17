@@ -8,9 +8,10 @@ import pytest
 from paths import NON_ASCII_DIR_WITH_EXTERNALS, SPACE_DIR
 
 from examples.merge_models.merge_models import merge_models_example
-from sbmlutils import comp, validation
+from sbmlutils import validation
+from sbmlutils.factory import comp
 from sbmlutils.io import read_sbml, validate_sbml, write_sbml
-from sbmlutils.manipulation import merge
+from sbmlutils.manipulation import merge, merge_models, merge_sbml_files
 from sbmlutils.resources import TESTDATA_DIR
 from sbmlutils.validation import ValidationOptions
 
@@ -30,7 +31,7 @@ def test_merge_rejects_invalid_ids_before_writing(
     path = MERGE_DIR / "BIOMD0000000001.xml"
     models = {identifier if field == "model_id" else "m": path}
     with pytest.raises(ValueError, match="Invalid SBML model identifier"):
-        merge.merge_models(
+        merge_sbml_files(
             models, out, merged_id=identifier if field == "merged_id" else "merged"
         )
     assert list(out.iterdir()) == []
@@ -48,8 +49,14 @@ def test_merge_rejects_output_symlink_escape(tmp_path: Path) -> None:
     except OSError:
         pytest.skip("This platform cannot create symlinks")
     with pytest.raises(ValueError, match="outside of the output directory"):
-        merge.merge_models({"m": MERGE_DIR / "BIOMD0000000001.xml"}, out)
+        merge_sbml_files({"m": MERGE_DIR / "BIOMD0000000001.xml"}, out)
     assert target.read_text(encoding="utf-8") == "keep me"
+
+
+def test_merge_files_compatibility() -> None:
+    """Both original import paths still resolve to the file-based merge."""
+    assert merge_models is merge_sbml_files
+    assert merge.merge_models is merge_sbml_files
 
 
 def test_merge_models_example(tmp_path: Path) -> None:
@@ -85,7 +92,7 @@ def test_biomodel_merge(tmp_path: Path) -> None:
     out_dir = tmp_path / "output"
     out_dir.mkdir()
 
-    doc = merge.merge_models(model_paths, output_dir=out_dir)
+    doc = merge_sbml_files(model_paths, output_dir=out_dir)
     assert doc is not None
 
     vresults = validation.validate_doc(
@@ -156,7 +163,7 @@ def test_merge_models_relative_paths(forbid_chdir: Path, out_dir: str) -> None:
         "BIOMD0000000002": Path("models/BIOMD0000000002.xml"),
     }
 
-    doc = merge.merge_models(model_paths, output_dir=Path(out_dir))
+    doc = merge_sbml_files(model_paths, output_dir=Path(out_dir))
 
     assert Path.cwd() == forbid_chdir
     out_path = forbid_chdir / out_dir
@@ -173,7 +180,7 @@ def test_merge_models_str_paths(tmp_path: Path) -> None:
     out_dir = tmp_path / "out"
     out_dir.mkdir()
 
-    doc = merge.merge_models(model_paths, output_dir=str(out_dir), flatten=False)
+    doc = merge_sbml_files(model_paths, output_dir=str(out_dir), flatten=False)
 
     assert doc is not None
     assert (out_dir / "merged.xml").exists()
@@ -184,7 +191,7 @@ def test_merge_models_keeps_model_paths(tmp_path: Path) -> None:
     model_paths = two_models(tmp_path / "models")
     expected = dict(model_paths)
 
-    merge.merge_models(model_paths, output_dir=tmp_path, flatten=False)
+    merge_sbml_files(model_paths, output_dir=tmp_path, flatten=False)
 
     assert model_paths == expected
 
@@ -194,7 +201,7 @@ def test_merge_models_level_and_version(tmp_path: Path, sbml_version: int) -> No
     """The merged model and its external models have the requested version."""
     model_paths = two_models(tmp_path / "models")
 
-    doc = merge.merge_models(
+    doc = merge_sbml_files(
         model_paths, output_dir=tmp_path, flatten=False, sbml_version=sbml_version
     )
 
@@ -224,7 +231,7 @@ def test_merge_models_unconvertible_model(tmp_path: Path) -> None:
     write_sbml(doc, filepath=path)
 
     with pytest.raises(ValueError, match="cannot be converted to SBML L3V1"):
-        merge.merge_models({"rate_of": path}, output_dir=tmp_path, flatten=False)
+        merge_sbml_files({"rate_of": path}, output_dir=tmp_path, flatten=False)
 
 
 @pytest.mark.parametrize(("sbml_level", "sbml_version"), [(2, 4), (3, 3)])
@@ -233,7 +240,7 @@ def test_merge_models_unsupported_level_and_version(
 ) -> None:
     """Only SBML L3V1 and L3V2 can hold a comp model."""
     with pytest.raises(ValueError, match="SBML L3V1 or L3V2"):
-        merge.merge_models(
+        merge_sbml_files(
             two_models(tmp_path / "models"),
             output_dir=tmp_path,
             sbml_level=sbml_level,
@@ -247,7 +254,7 @@ def test_merge_models_ids_differ_from_model_ids(tmp_path: Path) -> None:
     renamed = {"first": model_paths["BIOMD0000000001"]}
     renamed["second"] = model_paths["BIOMD0000000002"]
 
-    doc = merge.merge_models(renamed, output_dir=tmp_path)
+    doc = merge_sbml_files(renamed, output_dir=tmp_path)
 
     vresults = validation.validate_doc(
         doc, options=ValidationOptions(units_consistency=False)
@@ -265,7 +272,7 @@ def test_merge_models_submodel_sbo_term(tmp_path: Path, out_dir: str) -> None:
     write_sbml(doc, filepath=model_paths["BIOMD0000000001"])
     (tmp_path / out_dir).mkdir(parents=True)
 
-    merged_doc = merge.merge_models(
+    merged_doc = merge_sbml_files(
         model_paths, output_dir=tmp_path / out_dir, flatten=False
     )
 
@@ -279,4 +286,4 @@ def test_merge_models_raises_for_a_file_without_a_model(tmp_path: Path) -> None:
     sbml_path = tmp_path / "empty.xml"
     write_sbml(libsbml.SBMLDocument(3, 2), filepath=sbml_path)
     with pytest.raises(ValueError, match="has no model to merge"):
-        merge.merge_models({"empty": sbml_path}, output_dir=tmp_path)
+        merge_sbml_files({"empty": sbml_path}, output_dir=tmp_path)

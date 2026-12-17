@@ -8,16 +8,21 @@ import pytest
 from sbmlutils.factory import *
 
 
+def test_merge_definitions_compatibility() -> None:
+    """The original method name resolves to the in-memory merge."""
+    assert Model.merge_models is Model.merge_definitions
+
+
 def test_merge_rejects_empty_iterator() -> None:
     """An empty iterator must fail like an empty list of models."""
     with pytest.raises(ValueError, match="No models are provided"):
-        Model.merge_models(iter(()))
+        Model.merge_definitions(iter(()))
 
 
 def test_merge_consumes_generator() -> None:
     """Checking for empty input must preserve every model in a generator."""
     models = (Model(sid, parameters=[Parameter(sid, 1)]) for sid in ["m1", "m2"])
-    merged = Model.merge_models(models)
+    merged = Model.merge_definitions(models)
     assert merged.sid == "m2"
     assert [p.sid for p in merged.parameters] == ["m1", "m2"]
 
@@ -25,17 +30,17 @@ def test_merge_consumes_generator() -> None:
 def test_model_keys_pinned() -> None:
     """Pin `Model._keys`.
 
-    `Model._keys` is the map `merge_models` reads to decide whether a field
+    `Model._keys` is the map `merge_definitions` reads to decide whether a field
     is concatenated (`list`) or overwritten (`None`). It used to be a
     hand-written literal; this pins its exact content (every key and its
     `list`/`None` value) so that deriving it from the `Model` field
     annotations provably changes nothing. `units` and
     `creators` are `list`-typed fields on `Model` but are pinned to `None`
-    here because `merge_models` merges them itself, deduplicated (units by
+    here because `merge_definitions` merges them itself, deduplicated (units by
     unit id, creators by equality), in dedicated branches; marking either one
-    `list` would make `merge_models`'s generic list-extend branch run
+    `list` would make `merge_definitions`'s generic list-extend branch run
     instead, which for `units` writes duplicate unit ids into the merged
-    model, and for `creators` is worse: `merge_models` unconditionally
+    model, and for `creators` is worse: `merge_definitions` unconditionally
     overwrites `model.creators` with `list(creators)` after its main loop, so
     a `creators` list populated by the generic branch is silently discarded,
     leaving the merged model with no creators at all.
@@ -81,18 +86,18 @@ def test_model_keys_pinned() -> None:
 
 
 def test_strict_merge_takes_the_last_model() -> None:
-    """Test that `merge_models` overwrites `strict` with the value of the last model that sets it.
+    """Test that `merge_definitions` overwrites `strict` with the value of the last model that sets it.
 
     `strict` is a scalar in `Model._keys` (`None`, not `list`), like
-    `conversionFactor`: `merge_models` does not concatenate it, it takes the
+    `conversionFactor`: `merge_definitions` does not concatenate it, it takes the
     value of the last model of the sequence which sets it, `None` included.
     """
     m1 = Model("m1", strict=True)
     m2 = Model("m2", strict=False)
 
-    assert Model.merge_models(models=[m1, m2]).strict is False
-    assert Model.merge_models(models=[m2, m1]).strict is True
-    assert Model.merge_models(models=[m1, Model("m3")]).strict is None
+    assert Model.merge_definitions(models=[m1, m2]).strict is False
+    assert Model.merge_definitions(models=[m2, m1]).strict is True
+    assert Model.merge_definitions(models=[m1, Model("m3")]).strict is None
 
 
 def test_creator_merge() -> None:
@@ -115,7 +120,7 @@ def test_creator_merge() -> None:
     assert m2.creators
     assert len(m2.creators) == 1
 
-    m_merged = Model.merge_models(models=[m1, m2])
+    m_merged = Model.merge_definitions(models=[m1, m2])
 
     print("CREATORS:", m_merged.creators)
 
@@ -141,7 +146,9 @@ def test_units_merge() -> None:
         mM = UnitDefinition("mM", "mmole/liter")
         mmole_per_min = UnitDefinition("mmole_per_min", "mmole/min")
 
-    m_merged = Model.merge_models(models=[Model("m1", units=U1), Model("m2", units=U2)])
+    m_merged = Model.merge_definitions(
+        models=[Model("m1", units=U1), Model("m2", units=U2)]
+    )
 
     sids = [udef.sid for udef in m_merged.units]
     assert sids.count("mM") == 1
@@ -172,7 +179,9 @@ def test_units_merge_same_sid_different_attribute() -> None:
     class U2(Units):
         millimolar = UnitDefinition("mM", "mmole/liter")
 
-    m_merged = Model.merge_models(models=[Model("m1", units=U1), Model("m2", units=U2)])
+    m_merged = Model.merge_definitions(
+        models=[Model("m1", units=U1), Model("m2", units=U2)]
+    )
 
     assert [udef.sid for udef in m_merged.units].count("mM") == 1
 
@@ -195,7 +204,9 @@ def test_units_merge_same_attribute_different_sid() -> None:
     class U2(Units):
         u = UnitDefinition("mmole_per_min", "mmole/min")
 
-    m_merged = Model.merge_models(models=[Model("m1", units=U1), Model("m2", units=U2)])
+    m_merged = Model.merge_definitions(
+        models=[Model("m1", units=U1), Model("m2", units=U2)]
+    )
 
     sids = [udef.sid for udef in m_merged.units]
     assert "mM" in sids
@@ -215,7 +226,7 @@ def test_units_merge_copies_unit_definitions(tmp_path: Path) -> None:
         mM = UnitDefinition("mM", "mmole/liter", name="millimolar")
 
     m1 = Model("m1", units=U1)
-    m_merged = Model.merge_models(models=[m1, Model("m2")])
+    m_merged = Model.merge_definitions(models=[m1, Model("m2")])
 
     (udef,) = [udef for udef in m_merged.units if udef.sid == "mM"]
     udef.name = "changed in the merged model"

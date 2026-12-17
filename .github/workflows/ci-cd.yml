@@ -52,15 +52,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # the oldest supported python, which is the newest stable one, on every
-        # platform, and the same python with the lowest direct dependency
-        # versions. Every job is listed: an `include` whose `os` and
-        # `python-version` match a combination of a matrix vector is merged into
-        # that combination instead of adding a job of its own
+        # Cover every supported Python on Linux and keep cross-platform checks.
         include:
+          - os: ubuntu-latest
+            python-version: "3.12"
+            tox-env: py3.12
+          - os: ubuntu-latest
+            python-version: "3.13"
+            tox-env: py3.13
           - os: ubuntu-latest
             python-version: "3.14"
             tox-env: py3.14
+          - os: ubuntu-latest
+            python-version: "3.15"
+            tox-env: py3.15
           - os: windows-latest
             python-version: "3.14"
             tox-env: py3.14
@@ -68,7 +73,7 @@ jobs:
             python-version: "3.14"
             tox-env: py3.14
           - os: ubuntu-latest
-            python-version: "3.14"
+            python-version: "3.12"
             tox-env: lowest
 
     steps:

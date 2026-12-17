@@ -4,7 +4,7 @@ import libsbml
 import pytest
 
 from sbmlutils.factory import UnitDefinition
-from sbmlutils.report.units import udef_to_string
+from sbmlutils.factory.units import udef_to_string
 
 testdata_str = [
     ("pmol", "pmol", "pmol"),
