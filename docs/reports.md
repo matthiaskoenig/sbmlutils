@@ -2,6 +2,8 @@
 
 Use `create_report` to explore a model in your browser. [SBML4Humans](https://github.com/matthiaskoenig/sbml4humans) bundles the model, viewer and analysis tools into one HTML file. No web server is required.
 
+When migrating from the former report package, import `create_report` from `sbmlutils.io` and `udef_to_string` from `sbmlutils.factory`.
+
 ```mermaid
 flowchart TD
     S[("SBML file")] --> H["create_report"]
