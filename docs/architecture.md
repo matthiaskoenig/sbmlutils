@@ -112,7 +112,7 @@ A session with a small model prints the file it wrote and the validation, and th
 ```
 WARNING  'name' should be set on 2 Species elements: 'S1', 'S2'
 SBML written to minimal_model.xml  model 'minimal_model', 0.01 s
-valid /home/user/models/minimal_model.xml  0.001 s
+Partial Rust screening /home/user/models/minimal_model.xml  0 error(s), 0 warning(s), 0.001 s
 ```
 
 A model with findings gets a full report instead of the last line: a rule, the file, the status with the counts, every finding colored by its severity, and the table of the findings grouped by error id, see [Validation](validation.md#the-report).
@@ -123,13 +123,13 @@ A model with findings gets a full report instead of the last line: a rule, the f
 WARNING  'name' should be set on 2000 Species elements: 'S0', 'S1', 'S2', 'S3', 'S4' and 1995 more
 ```
 
-Validation does the same for the findings of libsbml: `ValidationOptions.max_findings_per_error` (10 by default) caps how many findings with the same id are printed one by one, and the table lists every error id with its count. The `ValidationResult` always holds every finding, and `console.print(result)` renders the table again at any time.
+Validation groups findings from either engine. `ValidationOptions.max_findings_per_error` (10 by default) caps how many findings with the same id are printed one by one, and the table lists every error id with its count. The `ValidationResult` always holds every finding, and `console.print(result)` renders the table again at any time.
 
 **Construction findings are data.** Every loss and every construction error is also recorded as a `ConstructionDiagnostic` on `FactoryResult.diagnostics`, also when validation is skipped. `strict=True` turns them into a `ConstructionError` before anything is written, which is what a pipeline wants: a formula with a typo then stops the build instead of producing a reaction without a rate law.
 
 ## Performance
 
-Writing a model is fast; the time goes into libsbml. For a generated model with 2000 species, 2000 parameters and 2000 reactions, each with a unit and an annotation, `create_model` takes about 1.2 s on a laptop:
+The following timings use the libSBML reference backend. See [Rust validation](performance.md#rust-validation-against-libsbml) for the current default. For a generated model with 2000 species, 2000 parameters and 2000 reactions, each with a unit and an annotation, `create_model` takes about 1.2 s on a laptop:
 
 | step | time | what it is |
 | --- | --- | --- |
@@ -139,7 +139,7 @@ Writing a model is fast; the time goes into libsbml. For a generated model with 
 
 What helps when a model gets large:
 
-- **Skip or reduce the validation while iterating.** `validate=False` writes the model without checking it, `validation_options=ValidationOptions.fast()` skips only the unit analysis, which is the expensive check and allocates much more memory than the model itself. Validate with the default options before a model is shared or simulated.
+- **Choose the validation coverage.** Rust checks supported Level 3 Core models by default. Use `ValidationOptions(backend="libsbml")` for the full reference checks. `validate=False` skips validation unless `raise_on_error=True`.
 - **Keep the console quiet in batch runs.** Rendering output is not free. The grouped reporting keeps the output of a large model to a few lines; `with quiet():` from `sbmlutils.console` drops the printed output of a batch of models, and the level of the `sbmlutils` logger decides about the warnings.
 - **Write the model once.** `create_model` accepts a list of models and merges them before writing, which is cheaper than writing and merging several files.
 - **Import once.** Importing `sbmlutils.factory` takes about half a second, most of it libsbml and pint; pandas is imported only when an annotation spreadsheet is read.

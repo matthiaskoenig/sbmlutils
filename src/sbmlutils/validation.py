@@ -266,68 +266,20 @@ def check(value: int | None, message: str) -> bool:
 
 @dataclass
 class ValidationOptions:
-    """Options for SBML validator.
+    """Configure Rust validation or the libSBML reference checks.
 
-    Controls the consistency checks that are performed when
-    SBMLDocument.checkConsistency() is called.
+    * `backend`: The default `rust` checks supported Level 3 Core inputs.
+    The Rust profile is partial. Inspect `result.complete` or request
+    `libsbml` for reference validation. `auto` is an alias for the default.
+    Unsupported inputs and customized check categories use libSBML.
 
-    * `backend`: Serialized input uses Rust screening followed by libSBML
-    by default. `libsbml` skips screening. `rust` requests partial screening
-    for interactive use, with full checks for unsupported inputs. In-memory
-    libSBML documents always use libSBML.
-
-    * `general_consistency`: Correctness and consistency of
-    specific SBML language constructs. Performing this set of checks is
-    highly recommended.  With respect to the SBML specification, these
-    concern failures in applying the validation rules numbered 2xxxx in
-    the Level 2 Versions 2-4 and Level 3 Versions 1-2 specifications.
-
-    * `ìdentifier_consistency`: Correctness and consistency of
-    identifiers used for model entities.  An example of inconsistency
-    would be using a species identifier in a reaction rate formula without
-    first having declared the species.  With respect to the SBML
-    specification, these concern failures in applying the validation rules
-    numbered 103xx in the Level 2 Versions 2-4 and Level 3 Versions 1-2
-    specifications.
-
-    * `units_consistency`: Consistency of measurement units
-    associated with quantities in a model. With respect to the SBML
-    specification, these concern failures in applying the validation rules
-    numbered 105xx in the Level 2 Versions 2-4 and Level 3 Versions 1-2
-    specifications.
-
-    * `mathml_consistency`: Syntax of MathML constructs.  With
-    respect to the SBML specification, these concern failures in applying
-    the validation rules numbered 102xx in the Level 2 Versions 2-4 and
-    Level 3 Versions 1-2 specifications.
-
-    * `sbo_consistency`: Consistency and validity of SBO
-    identifiers (if any) used in the model. With respect to the SBML
-    specification, these concern failures in applying the validation rules
-    numbered 107xx in the Level 2 Versions 2-4 and Level 3 Versions 1-2
-    specifications.
-
-    * `overdetermined_model`: Static analysis of whether the
-    system of equations implied by a model is mathematically
-    overdetermined.  With respect to the SBML specification, this is
-    validation rule #10601 in the Level 2 Versions 2-4 and Level 3
-    Versions 1-2 specifications.
-
-    * `modeling_practise`: Additional checks for recommended
-    good modeling practice. (These are tests performed by libSBML and do
-    not have equivalent SBML validation rules.)  By default, all
-    validation checks are applied to the model in an SBMLDocument object
-    unless SBMLDocument.setConsistencyChecks() is called to indicate that
-    only a subset should be applied.  Further, this default (i.e.,
-    performing all checks) applies separately to each new SBMLDocument
-    object created.  In other words, each time a model is read using
-    SBMLReader.readSBML(), SBMLReader.readSBMLFromString(), or the global
-    functions readSBML() and readSBMLFromString(), a new SBMLDocument is
-    created and for that document, a call to
-    SBMLDocument.checkConsistency() will default to applying all possible
-    checks. Calling programs must invoke
-    SBMLDocument.setConsistencyChecks() for each such new model if they
-    wish to change the consistency checks applied.
+    * `general_consistency`: Check SBML language constructs (2xxxx).
+    * `identifier_consistency`: Check identifiers and references (103xx).
+    * `units_consistency`: Check units of quantities and formulas (105xx).
+    * `mathml_consistency`: Check MathML syntax (102xx).
+    * `sbo_consistency`: Check SBO terms and their placement (107xx).
+    * `overdetermined_model`: Check for overdetermined equations (10601).
+    * `modeling_practice`: Report libSBML modeling recommendations.
 
     * `internal_consistency`: Additional checks that model is consistent XML.
 
@@ -361,35 +313,56 @@ class ValidationOptions:
     overdetermined_model: bool = True
     modeling_practice: bool = True
     comp_flat_model: bool = True
-    backend: Literal["auto", "libsbml", "rust"] = "auto"
+    backend: Literal["auto", "libsbml", "rust"] = "rust"
 
     def for_final_output(self) -> ValidationOptions:
-        """Never authorize a strict write or an edit from partial checks."""
-        return replace(self, backend="auto") if self.backend == "rust" else self
+        """Require reference validation for a strict factory write."""
+        return replace(self, backend="libsbml") if self.backend != "libsbml" else self
 
-    def _screening_enabled(self) -> bool:
+    def _categories(self) -> tuple[tuple[str, int, bool], ...]:
+        """Keep dispatch, libSBML configuration and the printed report in sync."""
+        return (
+            (
+                "general",
+                libsbml.LIBSBML_CAT_GENERAL_CONSISTENCY,
+                self.general_consistency,
+            ),
+            (
+                "identifier",
+                libsbml.LIBSBML_CAT_IDENTIFIER_CONSISTENCY,
+                self.identifier_consistency,
+            ),
+            ("mathml", libsbml.LIBSBML_CAT_MATHML_CONSISTENCY, self.mathml_consistency),
+            (
+                "overdetermined",
+                libsbml.LIBSBML_CAT_OVERDETERMINED_MODEL,
+                self.overdetermined_model,
+            ),
+            ("sbo", libsbml.LIBSBML_CAT_SBO_CONSISTENCY, self.sbo_consistency),
+            ("units", libsbml.LIBSBML_CAT_UNITS_CONSISTENCY, self.units_consistency),
+            (
+                "modeling practice",
+                libsbml.LIBSBML_CAT_MODELING_PRACTICE,
+                self.modeling_practice,
+            ),
+        )
+
+    def _rust_enabled(self) -> bool:
         """The Rust profile does not implement configurable check categories."""
         if self.backend not in ("auto", "libsbml", "rust"):
             raise ValueError(f"Unknown validation backend: {self.backend}")
-        return self.backend != "libsbml" and all(
-            (
-                self.internal_consistency,
-                self.general_consistency,
-                self.identifier_consistency,
-                self.mathml_consistency,
-                self.units_consistency,
-                self.sbo_consistency,
-                self.overdetermined_model,
-                self.modeling_practice,
-                self.comp_flat_model,
-            )
+        return (
+            self.backend != "libsbml"
+            and self.internal_consistency
+            and self.comp_flat_model
+            and all(enabled for _, _, enabled in self._categories())
         )
 
     @classmethod
     def fast(cls, *, log_errors: bool = True) -> ValidationOptions:
         """Check structure and identifiers without expensive unit analysis.
 
-        Use the default options for comprehensive validation before sharing
+        Select backend="libsbml" for comprehensive validation before sharing
         or simulating a model. This preset leaves all other checks enabled.
         """
         return cls(units_consistency=False, log_errors=log_errors)
@@ -541,8 +514,7 @@ class ValidationResult:
     The errors and warnings are snapshots, they stay valid when the validated
     document is freed. The backend identifies the engines that ran. A
     partial Rust screen has complete=False, including when no errors were
-    found. For full checks, rust_report holds the independent Rust findings
-    when available and errors and warnings come from libSBML.
+    found. The Rust report contains the skipped checks for that profile.
     """
 
     def __init__(
@@ -562,11 +534,9 @@ class ValidationResult:
         self.complete = True
 
     @property
-    def backend(self) -> Literal["rust", "libsbml", "hybrid"]:
+    def backend(self) -> Literal["rust", "libsbml"]:
         """Identify which checks ran on this input."""
-        if not self.complete:
-            return "rust"
-        return "hybrid" if self.rust_report is not None else "libsbml"
+        return "libsbml" if self.complete else "rust"
 
     @property
     def error_count(self) -> int:
@@ -882,10 +852,9 @@ def _print_report(
                 f"  {result.error_count} error(s), {result.warning_count} warning(s), {seconds:.3f} s",
             )
         )
-        if options.log_errors:
-            result.show(max_per_error=options.max_findings_per_error, console=console)
-        return
-    if result.is_perfect():
+        if result.is_perfect():
+            return
+    elif result.is_perfect():
         console.print(
             Text.assemble(
                 ("valid", "bold green"), " ", location, (f"  {seconds:.3f} s", "dim")
@@ -893,31 +862,24 @@ def _print_report(
         )
         return
 
-    style = "orange3" if result.is_valid() else "red"
-    console.rule(Text("Validate SBML", style=f"bold {style}"), style=style)
-    console.print(location)
-    console.print(
-        Text.assemble(
-            ("valid" if result.is_valid() else "invalid", f"bold {style}"),
-            f": {result.error_count} error(s), {result.warning_count} warning(s), "
-            f"checked in {seconds:.3f} s",
+    else:
+        style = "orange3" if result.is_valid() else "red"
+        console.rule(Text("Validate SBML", style=f"bold {style}"), style=style)
+        console.print(location)
+        console.print(
+            Text.assemble(
+                ("valid" if result.is_valid() else "invalid", f"bold {style}"),
+                f": {result.error_count} error(s), {result.warning_count} warning(s), "
+                f"checked in {seconds:.3f} s",
+            )
         )
-    )
-    checks = {
-        "general": options.general_consistency,
-        "identifier": options.identifier_consistency,
-        "mathml": options.mathml_consistency,
-        "overdetermined": options.overdetermined_model,
-        "sbo": options.sbo_consistency,
-        "units": options.units_consistency,
-        "modeling practice": options.modeling_practice,
-        "internal": options.internal_consistency,
-    }
-    if comp:
-        checks["comp flat model"] = options.comp_flat_model
-    disabled = [name for name, enabled in checks.items() if not enabled]
-    if disabled:
-        console.print(f"disabled checks: {', '.join(disabled)}", style="dim")
+        disabled = [name for name, _, enabled in options._categories() if not enabled]
+        if not options.internal_consistency:
+            disabled.append("internal")
+        if comp and not options.comp_flat_model:
+            disabled.append("comp flat model")
+        if disabled:
+            console.print(f"disabled checks: {', '.join(disabled)}", style="dim")
 
     if options.log_errors:
         result.show(max_per_error=options.max_findings_per_error, console=console)
@@ -956,7 +918,9 @@ def validate_doc(
 ) -> ValidationResult:
     """Validate SBMLDocument.
 
-    The error log of the document is cleared and restored during the validation,
+    Rust checks a snapshot of the current Core model. Documents with reader
+    diagnostics or packages retain the libSBML checks. During those checks
+    the error log of the document is cleared and restored,
     so an `SBMLError` proxy obtained from `doc.getError()` before the call is
     invalid afterwards; take a new one from the document (or use the snapshots
     of the result).
@@ -973,6 +937,33 @@ def validate_doc(
     if not title:
         title = str(doc)
     title = str(title)
+    if (
+        options._rust_enabled()
+        and doc.getLevel() == 3
+        and doc.isSetModel()
+        and not doc.getNumErrors()
+        and all(
+            doc.getPlugin(i).getPackageName() == "l3v2extendedmath"
+            for i in range(doc.getNumPlugins())
+        )
+    ):
+        from sbmlutils._native import current_core
+        from sbmlutils._native.validation import try_validate
+
+        if (core := current_core()) is not None:
+            result = try_validate(
+                core, libsbml.writeSBMLToString(doc), options, title, doc.getVersion()
+            )
+            if result is not None:
+                return result
+
+    return _validate_libsbml(doc, options, title)
+
+
+def _validate_libsbml(
+    doc: libsbml.SBMLDocument, options: ValidationOptions, title: str
+) -> ValidationResult:
+    """Run the reference checks once, preserving any read diagnostics."""
     uri = _file_uri(title)
 
     # the checks append to the error log of the document, validating leaves the
@@ -981,28 +972,8 @@ def validate_doc(
     results_read = _errors_to_result(doc, 0)
     saved_log = libsbml.SBMLErrorLog(doc.getErrorLog())
 
-    # set the consistency
-    doc.setConsistencyChecks(
-        libsbml.LIBSBML_CAT_GENERAL_CONSISTENCY, options.general_consistency
-    )
-    doc.setConsistencyChecks(
-        libsbml.LIBSBML_CAT_IDENTIFIER_CONSISTENCY, options.identifier_consistency
-    )
-    doc.setConsistencyChecks(
-        libsbml.LIBSBML_CAT_MATHML_CONSISTENCY, options.mathml_consistency
-    )
-    doc.setConsistencyChecks(
-        libsbml.LIBSBML_CAT_OVERDETERMINED_MODEL, options.overdetermined_model
-    )
-    doc.setConsistencyChecks(
-        libsbml.LIBSBML_CAT_SBO_CONSISTENCY, options.sbo_consistency
-    )
-    doc.setConsistencyChecks(
-        libsbml.LIBSBML_CAT_UNITS_CONSISTENCY, options.units_consistency
-    )
-    doc.setConsistencyChecks(
-        libsbml.LIBSBML_CAT_MODELING_PRACTICE, options.modeling_practice
-    )
+    for _, category, enabled in options._categories():
+        doc.setConsistencyChecks(category, enabled)
 
     # libsbml copies the setting into the documents it validates on the way,
     # the copies of the model definitions and the flat model

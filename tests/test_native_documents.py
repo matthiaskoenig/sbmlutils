@@ -27,10 +27,7 @@ from sbmlutils.parser import sbml_to_model
 from sbmlutils.reaction_equation import ReactionEquation
 from sbmlutils.validation import PreservationError, SBMLValidationError
 
-try:
-    core = _core(extended=True)
-except ImportError:
-    pytest.skip("Requires the 0.2 document operations", allow_module_level=True)
+core = _core()
 
 
 def test_automatic_roundtrip_and_python_override(tmp_path: Path) -> None:
@@ -164,8 +161,6 @@ def test_build_and_modify_document(tmp_path: Path) -> None:
 
 def test_factory_expressions(tmp_path: Path) -> None:
     """Read the actual serialized formula, including a symbol shadowing pi."""
-    if not hasattr(_core(), "formula_mathml"):
-        pytest.skip("Selected simulation bindings predate 0.2")
     with use_rust() as session:
         eq = ReactionEquation.from_str("2 A + nu B <=> C [E]")
         model = Model(

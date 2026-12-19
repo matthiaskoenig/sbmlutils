@@ -15,9 +15,7 @@ from sbmlutils.reaction_equation import EquationPart
 _unit = f.UnitDefinition.get_uid_for_unit
 
 
-def _encode(
-    document: f.Document, *, expressions: bool, hints: list[f.Sbase] | None
-) -> dict[str, Any]:
+def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, Any]:
     def _named(obj: Any) -> dict[str, Any]:
         """Decline any metadata that the portable writer cannot carry yet."""
         if (
@@ -32,7 +30,7 @@ def _encode(
             hints.append(obj)
         row: dict[str, Any] = {}
         if obj.notes is not None:
-            if not expressions or not obj.notes.startswith(("<body", "<html")):
+            if not obj.notes.startswith(("<body", "<html")):
                 raise ValueError("unsupported notes")
             row["extensions"] = {"notes": f"<notes>{obj.notes}</notes>"}
         if obj.sid is not None:
@@ -89,11 +87,10 @@ def _encode(
     data = _named(m)
     data.update(
         version=version,
+        level3_formulas=True,
         document_notes=document.notes,
         conversion_factor=m.conversionFactor,
     )
-    if expressions:
-        data["level3_formulas"] = True
     if m.model_units:
         for key in ("time", "extent", "substance", "volume", "length", "area"):
             data[f"{key}_units"] = _unit(getattr(m.model_units, key))
@@ -102,7 +99,7 @@ def _encode(
     for u in m.units:
         if u.units is None and isinstance(u.definition, int):
             continue
-        if expressions and u.units is None and isinstance(u.definition, str):
+        if u.units is None and isinstance(u.definition, str):
             units.append(dict(**_named(u), expression=u.definition))
             continue
         factors = u.units if u.units is not None else u._units_from_definition()
@@ -166,38 +163,14 @@ def _encode(
         for part in (*r.equation.reactants, *r.equation.products):
             if part.sid:
                 symbols.add(part.sid)
-    # The libSBML model-aware parser can resolve builtin names as user-defined
-    # symbols. Only use the context-free parser if the two interpretations agree.
-    shadowed = bool(m.functions) or any(
-        name
-        and name.lower()
-        in {
-            "pi",
-            "true",
-            "false",
-            "inf",
-            "infinity",
-            "nan",
-            "time",
-            "avogadro",
-            "exponentiale",
-        }
-        for name in symbols
-    )
 
     def math(value: str | float | None) -> str:
         if value is None:
             raise ValueError("unset math")
-        if isinstance(value, _ParsedFormula):
-            node = value._ast
-        elif expressions:
+        if not isinstance(value, _ParsedFormula):
             return str(value)
-        elif shadowed:
-            raise ValueError("formula needs model-scoped resolution")
-        else:
-            node = libsbml.parseL3Formula(str(value))
-            if node is None:
-                raise ValueError("invalid formula")
+        # Parsed expressions retain their original MathML tree.
+        node = value._ast
         return (
             libsbml.writeMathMLWithNamespaceToString(node, ns)
             .partition("?>")[2]
@@ -333,7 +306,6 @@ def try_write(session: Session, document: f.Document, path: Path) -> bool:
         xml = session.core.build(
             _encode(
                 document,
-                expressions=hasattr(session.core, "formula_mathml"),
                 hints=hints,
             )
         )

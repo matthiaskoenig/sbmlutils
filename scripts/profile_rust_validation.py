@@ -38,13 +38,6 @@ def _reference(xml: str) -> ValidationResult:
         )
 
 
-def _screen(xml: str) -> ValidationResult:
-    with quiet():
-        return validate_sbml(
-            xml, ValidationOptions(backend="rust"), allow_external_models=False
-        )
-
-
 def _default(xml: str) -> ValidationResult:
     with quiet():
         return validate_sbml(xml, allow_external_models=False)
@@ -54,7 +47,6 @@ def _benchmark(model: Path, repeat: int) -> None:
     xml = files.read_text(model)
     calls = [
         ("Rust partial", validate_sbml_rust),
-        ("API screening", _screen),
         ("API default", _default),
         ("libSBML full", _reference),
     ]
@@ -129,7 +121,7 @@ def _sweep(*, check: bool) -> None:
     incomplete: list[str] = []
     flat_differences: list[str] = []
     flattener_differences: list[str] = []
-    flattened = external = 0
+    flattened = external = native_defaults = 0
     for path in paths:
         xml = files.read_text(path)
         case = path.stem
@@ -139,10 +131,23 @@ def _sweep(*, check: bool) -> None:
             sources = _fixture_sources(path, xml)
             reference, reference_flat = _composition_reference(xml, sources)
             external += bool(sources)
+            result = validate_sbml_rust(xml, sources=sources or None)
+            rust = _findings(result)
         else:
             reference = _findings(_reference(xml))
-        result = validate_sbml_rust(xml, sources=sources or None)
-        rust = _findings(result)
+            default = _default(xml)
+            if default.rust_report is None:
+                # A fallback must never compare libSBML against itself.
+                result = validate_sbml_rust(xml)
+                rust = _findings(result)
+            else:
+                native_defaults += 1
+                result = default.rust_report
+                rust = _findings(default)
+                if rust != _findings(result):
+                    raise RuntimeError(
+                        f"Lost Rust findings in the Python API for {case}"
+                    )
         if rust != reference:
             differences.append(case)
         matched.update(rust & reference)
@@ -161,8 +166,6 @@ def _sweep(*, check: bool) -> None:
         # Run both validators on each flattener's output. Conversion factors
         # can be represented inline or as separate helper parameters.
         flat = flatten_comp(xml, sources=sources.__getitem__)
-        # The installed simulator may predate the validator's built-in
-        # flattener. Compare validators on identical XML in either case.
         standalone = validate_sbml_rust(flat)
         if _findings(hierarchy["report"]) != _findings(standalone):
             flattener_differences.append(case)
@@ -179,6 +182,7 @@ def _sweep(*, check: bool) -> None:
         f"{len(paths)} source documents including {external} external cases, "
         f"{len(differences)} with differing counts, {len(incomplete)} incomplete"
     )
+    console.print(f"{native_defaults} documents validated through the default Rust API")
     console.print(
         f"{matched.total()} matched by code and severity, "
         f"{missed.total()} libSBML only, {extra.total()} Rust only"
@@ -201,7 +205,11 @@ def _sweep(*, check: bool) -> None:
         if cases:
             console.print(label, cases[:20])
     if check and (
-        differences or flattener_differences or flat_differences or incomplete
+        not native_defaults
+        or differences
+        or flattener_differences
+        or flat_differences
+        or incomplete
     ):
         raise SystemExit("Rust diagnostic comparison failed")
 

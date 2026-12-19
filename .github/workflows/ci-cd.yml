@@ -117,6 +117,10 @@ jobs:
         --durations=15 -m "not sbml_testsuite and not slow"
       shell: bash
 
+    - name: Compare Rust validation with libSBML on the semantic suite
+      if: matrix.os == 'ubuntu-latest' && matrix.tox-env == 'py3.14'
+      run: uv run --locked python scripts/profile_rust_validation.py --semantic --check
+
   tests:
     # the one check the branch protection requires; the names of the matrix
     # jobs change with the matrix, this name does not

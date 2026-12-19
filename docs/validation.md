@@ -1,47 +1,38 @@
 # Validation
 
-libsbml validates a document against the SBML specification and reports what it finds as a list of errors. `sbmlutils` runs those checks, groups the results and prints a report which says what is wrong and where.
+`sbmlutils` uses Rust by default for SBML Level 3 Core Versions 1 and 2. The Rust validator covers a subset of the specification. Use libSBML for a full reference check.
 
 ## Validating a file
 
 ```python
 from sbmlutils.io import validate_sbml
-
-results = validate_sbml("model.xml")
-print(results.error_count, results.warning_count, results.all_count)
-print(results.is_valid())
-```
-
-`validate_sbml` accepts a path or an SBML string and returns a `ValidationResult` with the errors and warnings and a count of each severity. Validation reports, it never raises for the content: a source which cannot be read as SBML, e.g. malformed XML, gives a result with the read errors. Only a path which does not exist raises a `FileNotFoundError`. `validate_doc` does the same for an `SBMLDocument` which is already read.
-
-## Experimental Rust checks
-
-The default `validate_sbml` runs the Rust profile on eligible Level 3 XML and returns libSBML's errors and warnings. Inspect `result.rust_report` for the separate Rust findings. They never increase the reference counts. The `backend` field identifies the engines used, with `hybrid` indicating that both ran. `ValidationOptions(backend="libsbml")` selects the reference implementation alone. Mutable libSBML documents passed to `validate_doc` always use that path.
-
-For interactive editing, request a Rust screen through the regular API.
-
-```python
-from sbmlutils.io import validate_sbml
 from sbmlutils.validation import ValidationOptions
 
-screen = validate_sbml("model.xml", ValidationOptions(backend="rust"))
-print(screen.backend, screen.complete, screen.error_count)
-final = validate_sbml("model.xml")
+result = validate_sbml("model.xml")
+print(result.backend, result.complete)
+print(result.error_count, result.warning_count, result.all_count)
+if result.rust_report is not None:
+    print(result.rust_report["skipped"])
+
+reference = validate_sbml("model.xml", ValidationOptions(backend="libsbml"))
 ```
 
-The reader checks XML syntax and external model restrictions first. For supported Core documents the screen skips libSBML's consistency passes and sets `complete=False`. In this mode `is_valid()` means only that the screen found no errors. Errors during reading, package documents, truncated reports, unsupported profiles, disabled check categories or missing bindings cause fallback to the reference validator. Files over 64 MiB use the reference reader by default. An explicit `max_bytes` still limits the input. `create_model(..., raise_on_error=True)`, validated batch edits and validated portable builds always run reference checks.
+`validate_sbml` accepts a path or an SBML string. Malformed input produces a result with read errors. A missing path raises `FileNotFoundError`. The `max_bytes` limit applies to UTF-8 input or decompressed file bytes. Set `allow_external_models=False` to reject external comp references.
+
+## Rust validation
+
+On supported XML, `ValidationOptions(backend="rust")` is the default. The older `"auto"` setting follows the same policy. The returned errors and warnings come from Rust. `result.backend == "rust"` and `result.complete == False` identify a partial check. A true `is_valid()` means that the requested checks found no errors. The test suite compares the Rust findings with libSBML independently.
+
+`validate_doc` checks a serialized snapshot of a mutable Level 3 Core document. Source coordinates refer to that snapshot. Documents with reader diagnostics, package models, disabled check categories, inputs beyond the native limits, truncated reports and unavailable bindings use libSBML. In those cases `result.backend` is `"libsbml"`. The same reference path is available explicitly through `ValidationOptions(backend="libsbml")` or the `use_python()` context.
 
 For direct access to the partial Rust profile without the libSBML reader use `validate_sbml_rust`. It accepts a path or XML string and checks a subset of Level 3 Core Versions 1 and 2. See [installation](performance.md#installation) for the available bindings.
 
 ```python
 from sbmlutils.native import validate_sbml_rust
-from sbmlutils.io import validate_sbml
 
 report = validate_sbml_rust("model.xml")
 for finding in report["findings"]:
     print(finding["line"], finding["code"], finding["message"])
-
-final = validate_sbml("model.xml")
 ```
 
 The report includes a `complete` flag that is always false, a list of skipped checks and a `truncated` flag for results exceeding 1,024 findings. Errors take precedence when the result reaches the limit. Each finding includes the severity, libSBML rule ID, element, optional ID, message and one-based source coordinates. Malformed XML and unsupported inputs raise `ValueError`.
@@ -81,16 +72,17 @@ if hierarchy:
 
 Source findings include definition diagnostics and structural problems introduced by composition. For example, deleting a parameter referenced by a rule produces 1090105 and 10215. Generated model diagnostics use line numbers in the flattened XML. This view also includes a separate strict unit check. Some findings appear in both views, so keep the two lists separate. Always inspect the hierarchy status. A failed or unresolved composition has no flattened report.
 
-Full libSBML validation remains the default in `create_model`, `edit_sbml` and `validate_sbml`, including inside `use_rust()`. See the [validation benchmark](performance.md#rust-validation-against-libsbml) for measured coverage.
+`create_model`, `build_document` and `edit_sbml` use the same Rust default. Pass `validation_options=ValidationOptions(backend="libsbml")` for reference validation. The two XML helpers raise on errors from the selected checks and return only XML. For strict factory output, `create_model(..., raise_on_error=True)` always uses libSBML. See the [validation benchmark](performance.md#rust-validation-against-libsbml) for measured coverage.
 
 ## Consistency checks
 
-Which checks run is configured with `ValidationOptions`:
+Customize the reference checks with `ValidationOptions`.
 
 ```python
 from sbmlutils.validation import ValidationOptions
 
 options = ValidationOptions(
+    backend="libsbml",
     general_consistency=True,  # the SBML language constructs
     identifier_consistency=True,  # the identifiers used in the model
     units_consistency=True,  # the units of every quantity and formula
@@ -105,12 +97,7 @@ options = ValidationOptions(
 )
 ```
 
-Every check is on by default. The unit check is the expensive and the interesting one: it recomputes the units of every formula and reports where they do not add up. A model which is still being written is validated faster with `ValidationOptions(units_consistency=False)`.
-
-`ValidationOptions.fast()` disables only unit analysis and keeps the structural,
-identifier and other checks enabled. Use the default options for comprehensive
-validation before sharing or simulating a model. Unit analysis can allocate much
-more memory than reading the model itself.
+The reference backend enables every category by default. `ValidationOptions.fast()` disables only unit analysis and runs the remaining libSBML checks. This preset can take longer than the default Rust profile.
 
 `modeling_practice` reports style recommendations (an unset unit, a parameter which is never used) rather than errors, so it is the first one to turn off when the report gets noisy.
 
@@ -145,13 +132,13 @@ Markdown exports are not created on validation failure.
 
 ## The report
 
-The report is output: it is printed on the rich console of the package, see [Installation](installation.md#output-and-logging), and nothing about it is logged. A model without findings is one line, with the file which was validated and the time the checks took:
+The package prints the report on its [Rich console](installation.md#output-and-logging). The first line tells you when only the Rust profile ran.
 
 ```
-valid /home/user/models/model.xml  0.004 s
+Partial Rust screening /home/user/models/model.xml  0 error(s), 0 warning(s), 0.004 s
 ```
 
-A model with findings gets a full report: a rule, the file, the status with the counts and the checks which were disabled, then every finding with its index, severity, error id, category, package and position, the short message in the color of its severity and the explanation of the specification below it. Where the findings repeat an error id, the table of the findings grouped by error id closes the report, so that the one fix for two thousand identical warnings is visible at a glance:
+A libSBML result with findings includes a rule, the file, the status with the counts and the checks which were disabled, then every finding with its index, severity, error id, category, package and position, the short message in the color of its severity and the explanation of the specification below it. Where the findings repeat an error id, the table of the findings grouped by error id closes the report, so that the one fix for two thousand identical warnings is visible at a glance:
 
 ```
 ────────────────────────────────── Validate SBML ──────────────────────────────────

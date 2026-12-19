@@ -394,11 +394,7 @@ class UnitDefinition(Sbase):
                 of the first unit
         """
         core = current_core()
-        if (
-            core is not None
-            and hasattr(core, "parse_unit")
-            and isinstance(self.definition, str)
-        ):
+        if core is not None and isinstance(self.definition, str):
             try:
                 factors = core.parse_unit(self.definition)
             except ValueError:

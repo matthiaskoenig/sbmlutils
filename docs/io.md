@@ -95,7 +95,7 @@ This is how an existing model is brought into a python definition which can be e
 
 ## Rust backend
 
-With the [standard installation](performance.md#installation), `sbml_to_model` and `create_model` use Rust automatically for supported Core models, including newly authored definitions. The factory keeps its authoring hints. See [backend selection](performance.md#python-api) for `use_rust()` and `use_python()`. For a small set of changes, `sbmlutils.native.edit_sbml` applies a batch directly to XML and validates the result with libSBML by default.
+With the [standard installation](performance.md#installation), `sbml_to_model` and `create_model` use Rust automatically for supported Core models, including newly authored definitions. The factory keeps its authoring hints. See [backend selection](performance.md#python-api) for `use_rust()` and `use_python()`. For a small set of changes, `sbmlutils.native.edit_sbml` applies a batch directly to XML and uses [Rust validation](validation.md#rust-validation) on supported Core documents.
 
 With the 0.2.0 build, [decode_document and build_document](rust-coverage.md#editing-a-package-document) expose native package definitions without converting through factory classes.
 

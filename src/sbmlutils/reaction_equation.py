@@ -134,11 +134,7 @@ class ReactionEquation:
     def from_str(equation_str: str) -> ReactionEquation:
         """Parse components of equation string."""
         core = current_core()
-        if (
-            core is not None
-            and hasattr(core, "parse_equation")
-            and isinstance(equation_str, str)
-        ):
+        if core is not None and isinstance(equation_str, str):
             try:
                 parsed = core.parse_equation(equation_str)
             except ValueError:

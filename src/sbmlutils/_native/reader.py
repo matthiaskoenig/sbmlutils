@@ -11,7 +11,7 @@ from sbmlutils.factory._core import _ParsedFormula
 from sbmlutils.native import _xml
 from sbmlutils.parser import _record_document_metadata
 from sbmlutils.reaction_equation import EquationPart, ReactionEquation
-from sbmlutils.validation import collect_construction_diagnostics
+from sbmlutils.validation import ValidationOptions, collect_construction_diagnostics
 
 
 def _notes(row: dict[str, Any]) -> str | None:
@@ -202,18 +202,18 @@ def _model(data: dict[str, Any]) -> f.Model:
 
 
 def try_read(
-    session: Session, source: Path | str, *, strict_preservation: bool
+    session: Session,
+    source: Path | str,
+    *,
+    strict_preservation: bool,
+    validation_options: ValidationOptions | None,
 ) -> f.Model | None:
     """Delegate incompatible inputs to the full parser before returning a model."""
     try:
         xml = _xml(source)
         # The strict projection rejects all notes. For a factory file, use
         # the extended decoder and check metadata before returning any objects.
-        if (
-            not strict_preservation
-            and "<notes" in xml
-            and hasattr(session.core, "decode_document")
-        ):
+        if not strict_preservation and "<notes" in xml:
             data = session.core.decode_document(xml)
             if "packages" in data or "id" not in data:
                 raise ValueError("package document or anonymous model")
@@ -230,5 +230,16 @@ def try_read(
     except (OSError, ValueError) as error:
         session.fallbacks.append(f"read: {error}")
         return None
+    if validation_options is not None:
+        from sbmlutils.io import files, validate_sbml
+
+        # Validate the same decoded snapshot. Package inputs have already
+        # fallen back to the file reader for relative model resolution.
+        title = (
+            "SBML string"
+            if files.is_xml_source(source)
+            else str(Path(source).resolve())
+        )
+        validate_sbml(xml, validation_options, title, allow_external_models=False)
     session.reads += 1
     return model

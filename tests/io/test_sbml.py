@@ -55,6 +55,7 @@ def test_external_models_can_be_refused_before_validation(
         raise AssertionError("Validation was attempted")
 
     monkeypatch.setattr("sbmlutils.io.sbml.validate_doc", forbidden)
+    monkeypatch.setattr("sbmlutils.io.sbml._validate_libsbml", forbidden)
     with pytest.raises(ValueError, match="External comp model references are disabled"):
         read_sbml(xml, validate=True, allow_external_models=False)
     with pytest.raises(ValueError, match="External comp model references are disabled"):
