@@ -104,6 +104,7 @@ def _sweep(*, check: bool) -> None:
     differences: list[str] = []
     incomplete: list[str] = []
     flat_differences: list[str] = []
+    flattener_differences: list[str] = []
     flattened = external = 0
     for path in paths:
         xml = files.read_text(path)
@@ -136,7 +137,14 @@ def _sweep(*, check: bool) -> None:
         # Run both validators on each flattener's output. Conversion factors
         # can be represented inline or as separate helper parameters.
         flat = flatten_comp(xml, sources=sources.__getitem__)
-        if _findings(hierarchy["report"]) != _findings(_reference(flat)):
+        # The installed simulator may predate the validator's built-in
+        # flattener. Compare validators on identical XML in either case.
+        standalone = validate_sbml_rust(flat)
+        if _findings(hierarchy["report"]) != _findings(standalone):
+            flattener_differences.append(case)
+        if standalone["truncated"] or _findings(standalone) != _findings(
+            _reference(flat)
+        ):
             flat_differences.append(f"{case} (Rust XML)")
         independent = validate_sbml_rust(reference_flat)
         if independent["truncated"] or _findings(independent) != _findings(
@@ -162,12 +170,15 @@ def _sweep(*, check: bool) -> None:
             console.print(label, counts.most_common(12))
     for label, cases in [
         ("Source differences", differences),
+        ("Internal vs installed flattener findings", flattener_differences),
         ("Flattened differences", flat_differences),
         ("Truncated or unresolved", incomplete),
     ]:
         if cases:
             console.print(label, cases[:20])
-    if check and (differences or flat_differences or incomplete):
+    if check and (
+        differences or flattener_differences or flat_differences or incomplete
+    ):
         raise SystemExit("Rust diagnostic comparison failed")
 
 

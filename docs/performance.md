@@ -157,6 +157,8 @@ On Linux x86-64 with Python 3.14.10 and libSBML 5.22.0, the median for Galactose
 
 The comparison uses all vendored Level 3 Version 1 and Version 2 semantic documents. It counts each diagnostic by document, rule ID and severity, including repeated findings. The `--check` option fails on a difference in errors or warnings, an unresolved composition or a truncated report.
 
+For the flattened comparisons, build the simulator from the [same source tag as sbmlutils-core 0.1.0](https://github.com/matthiaskoenig/sbmlsim-core/tree/sbmlutils-core-v0.1.0). The released sbmlsim-core 0.96.0 flattener leaves empty lists after deletions in six Level 3 Version 1 cases. On those files libSBML stops at the structural error, while Rust reports additional findings. The script compares both validators on identical XML and separately flags differences between the embedded and installed flatteners. This version mismatch does not affect the source document comparisons.
+
 | Source documents | Version 1 | Version 2 | Total |
 | --- | ---: | ---: | ---: |
 | Documents compared | 1,613 | 1,690 | 3,303 |
