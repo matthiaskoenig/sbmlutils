@@ -132,17 +132,19 @@ def test_implicit_target_uses_factory(tmp_path: Path) -> None:
     assert not doc.getModel().getParameter("p").getConstant()
 
 
-def test_direct_batch_edits_and_validation(tmp_path: Path) -> None:
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_direct_batch_edits_and_validation(tmp_path: Path, newline: str) -> None:
     """Only intended bytes change, and invalid units cause a validation error."""
     path = tmp_path / "source.xml"
-    path.write_text(SOURCE)
+    source = SOURCE.replace("\n", newline).encode()
+    path.write_bytes(source)
     updated = edit_sbml(path, [{"op": "set_parameter", "id": "k", "value": 2.5}])
-    assert updated == SOURCE.replace('value="2"', 'value="2.5"')
+    assert updated.encode() == source.replace(b'value="2"', b'value="2.5"')
     assert inspect_sbml(updated, summary=True)["parameters"] == 2
     assert inspect_sbml(updated)["parameters"][0]["value"] == 2.5
     with pytest.raises(SBMLValidationError):
         edit_sbml(path, [{"op": "set_units", "id": "k", "units": "missing"}])
-    assert path.read_text() == SOURCE
+    assert path.read_bytes() == source
 
 
 def test_expression_metadata(tmp_path: Path) -> None:
