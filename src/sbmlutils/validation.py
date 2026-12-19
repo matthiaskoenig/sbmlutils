@@ -10,7 +10,7 @@ from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import quote
 
 import libsbml
@@ -22,6 +22,10 @@ from rich.table import Table
 from rich.text import Text
 
 from sbmlutils.console import console as package_console
+
+if TYPE_CHECKING:
+    from sbmlutils.native import RustValidationReport
+
 
 logger = logging.getLogger(__name__)
 
@@ -267,6 +271,11 @@ class ValidationOptions:
     Controls the consistency checks that are performed when
     SBMLDocument.checkConsistency() is called.
 
+    * `backend`: Serialized input uses Rust screening followed by libSBML
+    by default. `libsbml` skips screening. `rust` requests partial screening
+    for interactive use, with full checks for unsupported inputs. In-memory
+    libSBML documents always use libSBML.
+
     * `general_consistency`: Correctness and consistency of
     specific SBML language constructs. Performing this set of checks is
     highly recommended.  With respect to the SBML specification, these
@@ -352,6 +361,29 @@ class ValidationOptions:
     overdetermined_model: bool = True
     modeling_practice: bool = True
     comp_flat_model: bool = True
+    backend: Literal["auto", "libsbml", "rust"] = "auto"
+
+    def for_final_output(self) -> ValidationOptions:
+        """Never authorize a strict write or an edit from partial checks."""
+        return replace(self, backend="auto") if self.backend == "rust" else self
+
+    def _screening_enabled(self) -> bool:
+        """The Rust profile does not implement configurable check categories."""
+        if self.backend not in ("auto", "libsbml", "rust"):
+            raise ValueError(f"Unknown validation backend: {self.backend}")
+        return self.backend != "libsbml" and all(
+            (
+                self.internal_consistency,
+                self.general_consistency,
+                self.identifier_consistency,
+                self.mathml_consistency,
+                self.units_consistency,
+                self.sbo_consistency,
+                self.overdetermined_model,
+                self.modeling_practice,
+                self.comp_flat_model,
+            )
+        )
 
     @classmethod
     def fast(cls, *, log_errors: bool = True) -> ValidationOptions:
@@ -507,7 +539,10 @@ class ValidationResult:
     """Results of an SBMLDocument validation.
 
     The errors and warnings are snapshots, they stay valid when the validated
-    document is freed.
+    document is freed. The backend identifies the engines that ran. A
+    partial Rust screen has complete=False, including when no errors were
+    found. For full checks, rust_report holds the independent Rust findings
+    when available and errors and warnings come from libSBML.
     """
 
     def __init__(
@@ -523,6 +558,15 @@ class ValidationResult:
 
         self.errors = errors
         self.warnings = warnings
+        self.rust_report: RustValidationReport | None = None
+        self.complete = True
+
+    @property
+    def backend(self) -> Literal["rust", "libsbml", "hybrid"]:
+        """Identify which checks ran on this input."""
+        if not self.complete:
+            return "rust"
+        return "hybrid" if self.rust_report is not None else "libsbml"
 
     @property
     def error_count(self) -> int:
@@ -542,12 +586,12 @@ class ValidationResult:
     @staticmethod
     def from_results(results: Iterable[ValidationResult]) -> ValidationResult:
         """Parse from ValidationResult."""
-        errors = []
-        warnings = []
+        combined = ValidationResult()
         for vres in results:
-            errors.extend(vres.errors)
-            warnings.extend(vres.warnings)
-        return ValidationResult(errors=errors, warnings=warnings)
+            combined.errors.extend(vres.errors)
+            combined.warnings.extend(vres.warnings)
+            combined.complete &= vres.complete
+        return combined
 
     def show(
         self, max_per_error: int | None = None, console: Console | None = None
@@ -667,6 +711,8 @@ class ValidationResult:
                 f"{status}, {self.error_count} error(s), "
                 f"{self.warning_count} warning(s)"
             )
+        if not self.complete:
+            title_text = f"Partial Rust screening, {self.error_count} error(s), {self.warning_count} warning(s)"
         table = Table(
             title=title_text if title else None, title_justify="left", show_lines=False
         )
@@ -695,7 +741,7 @@ class ValidationResult:
         return table
 
     def is_valid(self) -> bool:
-        """Get valid status (valid model), i.e., no errors."""
+        """Whether the requested checks found no errors. Check complete for screening."""
         return self.error_count == 0
 
     def is_perfect(self) -> bool:
@@ -827,6 +873,18 @@ def _print_report(
     """
     console = package_console
     location = Text(title, style=Style(link=link) if "://" in link else "")
+    if not result.complete:
+        console.print(
+            Text.assemble(
+                ("Partial Rust screening", "bold"),
+                " ",
+                location,
+                f"  {result.error_count} error(s), {result.warning_count} warning(s), {seconds:.3f} s",
+            )
+        )
+        if options.log_errors:
+            result.show(max_per_error=options.max_findings_per_error, console=console)
+        return
     if result.is_perfect():
         console.print(
             Text.assemble(

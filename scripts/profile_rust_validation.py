@@ -1,0 +1,235 @@
+"""Measure partial Rust checks against full libSBML validation on identical XML."""
+
+import argparse
+from collections import Counter
+from pathlib import Path
+from statistics import median
+from tempfile import TemporaryDirectory
+from time import perf_counter
+
+import libsbml
+from defusedxml import ElementTree
+from sbmlsim_core import flatten_comp
+
+from sbmlutils.console import console, quiet
+from sbmlutils.factory.comp import flatten_sbml_doc
+from sbmlutils.io import files, read_sbml, validate_sbml
+from sbmlutils.native import RustValidationReport, validate_sbml_rust
+from sbmlutils.resources import GALACTOSE_TISSUE_SBML, SBML_TESTSUITE_DIR
+from sbmlutils.validation import ValidationOptions, ValidationResult
+
+type Findings = Counter[tuple[int, str]]
+
+
+def _findings(report: RustValidationReport | ValidationResult) -> Findings:
+    """Compare rule and severity with multiplicity within one document."""
+    if isinstance(report, ValidationResult):
+        return Counter(
+            (item.error_id, item.severity_string.lower())
+            for item in report.errors + report.warnings
+        )
+    return Counter((item["code"], item["severity"]) for item in report["findings"])
+
+
+def _reference(xml: str) -> ValidationResult:
+    with quiet():
+        return validate_sbml(
+            xml, ValidationOptions(backend="libsbml"), allow_external_models=False
+        )
+
+
+def _screen(xml: str) -> ValidationResult:
+    with quiet():
+        return validate_sbml(
+            xml, ValidationOptions(backend="rust"), allow_external_models=False
+        )
+
+
+def _default(xml: str) -> ValidationResult:
+    with quiet():
+        return validate_sbml(xml, allow_external_models=False)
+
+
+def _benchmark(model: Path, repeat: int) -> None:
+    xml = files.read_text(model)
+    calls = [
+        ("Rust partial", validate_sbml_rust),
+        ("API screening", _screen),
+        ("API default", _default),
+        ("libSBML full", _reference),
+    ]
+    engines: dict[str, str] = {}
+    times: dict[str, list[float]] = {label: [] for label, _ in calls}
+    baseline: dict[str, Findings] = {}
+    for i in range(repeat + 1):
+        for label, check in calls:
+            start = perf_counter()
+            result = check(xml)
+            elapsed = perf_counter() - start
+            if isinstance(result, ValidationResult):
+                engines[label] = result.backend
+            findings = _findings(result)
+            if baseline.setdefault(label, findings) != findings:
+                raise RuntimeError(f"Inconsistent findings from {label}")
+            if i:
+                times[label].append(1000 * elapsed)
+        calls.reverse()
+    if baseline["API default"] != baseline["libSBML full"]:
+        raise RuntimeError("Default validation disagrees with libSBML")
+    console.print(f"{model.name}  {repeat} measured repetitions after warm-up")
+    for label, samples in times.items():
+        console.print(
+            f"{label:16} {median(samples):9.2f} ms  {baseline[label].total()} findings  {engines.get(label, 'rust')}"
+        )
+    console.print("The checks have different coverage. File I/O is excluded.")
+
+
+def _fixture_sources(path: Path, xml: str) -> dict[str, str]:
+    """Allow only named sibling fixtures before enabling libSBML resolution."""
+    version = path.stem.rsplit("-", 1)[-1]
+    sources = {
+        file.name: files.read_text(file)
+        for file in path.parent.glob(f"*-{version}.xml")
+        if file != path and not file.is_symlink()
+    }
+    # The V1 auxiliary XML in these two cases uses the original unversioned
+    # name. Supply the vendored V1 file under that name for both validators.
+    if version == "l3v1" and path.parent.name in {"01167", "01168"}:
+        sources["enzyme_model.xml"] = sources["enzyme_model-l3v1.xml"]
+    for text in [xml, *sources.values()]:
+        for node in ElementTree.fromstring(text).iter():
+            for key, value in node.attrib.items():
+                if key == "{http://www.w3.org/XML/1998/namespace}base" or (
+                    key.split("}")[-1] == "source" and value not in sources
+                ):
+                    raise ValueError(f"Unexpected reference in {path.name}: {value}")
+    return sources
+
+
+def _composition_reference(xml: str, sources: dict[str, str]) -> tuple[Findings, str]:
+    """Give libSBML a private directory with exactly the same source map."""
+    with TemporaryDirectory() as folder, quiet():
+        for name, text in sources.items():
+            (Path(folder) / name).write_text(text, encoding="utf-8")
+        main = Path(folder) / "main.xml"
+        main.write_text(xml, encoding="utf-8")
+        reference = _findings(validate_sbml(main, ValidationOptions(backend="libsbml")))
+        flat = flatten_sbml_doc(read_sbml(main), leave_ports=False)
+        return reference, libsbml.writeSBMLToString(flat)
+
+
+def _sweep(*, check: bool) -> None:
+    paths = sorted((SBML_TESTSUITE_DIR / "semantic").glob("*/*-sbml-l3v[12].xml"))
+    if not paths:
+        raise FileNotFoundError("The semantic SBML suite requires a source checkout")
+    matched: Findings = Counter()
+    extra: Findings = Counter()
+    missed: Findings = Counter()
+    differences: list[str] = []
+    incomplete: list[str] = []
+    flat_differences: list[str] = []
+    flattener_differences: list[str] = []
+    flattened = external = 0
+    for path in paths:
+        xml = files.read_text(path)
+        case = path.stem
+        sources: dict[str, str] = {}
+        reference_flat = None
+        if "listOfSubmodels" in xml or "listOfModelDefinitions" in xml:
+            sources = _fixture_sources(path, xml)
+            reference, reference_flat = _composition_reference(xml, sources)
+            external += bool(sources)
+        else:
+            reference = _findings(_reference(xml))
+        result = validate_sbml_rust(xml, sources=sources or None)
+        rust = _findings(result)
+        if rust != reference:
+            differences.append(case)
+        matched.update(rust & reference)
+        extra.update(rust - reference)
+        missed.update(reference - rust)
+        hierarchy = result.get("hierarchy")
+        if result["truncated"] or (reference_flat is None) != (hierarchy is None):
+            incomplete.append(case)
+            continue
+        if hierarchy is None or reference_flat is None:
+            continue
+        if hierarchy["status"] != "flattened":
+            incomplete.append(case)
+            continue
+        flattened += 1
+        # Run both validators on each flattener's output. Conversion factors
+        # can be represented inline or as separate helper parameters.
+        flat = flatten_comp(xml, sources=sources.__getitem__)
+        # The installed simulator may predate the validator's built-in
+        # flattener. Compare validators on identical XML in either case.
+        standalone = validate_sbml_rust(flat)
+        if _findings(hierarchy["report"]) != _findings(standalone):
+            flattener_differences.append(case)
+        if standalone["truncated"] or _findings(standalone) != _findings(
+            _reference(flat)
+        ):
+            flat_differences.append(f"{case} (Rust XML)")
+        independent = validate_sbml_rust(reference_flat)
+        if independent["truncated"] or _findings(independent) != _findings(
+            _reference(reference_flat)
+        ):
+            flat_differences.append(f"{case} (libSBML XML)")
+    console.print(
+        f"{len(paths)} source documents including {external} external cases, "
+        f"{len(differences)} with differing counts, {len(incomplete)} incomplete"
+    )
+    console.print(
+        f"{matched.total()} matched by code and severity, "
+        f"{missed.total()} libSBML only, {extra.total()} Rust only"
+    )
+    for severity in ("error", "warning"):
+        count = sum(n for (_, key), n in matched.items() if key == severity)
+        console.print(f"{count} matched {severity}s")
+    console.print(
+        f"{flattened} hierarchies with both flatteners, {len(flat_differences)} differing reports"
+    )
+    for label, counts in [("libSBML only", missed), ("Rust only", extra)]:
+        if counts:
+            console.print(label, counts.most_common(12))
+    for label, cases in [
+        ("Source differences", differences),
+        ("Internal vs installed flattener findings", flattener_differences),
+        ("Flattened differences", flat_differences),
+        ("Truncated or unresolved", incomplete),
+    ]:
+        if cases:
+            console.print(label, cases[:20])
+    if check and (
+        differences or flattener_differences or flat_differences or incomplete
+    ):
+        raise SystemExit("Rust diagnostic comparison failed")
+
+
+def main() -> None:
+    """Run a benchmark or the offline diagnostic sweep."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("model", nargs="?", type=Path, default=GALACTOSE_TISSUE_SBML)
+    parser.add_argument("--repeat", type=int, default=5)
+    parser.add_argument(
+        "--semantic", action="store_true", help="Compare Level 3 Versions 1 and 2"
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Fail on any diagnostic difference, truncation or unresolved composition",
+    )
+    args = parser.parse_args()
+    if args.check and not args.semantic:
+        parser.error("--check requires --semantic")
+    if args.repeat < 1:
+        parser.error("--repeat must be positive")
+    console.print(f"Reference libSBML {libsbml.getLibSBMLDottedVersion()}")
+    if args.semantic:
+        _sweep(check=args.check)
+    else:
+        _benchmark(args.model, args.repeat)
+
+
+if __name__ == "__main__":
+    main()

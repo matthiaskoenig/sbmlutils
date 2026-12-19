@@ -218,6 +218,17 @@ jobs:
     - name: Build the package
       # --no-sources: built the way a user builds it, without uv specific sources
       run: uv build --no-sources
+    - name: Check that pip installs the shared Rust backend
+      run: |
+        uv venv --seed --python 3.14 .wheel-test
+        .wheel-test/bin/python -m pip install dist/*.whl
+        .wheel-test/bin/python - <<'PY'
+        from sbmlutils._native import current_core
+
+        core = current_core()
+        assert core is not None and core.__name__ == "sbmlsim_core.sbml"
+        assert core.validate(core.build({"id": "m"}))["findings"] == []
+        PY
     - name: Check the package
       run: uvx "twine@${TWINE_VERSION}" check --strict dist/*
     - name: Upload the distributions

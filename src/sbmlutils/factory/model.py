@@ -34,6 +34,7 @@ from pymetadata.core.creator import Creator
 from rich.syntax import Syntax
 from rich.text import Text
 
+from sbmlutils._native import current_session
 from sbmlutils.console import console, path_text
 from sbmlutils.factory._core import (
     SBML_LEVEL,
@@ -463,18 +464,23 @@ def _warn_never_changed(model: libsbml.Model) -> None:
             and sbase.getId() not in changed
             and not _has_comp_replacement(sbase)
         ]
-        if never_changed:
-            logger.warning(
-                "%s '%s' element(s) %s of the model '%s' are 'constant=False', "
-                "but none is ever changed by an assignment rule, a rate rule, "
-                "an algebraic rule, an event assignment or a user defined "
-                "constraint of fbc. Set 'constant=True' or add what changes "
-                "them.",
-                len(never_changed),
-                kind,
-                never_changed,
-                model.getId(),
-            )
+        _report_never_changed(model.getId(), kind, never_changed)
+
+
+def _report_never_changed(model_id: str, kind: str, never_changed: list[str]) -> None:
+    """Share the grouped authoring warning between both model writers."""
+    if never_changed:
+        logger.warning(
+            "%s '%s' element(s) %s of the model '%s' are 'constant=False', "
+            "but none is ever changed by an assignment rule, a rate rule, "
+            "an algebraic rule, an event assignment or a user defined "
+            "constraint of fbc. Set 'constant=True' or add what changes "
+            "them.",
+            len(never_changed),
+            kind,
+            never_changed,
+            model_id,
+        )
 
 
 class Model(Sbase, FrozenClass):
@@ -910,10 +916,10 @@ class Model(Sbase, FrozenClass):
         )
         # the rules and initial assignments check their variables against
         # the ids of the model, which are indexed once for all of them
-        with _ModelSymbols.indexed(model):
-            self._create_lists(
-                model, ["assignments", "rules", "rate_rules", "algebraic_rules"]
-            )
+        rule_lists = ["assignments", "rules", "rate_rules", "algebraic_rules"]
+        if any(getattr(self, attr) for attr in rule_lists):
+            with _ModelSymbols.indexed(model):
+                self._create_lists(model, rule_lists)
         self._create_lists(
             model,
             [
@@ -1756,22 +1762,33 @@ def create_model(
         collect_content_losses(),
         collect_authoring_hints(),
     ):
-        doc: libsbml.SBMLDocument = Document(
-            model=m,
-            sbml_level=sbml_level,
-            sbml_version=sbml_version,
-        ).create_sbml()
+        definition = Document(model=m, sbml_level=sbml_level, sbml_version=sbml_version)
+        written = False
+        if session := current_session():
+            if strict or annotations is not None:
+                session.fallbacks.append(
+                    "write: strict construction or external annotations"
+                )
+            else:
+                from sbmlutils._native.writer import try_write
 
-        # Annotate the in-memory document before writing and validating it.
-        if annotations is not None:
-            doc = annotator.annotate_sbml_doc(
-                doc, annotator.ModelAnnotator.read_annotations(annotations)
-            )
+                written = try_write(session, definition, filepath)
 
-        if strict and any(d.severity != "info" for d in construction.diagnostics):
-            raise ConstructionError(construction.diagnostics)
+        if not written:
+            doc = definition.create_sbml()
+            del definition
+            # Annotate the in-memory document before writing and validating it.
+            if annotations is not None:
+                doc = annotator.annotate_sbml_doc(
+                    doc, annotator.ModelAnnotator.read_annotations(annotations)
+                )
 
-        write_sbml(doc=doc, filepath=filepath)
+            if strict and any(d.severity != "info" for d in construction.diagnostics):
+                raise ConstructionError(construction.diagnostics)
+
+            write_sbml(doc=doc, filepath=filepath)
+            # Release the native tree before validation reads the file into a new one.
+            del doc
 
     # printed after the scopes reported their findings, which belong to the
     # writing; the validation of the file follows
@@ -1790,7 +1807,12 @@ def create_model(
     if validate or raise_on_error:
         from sbmlutils.io.sbml import validate_sbml
 
-        validation = validate_sbml(filepath, validation_options=validation_options)
+        validation = validate_sbml(
+            filepath,
+            validation_options=validation_options.for_final_output()
+            if raise_on_error
+            else validation_options,
+        )
         if raise_on_error and not validation.is_valid():
             raise SBMLValidationError(
                 validation,

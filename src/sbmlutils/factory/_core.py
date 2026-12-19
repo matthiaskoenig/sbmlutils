@@ -687,7 +687,40 @@ def _set_variable_type(sbase: Any, variable_type: Any, element: Any) -> None:
     _record_attribute_loss(sbase, "variableType", variable_type, element)
 
 
-def _set_math(sbase: Any, math: str | None, model: libsbml.Model) -> None:
+class _ParsedFormula(str):
+    """Editable formula text with an owned AST for lossless, repeated writes.
+
+    A string operation produces an ordinary string, so edits always go through
+    the target model's formula parser. libSBML copies the tree on setMath.
+    """
+
+    __slots__ = ("_ast",)
+
+    def __new__(cls, ast: libsbml.ASTNode) -> _ParsedFormula:
+        text = libsbml.formulaToL3String(ast)
+        obj = super().__new__(cls, text)
+        obj._ast = ast.deepCopy()
+        # deepCopy retains a borrowed pointer to the source SBase. The source
+        # document can be destroyed as soon as sbml_to_model returns.
+        if obj._ast.unsetParentSBMLObject() != libsbml.LIBSBML_OPERATION_SUCCESS:
+            raise ValueError("Cannot detach parsed math from its source element")
+        return obj
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> _ParsedFormula:
+        """Share the immutable formula when merging model definitions."""
+        return self
+
+    def __reduce__(self) -> tuple[Any, tuple[str]]:
+        """Serialize MathML instead of a native pointer."""
+        return _formula_from_mathml, (libsbml.writeMathMLToString(self._ast),)
+
+
+def _formula_from_mathml(xml: str) -> _ParsedFormula:
+    """Restore a serialized formula including the types of its symbols."""
+    return _ParsedFormula(libsbml.readMathMLFromString(xml))
+
+
+def _set_math(sbase: Any, math: str | float | None, model: libsbml.Model) -> None:
     """Set a formula as the math of an element.
 
     Args:
@@ -701,9 +734,12 @@ def _set_math(sbase: Any, math: str | None, model: libsbml.Model) -> None:
     """
     if math is None:
         return
-    ast_node: libsbml.ASTNode | None = ast_node_from_formula(
-        model, math, element=_describe_sbase(sbase)
-    )
+    if isinstance(math, _ParsedFormula):
+        ast_node = math._ast
+    else:
+        ast_node = ast_node_from_formula(
+            model, str(math), element=_describe_sbase(sbase)
+        )
     if ast_node is not None:
         check(sbase.setMath(ast_node), f"Set math '{math}' on {sbase.getElementName()}")
 
@@ -1064,6 +1100,13 @@ class Sbase:
             return None
         return str(Notes(notes, format=detect_format(notes)))
 
+    def _report_missing_fields(self) -> None:
+        """Collect name and SBO hints for a successfully translated element."""
+        if self.name is None and self._hint_name:
+            _record_authoring_hint("name", self)
+        if self.sboTerm is None and self._hint_sbo_term:
+            _record_authoring_hint("sboTerm", self)
+
     def _set_fields(self, sbase: Any, model: Any) -> None:
         """Set the fields of the created libsbml object.
 
@@ -1097,13 +1140,11 @@ class Sbase:
                 _check_attribute(sbase.setId(self.sid), sbase, "id", self.sid, self)
         if self.name is not None:
             _check_attribute(sbase.setName(self.name), sbase, "name", self.name, self)
-        elif Sbase._authoring_hints.get() and self._hint_name:
-            _record_authoring_hint("name", self)
         if self.sboTerm is not None:
             sbo = _sbo_term(self.sboTerm)
             _check_attribute(sbase.setSBOTerm(sbo), sbase, "sboTerm", sbo, self)
-        elif Sbase._authoring_hints.get() and self._hint_sbo_term:
-            _record_authoring_hint("sboTerm", self)
+        if Sbase._authoring_hints.get():
+            self._report_missing_fields()
         if self.metaId is not None:
             _check_attribute(
                 sbase.setMetaId(self.metaId), sbase, "metaid", self.metaId, self

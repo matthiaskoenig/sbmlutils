@@ -93,6 +93,12 @@ print(model.species[0].sid)
 
 This is how an existing model is brought into a python definition which can be edited, composed or generated from.
 
+## Rust backend
+
+With the [standard installation](performance.md#installation), `sbml_to_model` and `create_model` use Rust automatically for supported Core models, including newly authored definitions. The factory keeps its authoring hints. See [backend selection](performance.md#python-api) for `use_rust()` and `use_python()`. For a small set of changes, `sbmlutils.native.edit_sbml` applies a batch directly to XML and validates the result with libSBML by default.
+
+With the 0.2.0 build, [decode_document and build_document](rust-coverage.md#editing-a-package-document) expose native package definitions without converting through factory classes.
+
 ## Round tripping
 
 `sbml_to_model` and `create_model` compose: a round trip `SBML -> sbml_to_model -> create_model -> SBML` preserves SBML core. A model read from a file can be changed in python and written back without losing what the file had:
@@ -133,12 +139,11 @@ The round trip is tested on the semantic cases of the [SBML test suite](https://
 
 | Outcome | Cases |
 | --- | --- |
-| the round trip simulates like the original | 1579 |
-| the round trip simulates differently: an id shadows a MathML constant | 7 |
+| the round trip simulates like the original | 1586 |
 | roadrunner does not simulate the original: delay equations (52), fbc (34), solver failures (3) | 89 |
 | the original is not deterministic: events with the same or no priority fire at once, in random order | 15 |
 
-Of 1,586 comparable cases, 1,579 produce matching trajectories. All 118 comparable comp cases agree when the test copies referenced models alongside the round trip. The remaining seven cases use identifiers that shadow MathML constants or symbols. Run `scripts/roundtrip_report.py` to reproduce the sweep. The individual cases and reasons are listed in `tests/test_roundtrip.py`.
+All 1,586 comparable cases produce matching trajectories. These include the seven cases with identifiers that shadow MathML constants or symbols, and 118 comp cases for which the test copies referenced models alongside the round trip. Run `scripts/roundtrip_report.py` to reproduce the sweep. The individual cases and reasons are listed in `tests/test_roundtrip.py`.
 
 ### The packages
 
@@ -156,7 +161,7 @@ The SBML test suite has no distrib case at all, so distrib is verified only on t
 
 ### What is not preserved
 
-- **Math is normalized.** Math round trips through the infix notation of libsbml, so it comes back equivalent rather than identical: `<cn> 2 </cn>` becomes `<cn type="integer"> 2 </cn>`, and `a * (b * c)` one `<times/>` of three arguments. In the infix notation an id named like a MathML constant or csymbol, `pi`, `INF`, `NaN`, `time` or `avogadro`, cannot be told apart from the constant, so one of them comes back as the other.
+- **Edited math is parsed as text.** Parsed formulas behave like strings and retain an owned copy of their libSBML syntax tree. Writing an unchanged formula preserves the distinction between an identifier named `pi` and the constant `<pi/>`. Replacing a formula with plain text, including the result of `str(formula)`, asks libSBML to parse it in the target model. Infix text alone can be ambiguous for `pi`, `INF`, `NaN`, `time` and `avogadro`.
 - **The packages which are not modelled:** `groups`, `layout`, `render`, `qual`, `multi`, `spatial` and `arrays`. `sbml_to_model` declares the packages it reads, so neither the content of such a package nor its declaration survives a round trip.
 - **An external model definition is a reference and stays one.** Its `source`, `modelRef` and `md5` come back unchanged and the file is never opened, so a hierarchical model has to be written next to the files it references, see [Model composition](comp.md#what-round-trips).
 - **Annotation URIs are canonicalized.** The annotations are written through pymetadata, which writes a resource in its canonical form: `urn:miriam:pubmed:10659856` becomes `https://identifiers.org/pubmed:10659856`. This is intentional, and idempotent: round tripping the result again writes the same document. A collection which is not in the identifiers.org registry keeps the classic form, `http://identifiers.org/sabiork/1406` becomes `https://identifiers.org/sabiork/1406`. A malformed resource, which has no canonical form, is written exactly as it was read instead, and reported once for its collection, see [Annotations](annotations.md#resources-which-are-written-as-given).
@@ -235,8 +240,7 @@ writing output, preserving an existing destination. In permissive mode, inspect
 
 Known losses include history, groups/layout and other unsupported package
 content, document-level metadata, custom non-RDF annotations, dropped
-uncertainties/replacements, FBC association metadata and secondary variables,
-and reserved math symbol ambiguity. An empty unsupported package declaration
+uncertainties/replacements, FBC association metadata and secondary variables. An empty unsupported package declaration
 alone does not report a content loss. This check covers known parser omissions;
 it does not prove structural equivalence or detect XML discarded by libSBML or
 arbitrary RDF outside the parsed CVTerms. Strict construction (`strict=True`)

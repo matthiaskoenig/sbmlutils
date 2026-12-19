@@ -20,7 +20,7 @@ Features include
 - **reading and writing** - read and write SBML files and strings, convert between SBML and Antimony
 - **exports** - equations and executable code with [sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/odes/) and standalone HTML reports with [SBML4Humans](https://github.com/matthiaskoenig/sbml4humans)
 
-Install with `pip install sbmlutils`. Annotation tables, ODE exports and HTML reports are included.
+Install a release with `python -m pip install sbmlutils` or the current checkout with `python -m pip install .`. Both install the [Rust backend](https://matthiaskoenig.github.io/sbmlutils/performance/#installation) through sbmlsim-core. Supported operations use Rust automatically. Full validation uses libSBML.
 
 Browse the [example models](https://matthiaskoenig.github.io/sbmlutils/examples/). The documentation is available at [https://matthiaskoenig.github.io/sbmlutils](https://matthiaskoenig.github.io/sbmlutils).
 

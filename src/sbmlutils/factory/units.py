@@ -15,8 +15,8 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import libsbml
-from pint import UndefinedUnitError, UnitRegistry
 
+from sbmlutils._native import current_core
 from sbmlutils.factory._core import (
     KeyValuePair,
     OptionalAnnotationsType,
@@ -28,13 +28,25 @@ from sbmlutils.notes import Notes
 from sbmlutils.validation import check
 
 if TYPE_CHECKING:
+    from sbmlutils.factory._pint import Q_ as Q_
+    from sbmlutils.factory._pint import ureg as ureg
     from sbmlutils.factory.distrib import Uncertainty
 
 logger = logging.getLogger(__name__)
 
-ureg = UnitRegistry()
-Q_ = ureg.Quantity
-ureg.define("item = 1 dimensionless")
+
+def __getattr__(name: str) -> object:
+    """Expose the shared Pint registry and quantity class on demand."""
+    if name in {"ureg", "Q_"}:
+        from sbmlutils.factory import _pint
+
+        return getattr(_pint, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    """Include the lazy Pint exports in introspection."""
+    return sorted(set(globals()) | {"ureg", "Q_"})
 
 
 type UnitType = UnitDefinition | str | None
@@ -74,6 +86,17 @@ class ModelUnits:
         self.volume = volume
 
     @staticmethod
+    def _report_missing_unit(key: str) -> None:
+        """Warn for strongly recommended units and log optional ones at debug."""
+        logger.log(
+            logging.WARNING
+            if key in ("time", "extent", "substance", "volume")
+            else logging.DEBUG,
+            "'%s' should be set in 'model_units'.",
+            key,
+        )
+
+    @staticmethod
     def set_model_units(model: libsbml.Model, model_units: ModelUnits) -> None:
         """Set the main units in model from dictionary.
 
@@ -107,17 +130,7 @@ class ModelUnits:
             for key in ("time", "extent", "substance", "length", "area", "volume"):
                 if getattr(model_units, key) is None:
                     if Sbase._authoring_hints.get():
-                        # strongly recommended fields warn, optional ones are
-                        # debug detail: logging is for problems, see
-                        # `sbmlutils.console`
-                        logger.log(
-                            logging.WARNING
-                            if key in ["time", "extent", "substance", "volume"]
-                            else logging.DEBUG,
-                            "'%s' should be set in 'model_units'.",
-                            key,
-                        )
-
+                        ModelUnits._report_missing_unit(key)
                     continue
 
                 unit: str | UnitDefinition = getattr(model_units, key)
@@ -369,7 +382,7 @@ class UnitDefinition(Sbase):
         return obj
 
     def _units_from_definition(self) -> list[Unit]:
-        """Compile the pint definition string into explicit units.
+        """Compile a supported expression in Rust or use the full Pint registry.
 
         Returns:
             the units the pint expression of `definition` resolves to
@@ -380,7 +393,24 @@ class UnitDefinition(Sbase):
                 the magnitude has no finite, non-zero root under the exponent
                 of the first unit
         """
-        # parse the string into pint
+        core = current_core()
+        if (
+            core is not None
+            and hasattr(core, "parse_unit")
+            and isinstance(self.definition, str)
+        ):
+            try:
+                factors = core.parse_unit(self.definition)
+            except ValueError:
+                # The full Pint registry also handles custom names and conversions.
+                pass
+            else:
+                return [Unit(**factor) for factor in factors]
+
+        from pint import UndefinedUnitError
+
+        from sbmlutils.factory._pint import Q_, ureg
+
         try:
             quantity = Q_(self.definition)
         except UndefinedUnitError as err:
@@ -670,6 +700,8 @@ def _unit_term_to_string(factor: float, kind: str) -> str:
             factor, named_factor, rel_tol=1e-5, abs_tol=1e-8
         ):
             return name
+
+    from sbmlutils.factory._pint import Q_
 
     term = Q_(factor, kind)
     with contextlib.suppress(KeyError):

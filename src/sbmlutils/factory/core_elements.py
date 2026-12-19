@@ -144,7 +144,7 @@ class Parameter(ValueWithUnit):
         if self.value is None:
             # an unset value stays unset, it is not invented as NaN
             pass
-        elif type(self.value) is str:
+        elif isinstance(self.value, str):
             try:
                 # check if number
                 value = float(self.value)
@@ -316,7 +316,7 @@ class Compartment(ValueWithUnit):
         if self.value is None:
             # an unset size stays unset, it is not invented as NaN
             pass
-        elif type(self.value) is str:
+        elif isinstance(self.value, str):
             try:
                 # check if number
                 value = float(self.value)
@@ -812,7 +812,7 @@ class InitialAssignment(Value):
         _check_attribute(obj.setSymbol(self.symbol), obj, "symbol", self.symbol, self)
         symbols.add_initial_assignment(obj)
         if self.value is not None:
-            _set_math(obj, str(self.value), model)
+            _set_math(obj, self.value, model)
 
         self.create_port(model)
         return obj
@@ -952,7 +952,7 @@ class RuleWithVariable(ValueWithUnit, Generic[_VariableRuleT]):  # noqa: UP046
         )
         _ModelSymbols.for_model(model).add_rule(obj)
         if self.value is not None:
-            _set_math(obj, str(self.value), model)
+            _set_math(obj, self.value, model)
         self.create_port(model)
         return obj
 
@@ -1036,7 +1036,7 @@ class AlgebraicRule(ValueWithUnit):
         _ModelSymbols.for_model(model).add_rule(rule)
         self._set_fields(rule, model)
         if self.value is not None:
-            _set_math(rule, str(self.value), model)
+            _set_math(rule, self.value, model)
         self.create_port(model)
         return rule
 
@@ -1574,7 +1574,7 @@ class EventAssignment(Value):
         self.create_port(model)
         check(ea.setVariable(self.variable), f"Set variable '{self.variable}'")
         if self.value is not None:
-            _set_math(ea, str(self.value), model)
+            _set_math(ea, self.value, model)
         return ea
 
 

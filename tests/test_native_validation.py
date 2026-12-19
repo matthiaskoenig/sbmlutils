@@ -1,0 +1,501 @@
+"""Compare the partial Rust validator with libSBML on isolated defects."""
+
+import re
+from collections import Counter
+from importlib import import_module
+from importlib.util import find_spec
+from pathlib import Path
+
+import pytest
+
+from sbmlutils.console import quiet
+from sbmlutils.io import files, validate_sbml
+from sbmlutils.native import _core, edit_sbml, use_python, use_rust, validate_sbml_rust
+from sbmlutils.resources import (
+    COMP_ICG_LIVER,
+    DISTRIB_UNCERTAINTIES_SBML,
+    FBC_ECOLI_CORE_SBML,
+)
+from sbmlutils.validation import SBMLValidationError, ValidationOptions
+
+simulation = import_module("sbmlsim_core")
+try:
+    core = _core()
+except ImportError:
+    core = None
+if not (hasattr(simulation, "validate_sbml") or hasattr(core, "validate")):
+    pytest.skip("Requires a wheel with Rust validation", allow_module_level=True)
+
+
+def _model(body: str) -> str:
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+<model id="m" timeUnits="second" extentUnits="mole">{body}</model></sbml>"""
+
+
+P = '<parameter id="k" value="2" units="second" constant="true"/>'
+Y = '<parameter id="y" units="second" constant="false"/>'
+PARAMS = f"<listOfParameters>{P}{Y}</listOfParameters>"
+RULE = """<assignmentRule variable="y"><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>k</ci></math></assignmentRule>"""
+RULES = f"<listOfRules>{RULE}</listOfRules>"
+BASE = PARAMS + RULES
+CELL = '<listOfCompartments><compartment id="cell" units="litre" size="1" spatialDimensions="3" constant="true"/></listOfCompartments>'
+SPECIES = """<listOfSpecies><species id="s" compartment="cell" initialAmount="1" substanceUnits="mole" constant="false" boundaryCondition="false" hasOnlySubstanceUnits="true"/></listOfSpecies>"""
+
+
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        (BASE.replace(P, P + P), 10301),
+        (BASE.replace(RULE, RULE + RULE), 10304),
+        (BASE.replace('id="k"', 'id="1bad"'), 10310),
+        (BASE.replace('id="', 'metaid="x" id="'), 10307),
+        (BASE.replace('units="second"', 'units="missing"', 1), 10313),
+        (BASE.replace('units="second"', 'units="litre"', 1), 10513),
+        (BASE.replace("assignmentRule", "rateRule"), 10533),
+        (BASE.replace('constant="false"', 'constant="true"'), 20903),
+        (BASE.replace('variable="y"', 'variable="unknown"'), 20901),
+        (
+            BASE.replace('variable="y"', 'variable="unknown"').replace(
+                "assignmentRule", "rateRule"
+            ),
+            20902,
+        ),
+        (BASE.replace("<ci>k</ci>", "<ci>unknown</ci>"), 10215),
+        (BASE.replace("<ci>k</ci>", "<ci>y</ci>"), 20906),
+        (BASE.replace("<ci>k</ci>", "<cn>3</cn>"), 99505),
+        (BASE.replace(' constant="true"', ""), 20706),
+        (BASE.replace('value="2"', 'value="two"'), 1016),
+        (BASE.replace('value="2"', 'value="1e309"'), 1016),
+        (BASE.replace('value="2"', 'value="2" unexpected="1"'), 20706),
+        (BASE.replace('value="2"', 'sboTerm="SBO:123" value="2"'), 10308),
+        (BASE.replace('value="2"', 'metaid="12" value="2"'), 10309),
+        (BASE.replace("<ci>k</ci>", "<cn>xyz</cn>"), 99220),
+        (BASE.replace("<ci>k</ci>", '<cn type="integer">2147483648</cn>'), 99221),
+        (BASE.replace("<ci>k</ci>", '<cn type="e-notation">2<sep/>x</cn>'), 99222),
+        (BASE.replace("<ci>k</ci>", '<cn type="rational">1<sep/>x</cn>'), 99223),
+        (BASE.replace("http://www.w3.org/1998/Math/MathML", "urn:wrong"), 10201),
+        (PARAMS + PARAMS, 20205),
+        (CELL.replace('size="1"', 'size="oops"'), 1016),
+        (BASE.replace(' value="2"', ""), 80702),
+        (CELL + SPECIES.replace('compartment="cell"', 'compartment="missing"'), 20601),
+        (
+            CELL
+            + SPECIES.replace(
+                "initialAmount=", 'initialConcentration="2" initialAmount='
+            ),
+            20609,
+        ),
+        (
+            CELL + SPECIES.replace('substanceUnits="mole"', 'substanceUnits="second"'),
+            20608,
+        ),
+        (
+            CELL
+            + SPECIES
+            + '<listOfReactions><reaction id="R" reversible="true"><listOfReactants><speciesReference species="absent" constant="true"/></listOfReactants></reaction></listOfReactions>',
+            21111,
+        ),
+        (
+            CELL
+            + '<listOfReactions><reaction id="R" compartment="missing" reversible="true"/></listOfReactions>',
+            21107,
+        ),
+    ],
+)
+def test_matches_reference(body: str, code: int) -> None:
+    """The selected diagnostic must agree in both ID and severity."""
+    xml = _model(body)
+    with quiet():
+        reference = validate_sbml(
+            xml, ValidationOptions(backend="libsbml"), allow_external_models=False
+        )
+    expected = {
+        (e.error_id, e.severity_string.lower())
+        for e in reference.errors + reference.warnings
+    }
+    pair = (code, "warning" if code == 80702 else "error")
+    assert pair in expected
+    report = validate_sbml_rust(xml)
+    if hasattr(core, "validate"):
+        assert report == core.validate(xml)
+    assert pair in {(e["code"], e["severity"]) for e in report["findings"]}
+    assert report["complete"] is False
+    assert not report["truncated"]
+
+
+def test_default_and_partial_results(tmp_path: Path) -> None:
+    """Compare the same serialized defect through all public validation paths."""
+    if core is None or not hasattr(core, "decode_document"):
+        pytest.skip("Requires the 0.2 engine")
+    xml = _model(BASE.replace('units="second"', 'units="litre"', 1))
+    path = tmp_path / "model.xml.gz"
+    files.write_text(path, xml)
+    with quiet():
+        default = validate_sbml(path)
+        screen = validate_sbml(path, ValidationOptions(backend="rust"))
+        with use_python():
+            reference = validate_sbml(path)
+    assert default.backend == "hybrid"
+    assert default.complete
+    assert default.rust_report == screen.rust_report == validate_sbml_rust(xml)
+    assert default.errors == reference.errors
+    assert default.warnings == reference.warnings
+    assert reference.backend == "libsbml"
+    assert screen.backend == "rust"
+    assert not screen.complete
+    assert not screen.is_valid()
+    assert 10513 in {err.getErrorId() for err in screen.errors}
+    assert "Partial Rust screening" in str(screen.table().title)
+    with pytest.raises(files.InputSizeLimitError):
+        validate_sbml(path, ValidationOptions(backend="rust"), max_bytes=10)
+
+
+def test_partial_validation_never_certifies_an_edit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An incomplete clean screen cannot hide a full validation error."""
+    if core is None or not hasattr(core, "decode_document"):
+        pytest.skip("Requires the 0.2 engine")
+    xml = _model(BASE.replace('units="second"', 'units="litre"', 1))
+    clean = validate_sbml_rust(_model(BASE))
+    monkeypatch.setattr(core, "validate", lambda _source: clean)
+    options = ValidationOptions(backend="rust")
+    with quiet():
+        assert not validate_sbml(xml).is_valid()
+        with pytest.raises(SBMLValidationError):
+            edit_sbml(
+                xml,
+                [{"op": "set_name", "id": "k", "name": "rate"}],
+                validation_options=options,
+            )
+        monkeypatch.setattr(
+            core, "validate", lambda _source: {**clean, "truncated": True}
+        )
+        result = validate_sbml(xml, options)
+        assert result.complete
+        assert not result.is_valid()
+
+
+def test_reference_fallbacks() -> None:
+    """Malformed inputs, packages, disabled checks and external access retain safeguards."""
+    with quiet():
+        options = ValidationOptions(backend="rust")
+        assert not validate_sbml("<sbml>", options).is_valid()
+        assert (
+            validate_sbml(_model(BASE), ValidationOptions.fast()).backend == "libsbml"
+        )
+        assert validate_sbml(FBC_ECOLI_CORE_SBML, options).complete
+        with pytest.raises(ValueError, match="External comp"):
+            validate_sbml(_composition(""), options, allow_external_models=False)
+
+
+def test_compressed_input_and_fresh_checks(tmp_path: Path) -> None:
+    """Check the current bytes each time, using the public file API."""
+    path = tmp_path / "model.xml.gz"
+    files.write_text(path, _model(BASE))
+    assert not validate_sbml_rust(path)["findings"]
+    files.write_text(path, _model(BASE.replace(P, P + P)))
+    first = validate_sbml_rust(path)["findings"][0]
+    assert first["code"] == 10301
+    assert first["line"] == 3
+    assert first["element"] == "parameter"
+    assert first["id"] == "k"
+
+
+def test_invalid_or_unsupported_input() -> None:
+    """A rejected input cannot be treated as a successful validation."""
+    with pytest.raises(ValueError, match="invalid SBML"):
+        validate_sbml_rust("<sbml>")
+    with pytest.raises(ValueError, match="unsupported SBML"):
+        validate_sbml_rust(_model(BASE).replace('level="3"', 'level="2"'))
+
+
+def test_power_dimension_and_final_validation() -> None:
+    """Both engines catch a squared time assigned to a time variable."""
+    body = BASE.replace("<ci>k</ci>", "<apply><power/><ci>k</ci><cn>2</cn></apply>")
+    xml = _model(body)
+    report = validate_sbml_rust(xml)
+    assert report["complete"] is False
+    assert 10513 in {item["code"] for item in report["findings"]}
+    with quiet():
+        reference = validate_sbml(xml)
+    assert not reference.is_valid()
+    assert 10513 in {e.error_id for e in reference.errors}
+    if core is not None:
+        with quiet(), use_rust(), pytest.raises(SBMLValidationError) as error:
+            edit_sbml(xml, [{"op": "set_parameter", "id": "k", "value": 4}])
+        assert 10513 in {e.error_id for e in error.value.result.errors}
+
+
+def test_utility_wheel_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The utilities wheel also works with a released simulation wheel."""
+    if core is None or not find_spec("sbmlutils_core"):
+        pytest.skip("Requires the utilities wheel")
+    monkeypatch.delattr(simulation, "sbml", raising=False)
+    monkeypatch.delattr(simulation, "validate_sbml", raising=False)
+    assert validate_sbml_rust(_model(BASE)) == core.validate(_model(BASE))
+
+
+@pytest.mark.parametrize(
+    ("path", "attribute", "code"),
+    [
+        (FBC_ECOLI_CORE_SBML, "fbc:lowerFluxBound", 2020705),
+        (FBC_ECOLI_CORE_SBML, "fbc:upperFluxBound", 2020706),
+        (COMP_ICG_LIVER, "comp:idRef", 1020702),
+        (DISTRIB_UNCERTAINTIES_SBML, "distrib:type", 1520308),
+    ],
+)
+def test_package_reference(path: Path, attribute: str, code: int) -> None:
+    """Check primary rule IDs on an in-memory mutation of a package fixture."""
+    original = files.read_text(path)
+    xml, count = re.subn(
+        rf'{attribute}="[^"]+"', f'{attribute}="invalid_test_target"', original, count=1
+    )
+    assert count == 1
+    assert code not in {f["code"] for f in validate_sbml_rust(original)["findings"]}
+    with quiet():
+        reference = validate_sbml(
+            xml, ValidationOptions(backend="libsbml"), allow_external_models=False
+        )
+    assert code in {e.error_id for e in reference.errors}
+    actual = validate_sbml_rust(xml)
+    assert code in {e["code"] for e in actual["findings"] if e["severity"] == "error"}
+    if hasattr(core, "validate"):
+        assert actual == core.validate(xml)
+
+
+@pytest.mark.parametrize(
+    ("functions", "rules", "code"),
+    [
+        (
+            [],
+            [
+                {"kind": "assignment", "variable": "x", "math": "y"},
+                {"kind": "assignment", "variable": "y", "math": "x"},
+            ],
+            20906,
+        ),
+        (
+            [
+                {"id": "f", "arguments": ["a"], "math": "g(a)"},
+                {"id": "g", "arguments": ["a"], "math": "f(a)"},
+            ],
+            [],
+            20303,
+        ),
+        ([{"id": "f", "arguments": ["a"], "math": "a+y"}], [], 20304),
+        (
+            [{"id": "f", "arguments": ["a"], "math": "a"}],
+            [{"kind": "assignment", "variable": "x", "math": "f(y,y)"}],
+            10219,
+        ),
+    ],
+)
+def test_dependency_reference(
+    functions: list[dict[str, object]],
+    rules: list[dict[str, str]],
+    code: int,
+) -> None:
+    """Check graph diagnostics independently against libSBML."""
+    if core is None:
+        pytest.skip("Uses the utilities wheel to construct fixtures")
+    xml = core.build(
+        {
+            "id": "m",
+            "time_units": "second",
+            "parameters": [
+                {"id": k, "units": "dimensionless", "value": 1, "constant": False}
+                for k in ("x", "y")
+            ],
+            "functions": functions,
+            "rules": rules,
+        }
+    )
+    with quiet():
+        reference = validate_sbml(
+            xml, ValidationOptions(backend="libsbml"), allow_external_models=False
+        )
+    assert code in {e.error_id for e in reference.errors}
+    result = validate_sbml_rust(xml)
+    assert code in {e["code"] for e in result["findings"] if e["severity"] == "error"}
+    assert core.validate(xml) == result
+
+
+def test_full_validation_still_checks_numeric_syntax() -> None:
+    """An incomplete Rust report cannot authorize an invalid serialized edit."""
+    if core is None:
+        pytest.skip("Editing requires the utilities wheel")
+    source = _model(BASE.replace('value="2"', 'value="two"'))
+    with quiet(), use_rust(), pytest.raises(SBMLValidationError) as error:
+        edit_sbml(source, [{"op": "set_name", "id": "k", "name": "rate"}])
+    assert 1016 in {e.error_id for e in error.value.result.errors}
+
+
+def _composition(body: str, *, deletion: str = "", parent: str = "") -> str:
+    """Instantiate a definition or an explicit external model."""
+    definitions = f'<comp:listOfModelDefinitions><comp:modelDefinition id="child">{body}</comp:modelDefinition></comp:listOfModelDefinitions>'
+    if not body:
+        definitions = '<comp:listOfExternalModelDefinitions><comp:externalModelDefinition comp:id="child" comp:source="nested/child.xml"/></comp:listOfExternalModelDefinitions>'
+    changes = ""
+    if deletion:
+        changes = f'<comp:listOfDeletions><comp:deletion comp:idRef="{deletion}"/></comp:listOfDeletions>'
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" level="3" version="2" comp:required="true">
+<model id="m" timeUnits="second" extentUnits="mole">{parent}
+<comp:listOfSubmodels><comp:submodel comp:id="i" comp:modelRef="child">{changes}</comp:submodel></comp:listOfSubmodels>
+</model>
+{definitions}
+</sbml>"""
+
+
+@pytest.mark.parametrize(
+    ("xml", "code"),
+    [
+        (_composition(BASE, deletion="k"), 10215),
+        (_composition(BASE, deletion="y"), 20901),
+        (_composition(BASE, deletion="unknown"), 1020702),
+        (_composition(BASE.replace('constant="false"', 'constant="true"')), 20903),
+        (_composition(BASE.replace('units="second"', 'units="bogus"', 1)), 10313),
+        (_composition(BASE.replace(P, P + P)), 1010301),
+        (_composition(BASE.replace('value="2"', 'value="abc"')), 1016),
+        (_composition(BASE.replace(' value="2"', "")), 80702),
+        (
+            _composition(
+                BASE,
+                parent=PARAMS.replace(Y, "").replace(
+                    "/>",
+                    '><comp:listOfReplacedElements><comp:replacedElement comp:submodelRef="i" comp:idRef="y"/></comp:listOfReplacedElements></parameter>',
+                ),
+            ),
+            20903,
+        ),
+    ],
+)
+def test_invalid_composition_matches_reference(xml: str, code: int) -> None:
+    """Include repeated warnings, comp wrappers and structural failures."""
+    with quiet():
+        reference = validate_sbml(
+            xml, ValidationOptions(backend="libsbml"), allow_external_models=False
+        )
+    expected = Counter(
+        (e.error_id, e.severity_string.lower())
+        for e in reference.errors + reference.warnings
+    )
+    report = validate_sbml_rust(xml)
+    assert code in {f["code"] for f in report["findings"]}
+    assert Counter((f["code"], f["severity"]) for f in report["findings"]) == expected
+    assert all(1 <= f["line"] <= len(xml.splitlines()) for f in report["findings"])
+    if (1090105, "error") in expected:
+        hierarchy = report["hierarchy"]
+        assert hierarchy["status"] == "flattened"
+        assert code in {f["code"] for f in hierarchy["report"]["findings"]}
+
+
+def test_external_validation_is_explicit(tmp_path: Path) -> None:
+    """Files next to the input do not count as authorization to read them."""
+    path = tmp_path / "main.xml"
+    path.write_text(_composition(""))
+    child = tmp_path / "nested" / "child.xml"
+    child.parent.mkdir()
+    child.write_text(_composition("").replace("nested/child.xml", "../leaf.xml"))
+    leaf = tmp_path / "leaf.xml"
+    leaf.write_text(_model(BASE))
+    assert validate_sbml_rust(path)["hierarchy"] == {
+        "status": "unresolved",
+        "source": "nested/child.xml",
+    }
+    sources: dict[str, str | Path] = {"nested/child.xml": child}
+    assert validate_sbml_rust(path, sources=sources)["hierarchy"] == {
+        "status": "unresolved",
+        "source": "leaf.xml",
+    }
+    sources["leaf.xml"] = leaf
+    report = validate_sbml_rust(path, sources=sources)
+    hierarchy = report["hierarchy"]
+    assert hierarchy["status"] == "flattened"
+    assert not report["findings"]
+    assert not hierarchy["report"]["findings"]
+    if core:
+        assert report == core.validate(
+            path.read_bytes(),
+            sources={
+                "nested/child.xml": child.read_text(),
+                "leaf.xml": leaf.read_text(),
+            },
+        )
+    sources["leaf.xml"] = "<sbml>"
+    assert validate_sbml_rust(path, sources=sources)["hierarchy"]["status"] == "failed"
+
+
+@pytest.mark.parametrize(("version", "severity"), [(1, "warning"), (2, "error")])
+def test_local_parameter_conflicts_with_reactant(version: int, severity: str) -> None:
+    """Version 1 permits a collision that Version 2 rejects."""
+    fast = ' fast="false"' if version == 1 else ""
+    xml = (
+        _model(
+            CELL
+            + SPECIES
+            + f"""<listOfReactions><reaction id="r" reversible="true"{fast}>
+<listOfReactants><speciesReference species="s" constant="true" stoichiometry="1"/></listOfReactants>
+<kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>s</ci></math>
+<listOfLocalParameters><localParameter id="s" value="2"/></listOfLocalParameters>
+</kineticLaw></reaction></listOfReactions>"""
+        )
+        .replace("version2/core", f"version{version}/core")
+        .replace('version="2"', f'version="{version}"')
+    )
+    with quiet():
+        reference = validate_sbml(xml)
+    assert (21173, severity) in {
+        (e.error_id, e.severity_string.lower())
+        for e in reference.errors + reference.warnings
+    }
+    assert (21173, severity) in {
+        (f["code"], f["severity"]) for f in validate_sbml_rust(xml)["findings"]
+    }
+
+
+@pytest.mark.parametrize(
+    ("terms", "overdetermined"),
+    [
+        (("k", "k"), True),
+        (("k", "y"), False),
+        (("ky", "k"), False),
+        (("ky", "k", "y"), True),
+    ],
+)
+def test_algebraic_matching(terms: tuple[str, ...], overdetermined: bool) -> None:
+    """A distinct mutable variable must be available to each algebraic equation."""
+    parameters = PARAMS.replace('constant="true"', 'constant="false"')
+    rules = []
+    for names in terms:
+        expr = "".join(f"<ci>{name}</ci>" for name in names)
+        if len(names) > 1:
+            expr = f"<apply><plus/>{expr}</apply>"
+        rules.append(
+            f'<algebraicRule><math xmlns="http://www.w3.org/1998/Math/MathML">{expr}</math></algebraicRule>'
+        )
+    xml = _model(parameters + "<listOfRules>" + "".join(rules) + "</listOfRules>")
+    with quiet():
+        reference = validate_sbml(xml)
+    assert (10601 in {e.error_id for e in reference.errors}) is overdetermined
+    assert (
+        10601 in {f["code"] for f in validate_sbml_rust(xml)["findings"]}
+    ) is overdetermined
+
+
+@pytest.mark.parametrize(
+    ("term", "codes"),
+    [(2, set()), (185, {10703}), (5, {10703, 99702}), (9999999, {99701})],
+)
+def test_sbo_parameter_placement(term: int, codes: set[int]) -> None:
+    """Distinguish known misplaced, obsolete and unknown ontology terms."""
+    xml = _model(BASE.replace('id="k"', f'id="k" sboTerm="SBO:{term:07d}"'))
+    with quiet():
+        reference = validate_sbml(xml)
+    assert {e.error_id for e in reference.warnings} == codes
+    actual = validate_sbml_rust(xml)
+    assert {
+        f["code"] for f in actual["findings"] if f["severity"] == "warning"
+    } == codes

@@ -60,7 +60,7 @@ The script is idempotent: it updates the rulesets which exist and creates the mi
 
 CI tests Python 3.12 through 3.15 on Linux and Python 3.14 on Windows and macOS. The `lowest` tox environment also tests Python 3.12 on Linux with the lowest compatible direct dependencies.
 
-Run `python scripts/performance_report.py --size 10000` from an installed checkout to measure imports, model parsing, full and fast validation, and HTML report creation in fresh processes. On Unix, peak RSS includes native allocations. Compare runs on the same machine with the same dependencies.
+Run `python scripts/performance_report.py --size 10000` from an installed checkout to measure imports, model parsing, full and fast validation, and HTML report creation in fresh processes. On Unix, peak RSS includes native allocations. Compare runs on the same machine with the same dependencies. See [Profiling and the Rust core](performance.md) for native libSBML measurements and instructions for testing the Rust backend.
 
 Development needs [uv](https://docs.astral.sh/uv/) and a checkout of the repository:
 
@@ -72,12 +72,14 @@ cd sbmlutils
 A single sync creates the virtual environment in `.venv`, installs `sbmlutils` into it in editable mode and adds the complete tooling:
 
 ```bash
-uv sync --extra dev
+uv sync --locked --extra dev
 ```
 
 The environment is resolved from `uv.lock`, which is committed, so local development, including `uv run ty check`, and the documentation build use the same versions. The tox environments, i.e. the test matrix and the `ty` check of continuous integration, resolve from `pyproject.toml` and do not use the lock; the lower bounds in `pyproject.toml` are what a user of the library installs against. After changing a dependency in `pyproject.toml` run `uv lock`: the `documentation` workflow syncs with `uv sync --locked`, which fails when `pyproject.toml` and the lock disagree. `uv lock --upgrade` moves the lock to the newest releases.
 
-The `dev` extra contains everything used below, i.e., pytest, ruff, ty, tox, tox-uv, pre-commit, zensical and bump-my-version, so nothing has to be installed separately. The python version is taken from `.python-version` (currently 3.14).
+The `dev` extra includes pytest, ruff, ty, tox, tox-uv, pre-commit, zensical and bump-my-version. The Python version comes from `.python-version` (currently 3.14).
+
+The [shared Rust bindings](performance.md#installation) come with sbmlsim-core. Test automatic dispatch with the standard environment and use `use_python()` to exercise the fallback. The release job installs the built wheel and its dependencies with pip, then builds and screens a model through the installed engine.
 
 The tools are then run either with `uv run <command>`, which uses the environment without activating it, or from the activated environment:
 

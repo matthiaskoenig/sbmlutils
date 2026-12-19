@@ -19,8 +19,8 @@ input. Construction strictness and serialized SBML validation remain independent
 
 Coverage includes model history, unsupported package elements, document-level
 metadata, custom non-RDF annotation children, existing reported parser drops,
-FBC association-node metadata and unsupported secondary variables, comp
-substance conversion factors, and reserved mathematical symbol ambiguity.
+FBC association-node metadata and unsupported secondary variables, and comp
+substance conversion factors. Unchanged formulas retain their syntax trees, so identifiers that shadow mathematical constants no longer trigger a preservation finding.
 Empty unsupported package declarations alone are not reported as content loss.
 This is a known-loss detector, not an exhaustive structural equivalence proof;
 unknown XML discarded by libSBML and arbitrary RDF outside extracted CVTerms

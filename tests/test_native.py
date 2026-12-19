@@ -1,0 +1,210 @@
+"""Integration with the shared Rust backend using the public Python API."""
+
+from pathlib import Path
+
+import libsbml
+import pytest
+
+from sbmlutils.factory import (
+    AssignmentRule,
+    Compartment,
+    Model,
+    ModelUnits,
+    Parameter,
+    Reaction,
+    Species,
+    Unit,
+    UnitDefinition,
+    create_model,
+)
+from sbmlutils.io import files, read_sbml
+from sbmlutils.native import _core, edit_sbml, inspect_sbml, use_rust
+from sbmlutils.parser import sbml_to_model
+from sbmlutils.resources import FBC_ECOLI_CORE_SBML
+from sbmlutils.validation import (
+    ConstructionError,
+    PreservationError,
+    SBMLValidationError,
+)
+
+core = _core()
+
+SOURCE = """<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+<model id="m" timeUnits="second"><listOfParameters>
+<parameter id="k" value="2" units="dimensionless" constant="true"/>
+<parameter id="y" units="dimensionless" constant="false"/>
+</listOfParameters><listOfRules><assignmentRule variable="y">
+<math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><ci>k</ci><ci>k</ci></apply></math>
+</assignmentRule></listOfRules></model></sbml>"""
+
+
+@pytest.mark.parametrize("suffix", [".xml", ".xml.gz", ".xml.bz2", ".zip"])
+def test_high_level_roundtrip(tmp_path: Path, suffix: str) -> None:
+    """A parsed, modified model still gets final serialized libSBML validation."""
+    path = tmp_path / ("rust" + suffix)
+    source = tmp_path / ("source" + suffix)
+    files.write_text(source, SOURCE)
+    with use_rust() as session:
+        model = sbml_to_model(source, strict_preservation=True)
+        assert isinstance(model, Model)
+        assert model.parsed
+        assert model.rules[0].value == "k * k"
+        model.parameters[0].value = 4.5
+        model.rules[0].value = "k + k"
+        result = create_model(model, path, sbml_version=2, raise_on_error=True)
+        assert result.model is model
+        assert result.validation is not None
+        assert result.validation.is_valid()
+    assert session.reads == session.writes == 1
+    assert not session.fallbacks
+    doc = read_sbml(path)
+    assert doc.isSetNotes()
+    assert doc.getModel().getParameter("k").getValue() == 4.5
+    assert doc.getModel().getRule(0).getMath().getType() == libsbml.AST_PLUS
+
+
+def test_authored_reaction(tmp_path: Path) -> None:
+    """The original authoring API supports model units and kinetic math."""
+    model = Model(
+        sid="decay",
+        units=[UnitDefinition("per_second", units=[Unit("second", exponent=-1)])],
+        model_units=ModelUnits(
+            time="second", extent="mole", substance="mole", volume="litre"
+        ),
+        compartments=[Compartment("cell", 1, "litre", spatialDimensions=3)],
+        species=[
+            Species(
+                "A",
+                "cell",
+                initialAmount=1,
+                substanceUnit="mole",
+                hasOnlySubstanceUnits=True,
+            )
+        ],
+        parameters=[Parameter("k", 1.25, "per_second")],
+        reactions=[Reaction("loss", equation="A ->", formula="k * A")],
+    )
+    path = tmp_path / "decay.xml"
+    with use_rust() as session:
+        create_model(model, path, raise_on_error=True)
+    assert session.writes == 1
+    doc = read_sbml(path)
+    assert doc.getModel().getNumUnitDefinitions() == 1
+    assert doc.getModel().getReaction(0).getReactant(0).getSpecies() == "A"
+
+
+def test_scope_and_strict_fallback(tmp_path: Path) -> None:
+    """Fallback keeps grouping, strict errors and protection of an existing file."""
+    path = tmp_path / "keep.xml"
+    path.write_text(SOURCE)
+    with use_rust() as outer:
+        with use_rust() as inner:
+            with pytest.raises(PreservationError):
+                sbml_to_model(
+                    SOURCE.replace(
+                        '<model id="m" timeUnits="second">',
+                        '<notes><body xmlns="http://www.w3.org/1999/xhtml"><p>keep</p></body></notes><model id="m" timeUnits="second">',
+                    ),
+                    strict_preservation=True,
+                )
+            assert len(inner.fallbacks) == 1
+        parsed = sbml_to_model(SOURCE)
+        parsed.rules[0].value = "k * ("
+        with pytest.raises(ConstructionError):
+            create_model(parsed, path, strict=True)
+    assert outer.reads == 1
+    assert outer.writes == 0
+    assert len(outer.fallbacks) == 1
+    assert path.read_text() == SOURCE
+    sbml_to_model(SOURCE)
+    assert outer.reads == 1
+
+
+def test_implicit_target_uses_factory(tmp_path: Path) -> None:
+    """A rule creating a parameter uses the original factory semantics."""
+    model = Model("implicit", rules=[AssignmentRule(variable="p", value="3")])
+    path = tmp_path / "implicit.xml"
+    with use_rust() as session:
+        create_model(model, path, validate=False)
+    assert session.writes == 0
+    assert session.fallbacks
+    doc = read_sbml(path)
+    assert not doc.getModel().getParameter("p").getConstant()
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_direct_batch_edits_and_validation(tmp_path: Path, newline: str) -> None:
+    """Only intended bytes change, and invalid units cause a validation error."""
+    path = tmp_path / "source.xml"
+    source = SOURCE.replace("\n", newline).encode()
+    path.write_bytes(source)
+    updated = edit_sbml(path, [{"op": "set_parameter", "id": "k", "value": 2.5}])
+    assert updated.encode() == source.replace(b'value="2"', b'value="2.5"')
+    assert inspect_sbml(updated, summary=True)["parameters"] == 2
+    assert inspect_sbml(updated)["parameters"][0]["value"] == 2.5
+    with pytest.raises(SBMLValidationError):
+        edit_sbml(path, [{"op": "set_units", "id": "k", "units": "missing"}])
+    assert path.read_bytes() == source
+
+
+def test_expression_metadata(tmp_path: Path) -> None:
+    """Preserve Level 3 Version 2 metadata, including on an anonymous event."""
+    source = core.build(
+        {
+            "id": "test",
+            "parameters": [{"id": "k", "constant": False, "value": 2}],
+            "events": [
+                {
+                    "trigger": "gt(k,1)",
+                    "trigger_metadata": {"meta_id": "trigger.1"},
+                    "delay": "3",
+                    "delay_metadata": {"id": "wait"},
+                    "priority": "4",
+                    "priority_metadata": {"name": "high"},
+                    "assignments": [{"variable": "k", "math": "0", "meta_id": "a-1"}],
+                }
+            ],
+        }
+    )
+    path = tmp_path / "event.xml"
+    with use_rust() as session:
+        model = sbml_to_model(source, strict_preservation=True)
+        assert model.parameters[0].uncertainties == []
+        assert model.events[0].sid is None
+        create_model(model, path, sbml_version=2, validate=False)
+    assert session.reads == session.writes == 1
+    doc = read_sbml(path)
+    event = doc.getModel().getEvent(0)
+    assert event.getTrigger().getMetaId() == "trigger.1"
+    assert event.getDelay().getIdAttribute() == "wait"
+    assert event.getPriority().getName() == "high"
+    assert event.getEventAssignment(0).getMetaId() == "a-1"
+
+
+def test_package_fallback(tmp_path: Path) -> None:
+    """The normal parser and writer retain the FBC objectives and genes."""
+    output = tmp_path / "ecoli.xml"
+    with use_rust() as session:
+        model = sbml_to_model(FBC_ECOLI_CORE_SBML)
+        create_model(model, output, validate=False)
+    assert session.reads == session.writes == 0
+    assert len(session.fallbacks) == 2
+    doc = read_sbml(output)
+    fbc = doc.getModel().getPlugin("fbc")
+    assert fbc.getNumObjectives() == len(model.objectives) == 1
+    assert fbc.getNumGeneProducts() == len(model.gene_products) == 137
+
+
+def test_integrated_authoring_without_standalone_wheel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The simulation wheel alone supplies every high-level native operation."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "sbmlutils_core", None)
+    with use_rust() as backend:
+        assert backend.core.__name__ == "sbmlsim_core.sbml"
+        edited = edit_sbml(SOURCE, [{"op": "set_parameter", "id": "k", "value": 7}])
+        assert inspect_sbml(edited)["parameters"][0]["value"] == 7
+        assert sbml_to_model(edited).parameters[0].value == 7
+        assert backend.reads == 1

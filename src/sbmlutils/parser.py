@@ -45,18 +45,21 @@ for, and the fbc version 3 `reaction2` of a flux objective and `variable2` of
 a user-defined constraint component, which the factory has no field for. The
 `fbc`, `distrib` and `comp` packages a document declares are declared on the
 model.
-Math is read as an L3 infix string, in which an id named like a MathML
-constant or csymbol (`pi`, `INF`, `NaN`, `time`, `avogadro`) cannot be told
-apart from the constant, so such an id does not round trip.
+Parsed formulas expose L3 infix text and own a detached copy of the original
+math tree. Only new or edited formulas need to be parsed from text on write.
 """
 
 import logging
+from collections.abc import Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from itertools import chain
 from pathlib import Path
 from typing import Any
 
 import libsbml
 
+from sbmlutils._native import current_session
 from sbmlutils.factory import (
     AlgebraicRule,
     AssignmentRule,
@@ -100,6 +103,7 @@ from sbmlutils.factory import (
     UserDefinedConstraint,
     UserDefinedConstraintComponent,
 )
+from sbmlutils.factory._core import _ParsedFormula
 from sbmlutils.io import antimony_to_sbml as antimony_to_sbml
 from sbmlutils.io.sbml import read_sbml
 from sbmlutils.metadata import BQB, BQM
@@ -131,34 +135,33 @@ def antimony_to_model(
     )
 
 
-# TODO: validation & validation options
-
-#: the package prefix of a document mapped to the `Package` of sbmlutils
-_PACKAGE_FOR_PREFIX: dict[str, Package] = {
-    "comp": Package.COMP_V1,
-    "distrib": Package.DISTRIB_V1,
-}
+# All nested model definitions share the package declarations of their
+# document. Scope the flags to this parse, including recursive helper calls.
+_active_packages: ContextVar[frozenset[str]] = ContextVar("sbmlutils_parser_packages")
 
 
-def _packages_of_document(doc: libsbml.SBMLDocument) -> list[Package]:
-    """Determine the SBML packages a document declares.
-
-    Args:
-        doc: the SBMLDocument to inspect
-
-    Returns:
-        the packages of the document which sbmlutils supports
-    """
+@contextmanager
+def _document_packages(doc: libsbml.SBMLDocument) -> Generator[list[Package]]:
+    """Resolve package names once, independently of the XML prefix."""
     packages: list[Package] = []
+    names: set[str] = set()
     for k in range(doc.getNumPlugins()):
-        plugin: libsbml.SBasePlugin = doc.getPlugin(k)
-        prefix: str = plugin.getPrefix()
-        if prefix == "fbc":
-            version: int = plugin.getPackageVersion()
+        plugin = doc.getPlugin(k)
+        name = plugin.getPackageName()
+        names.add(name)
+        if name == "fbc":
+            version = plugin.getPackageVersion()
             packages.append(Package.FBC_V3 if version >= 3 else Package.FBC_V2)
-        elif prefix in _PACKAGE_FOR_PREFIX:
-            packages.append(_PACKAGE_FOR_PREFIX[prefix])
-    return packages
+        elif name == "comp":
+            packages.append(Package.COMP_V1)
+        elif name == "distrib":
+            packages.append(Package.DISTRIB_V1)
+
+    token = _active_packages.set(frozenset(names))
+    try:
+        yield packages
+    finally:
+        _active_packages.reset(token)
 
 
 def _math(sbase: Any) -> str | None:
@@ -171,7 +174,7 @@ def _math(sbase: Any) -> str | None:
         the math as an L3 formula string, `None` if the element has no math,
         which SBML allows from L3V2 on
     """
-    return libsbml.formulaToL3String(sbase.getMath()) if sbase.isSetMath() else None
+    return _ParsedFormula(sbase.getMath()) if sbase.isSetMath() else None
 
 
 def _parse_sbase_kwargs(sbase: libsbml.SBase) -> dict[str, Any]:
@@ -214,7 +217,8 @@ def _parse_sbase_kwargs(sbase: libsbml.SBase) -> dict[str, Any]:
     # https://github.com/matthiaskoenig/sbmlutils/issues/416
 
     # keyValuePairs
-    sbase_fbc: libsbml.FbcSBasePlugin = sbase.getPlugin("fbc")
+    packages = _active_packages.get()
+    sbase_fbc = sbase.getPlugin("fbc") if "fbc" in packages else None
     kvps: list[KeyValuePair] = []
     if sbase_fbc:
         kvp: libsbml.KeyValuePair
@@ -240,11 +244,13 @@ def _parse_sbase_kwargs(sbase: libsbml.SBase) -> dict[str, Any]:
         kwargs["notes"] = sbase.getNotesString()
 
     # distrib uncertainties, which every element can carry
-    kwargs["uncertainties"] = _parse_uncertainties(sbase)
+    kwargs["uncertainties"] = (
+        _parse_uncertainties(sbase) if "distrib" in packages else []
+    )
 
     # the comp replacedBy of the element, which comp puts on the element it
     # replaces and `Sbase.replacedBy` holds there as well
-    kwargs["replacedBy"] = _parse_replaced_by(sbase)
+    kwargs["replacedBy"] = _parse_replaced_by(sbase) if "comp" in packages else None
 
     return kwargs
 
@@ -1027,6 +1033,7 @@ def _parse_model_body(model: libsbml.Model, m: Model) -> None:
             is not parsed here, since a package is declared on the `<sbml>`
             element of the document and not on a model, see `sbml_to_model`
     """
+    packages = _active_packages.get()
     # a parsed model carries whatever the source file had, so the authoring
     # hints of `Sbase._set_fields` are noise when it is written back out
     m.parsed = True
@@ -1099,7 +1106,9 @@ def _parse_model_body(model: libsbml.Model, m: Model) -> None:
 
     s: libsbml.Species
     for s in model.getListOfSpecies():
-        species_fbc: libsbml.FbcSpeciesPlugin | None = s.getPlugin("fbc")
+        species_fbc: libsbml.FbcSpeciesPlugin | None = (
+            s.getPlugin("fbc") if "fbc" in packages else None
+        )
         m.species.append(
             Species(
                 charge=_charge(species_fbc),
@@ -1139,7 +1148,9 @@ def _parse_model_body(model: libsbml.Model, m: Model) -> None:
     formula: str | None
 
     for r in model.getListOfReactions():
-        reaction_fbc: libsbml.FbcReactionPlugin | None = r.getPlugin("fbc")
+        reaction_fbc: libsbml.FbcReactionPlugin | None = (
+            r.getPlugin("fbc") if "fbc" in packages else None
+        )
         equation = ReactionEquation(
             reversible=r.getReversible() if r.isSetReversible() else True
         )
@@ -1326,13 +1337,17 @@ def _parse_model_body(model: libsbml.Model, m: Model) -> None:
     # `sbml_to_model`: the fbc model plugin attaches to a comp
     # `ModelDefinition` as well, which is parsed by recursing into this
     # function, see `_parse_comp_document`
-    model_fbc: libsbml.FbcModelPlugin | None = model.getPlugin("fbc")
+    model_fbc: libsbml.FbcModelPlugin | None = (
+        model.getPlugin("fbc") if "fbc" in packages else None
+    )
     if model_fbc is not None:
         _parse_fbc_model(model_fbc, m)
 
     # comp, on the plugin of this `model` as well: a model definition holds
     # submodels and ports of its own
-    model_comp: libsbml.CompModelPlugin | None = model.getPlugin("comp")
+    model_comp: libsbml.CompModelPlugin | None = (
+        model.getPlugin("comp") if "comp" in packages else None
+    )
     if model_comp is not None:
         _parse_comp_model(model_comp, m)
         _parse_replaced_elements(model, m)
@@ -1450,6 +1465,15 @@ def _record_preservation_loss(
     )
 
 
+def _record_document_metadata(identifier: str = "") -> None:
+    """Report document metadata consistently for both parser backends."""
+    record_construction_diagnostic(
+        "document_metadata",
+        "Document-level metadata is not parsed.",
+        example=f"sbml({identifier})",
+    )
+
+
 def _scan_preservation_losses(doc: libsbml.SBMLDocument) -> None:
     """Inspect known unsupported constructs in one linear native traversal."""
     for native_element in chain((doc,), all_elements(doc)):
@@ -1473,9 +1497,7 @@ def _scan_preservation_losses(doc: libsbml.SBMLDocument) -> None:
             or element.isSetMetaId()
             or element.isSetSBOTerm()
         ):
-            _record_preservation_loss(
-                "document_metadata", "Document-level metadata is not parsed.", element
-            )
+            _record_document_metadata(element.getIdAttribute() or element.getMetaId())
         annotation = element.getAnnotation()
         if annotation is not None:
             for index in range(annotation.getNumChildren()):
@@ -1515,24 +1537,6 @@ def _scan_preservation_losses(doc: libsbml.SBMLDocument) -> None:
                     f"Attribute {attribute[0].lower() + attribute[1:]!r} is not parsed.",
                     element,
                 )
-        math_is_set = getattr(element, "isSetMath", None)
-        if math_is_set is not None and math_is_set():
-            nodes = [element.getMath()]
-            while nodes:
-                node = nodes.pop()
-                if node.getType() == libsbml.AST_NAME and node.getName() in {
-                    "pi",
-                    "INF",
-                    "NaN",
-                    "time",
-                    "avogadro",
-                }:
-                    _record_preservation_loss(
-                        "ambiguous_math_symbol",
-                        "A reserved math symbol cannot be distinguished from a constant in infix conversion.",
-                        element,
-                    )
-                nodes.extend(node.getChild(i) for i in range(node.getNumChildren()))
 
 
 def sbml_to_model(
@@ -1565,6 +1569,16 @@ def sbml_to_model(
         ValueError: if the document declares fbc version 1 and libsbml cannot
             convert it to fbc version 2
     """
+    if session := current_session():
+        if validate or promote:
+            session.fallbacks.append("read: validation or local parameter promotion")
+        else:
+            from sbmlutils._native.reader import try_read
+
+            parsed = try_read(session, source, strict_preservation=strict_preservation)
+            if parsed is not None:
+                return parsed
+
     doc: libsbml.SBMLDocument = read_sbml(
         source=source,
         promote=promote,
@@ -1588,20 +1602,26 @@ def sbml_to_model(
     # validating it, here and on the document written from it. `Model.parsed`
     # is the same suppression for the writing of the model, which happens
     # outside this context, see `Model.create_sbml`.
-    with collect_construction_diagnostics() as preservation, Sbase.no_authoring_hints():
+    with (
+        collect_construction_diagnostics() as preservation,
+        Sbase.no_authoring_hints(),
+        _document_packages(doc) as packages,
+    ):
         _scan_preservation_losses(doc)
         m = Model(**_drop_unwritable(_parse_sbase_kwargs(model), model))
         # the packages are declared on the `<sbml>` element, so they belong to
         # the document rather than to one of its models; everything which is
         # per model is parsed by `_parse_model_body`, which the model
         # definitions of the document go through as well
-        m.packages = _packages_of_document(doc)
+        m.packages = packages
 
         _parse_model_body(model, m)
 
         # the two document level lists of comp, which are children of the
         # `<sbml>` element and not of a model
-        doc_comp: libsbml.CompSBMLDocumentPlugin | None = doc.getPlugin("comp")
+        doc_comp: libsbml.CompSBMLDocumentPlugin | None = (
+            doc.getPlugin("comp") if Package.COMP_V1 in packages else None
+        )
         if doc_comp is not None:
             _parse_comp_document(doc_comp, m)
 
