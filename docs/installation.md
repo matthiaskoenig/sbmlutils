@@ -1,100 +1,79 @@
 # Installation
 
-`sbmlutils` supports Python 3.12 through 3.15 and is available from [pypi](https://pypi.python.org/pypi/sbmlutils). It is tested on Linux, macOS and Windows.
+Use Python 3.12 through 3.15 on Linux, macOS or Windows. The standard [PyPI package](https://pypi.org/project/sbmlutils/) includes the Rust engine through `sbmlsim-core`, along with libSBML, spreadsheet support, [ODE export](ode.md) and [HTML reports](reports.md).
+
+## With pip
+
+```bash
+python -m pip install sbmlutils
+```
 
 ## With uv
 
-[uv](https://docs.astral.sh/uv/) is the recommended way to install the package. In a project it is added as a dependency, which resolves and locks it together with the rest of the environment:
+In a [uv](https://docs.astral.sh/uv/) project, add the dependency to your project and lockfile.
 
 ```bash
 uv add sbmlutils
 ```
 
-Into an existing virtual environment it is installed through the pip interface of uv:
+For a standalone virtual environment, run `uv venv --python 3.14` followed by `uv pip install sbmlutils`.
 
-```bash
-uv venv --python 3.14
-uv pip install sbmlutils
+## Check your installation
+
+Run this in your Python environment. In a uv project, use `uv run python`.
+
+```python
+import sbmlutils
+
+print(sbmlutils.__version__)
 ```
 
-## With pip
+Try the [quickstart](index.md#quickstart) to open and edit a model that ships with the package.
+
+## Extras
+
+For the [examples](examples.md) that simulate a model or plot results, install the `examples` extra. It adds RoadRunner and Matplotlib.
 
 ```bash
-pip install sbmlutils
+python -m pip install "sbmlutils[examples]"
 ```
 
 ## Development version
 
-The current state of the `develop` branch is installed directly from GitHub:
+To try the latest changes on `develop`, choose the command for your environment.
+
+```bash
+python -m pip install git+https://github.com/matthiaskoenig/sbmlutils.git@develop
+```
 
 ```bash
 uv add "sbmlutils @ git+https://github.com/matthiaskoenig/sbmlutils.git@develop"
 ```
 
-or, with pip,
-
-```bash
-pip install git+https://github.com/matthiaskoenig/sbmlutils.git@develop
-```
-
-To work on the repository itself, with the test and documentation tooling, see [Development](development.md).
-
-## Extras
-
-The default installation includes annotation files, [ODE export](ode.md) and [HTML reports](reports.md). The `examples` extra adds simulation and plotting.
-
-| extra | install | what it adds |
-| --- | --- | --- |
-| `examples` | `pip install "sbmlutils[examples]"` | `libroadrunner` and `matplotlib`, which the [examples](https://github.com/matthiaskoenig/sbmlutils/tree/develop/examples) simulate and plot with |
-
-Install the development environment and runnable example dependencies together with `uv sync --extra dev`. See [Development](development.md).
+To run the tests or edit the documentation, follow the [contributor setup](development.md#setup-development-environment).
 
 ## Output and logging
 
-`sbmlutils` keeps what you asked to see apart from what helps to trace a problem.
-
-**Output is printed.** The files `create_model` writes, the report of a validation with its findings, the summary of a flattening or a download are printed on the rich console of the package, `sbmlutils.console.console`, with colors, tables and links to the files. Writing a model prints, e.g.:
-
-```
-SBML written to glucose_uptake.xml  model 'glucose_uptake', 0.03 s
-valid /home/user/models/glucose_uptake.xml  0.004 s
-```
-
-Silence the output for a block of code with `quiet`, or for the whole program with `console.quiet`:
+When you write a file or check a model, sbmlutils prints a short summary. Use `quiet()` in batch jobs and print the results you need afterwards.
 
 ```python
 from sbmlutils.console import console, quiet
+from sbmlutils.io import validate_sbml
+from sbmlutils.resources import EXAMPLES_DIR
 
 with quiet():
-    create_model(model, filepath="model.xml")
+    result = validate_sbml(EXAMPLES_DIR / "annotation.xml")
 
-console.quiet = True  # nothing is printed from here on
+console.print(result)
 ```
 
-Results have a rich representation of their own, which prints them on any rich console: `console.print(result.validation)` shows the findings of a validation as a table grouped by error id.
-
-```python
-from sbmlutils.console import console
-
-result = create_model(model, filepath="model.xml")
-console.print(result.validation)
-```
-
-**Logging is for problems.** Warnings about content which is lost or a definition which should be fixed, such as a missing `name` or a unit which has no place in the document, and the errors of libsbml calls which failed, go to the standard `logging` module, below the `sbmlutils` logger; debug detail goes there too, and the package logs nothing at `INFO`. `sbmlutils` does not configure logging, it leaves handlers, levels and formatting to the application:
+Set `console.quiet = True` to silence the package console for the rest of the session. Warnings about missing information or lost content use Python’s `logging` module, so you can still see problems while the console is quiet.
 
 ```python
 import logging
 
 logging.basicConfig(level=logging.WARNING)
-logging.getLogger("sbmlutils").setLevel(logging.ERROR)  # hide the warnings
+logging.getLogger("sbmlutils").setLevel(logging.ERROR)  # Show only errors.
 ```
 
-For scripts and interactive work the warnings can be shown on the rich console, next to the output, colored by their level:
-
-```python
-from sbmlutils import log
-
-log.enable_rich_logging()
-```
-
-Warnings which repeat on many elements are logged once per kind with a count, so even a model with thousands of elements gives a few readable lines, see [How it works](architecture.md#output-and-reporting).
+For color-coded logs in an interactive session, call `sbmlutils.log.enable_rich_logging()` after importing `sbmlutils.log`. See [output and reporting](architecture.md#output-and-reporting) for how the library groups repeated findings.

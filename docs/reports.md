@@ -4,18 +4,6 @@ Use `create_report` to explore a model in your browser. [SBML4Humans](https://gi
 
 When migrating from the former report package, import `create_report` from `sbmlutils.io` and `udef_to_string` from `sbmlutils.factory`.
 
-```mermaid
-flowchart TD
-    S[("SBML file")] --> H["create_report"]
-    A[("COMBINE archive")] --> H
-    H -->|SBML4Humans| F[("Standalone HTML")]
-    F --> V["Explore in a browser"]
-    classDef model fill:#ccfbf1,stroke:#0f766e,stroke-width:2px,color:#134e4a
-    classDef file fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e
-    class H model
-    class S,A,F file
-```
-
 ## Inspect a model
 
 This example uses an SBML file included with `sbmlutils`. Run it in a writable directory.

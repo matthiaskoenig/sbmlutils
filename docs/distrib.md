@@ -1,15 +1,18 @@
 # Distributions and uncertainties
 
-A parameter of a model is rarely a single number. It is a mean with a standard deviation, a range from the literature, or a value drawn from a distribution. The SBML [distrib](https://sbml.org/documents/specifications/level-3/version-1/distrib/) package records this next to the value instead of in a comment ([Smith *et al.* 2020](references.md#sbml-packages)).
+If a paper reports a parameter as a mean and a standard deviation, you can store both with the value. The SBML [distrib package](https://sbml.org/documents/specifications/level-3/version-1/distrib/) also supports ranges and probability distributions ([Smith *et al.* 2020](references.md#sbml-packages)).
 
 ## Uncertainty on an element
 
-Every element accepts `uncertainties`, a list of `Uncertainty` objects. An uncertainty holds `UncertParameter` values (a mean, a standard deviation, a variance) and `UncertSpan` values (a range, a confidence interval):
+Here the mean is 5.0, the standard deviation is 0.3 and the range is 2.0 to 8.0. Use `UncertParameter` for a single value and `UncertSpan` for an interval.
 
 ```python
-import libsbml
-
 from sbmlutils.factory import (
+    DISTRIB_UNCERTTYPE_DISTRIBUTION,
+    DISTRIB_UNCERTTYPE_EXTERNALPARAMETER,
+    DISTRIB_UNCERTTYPE_MEAN,
+    DISTRIB_UNCERTTYPE_RANGE,
+    DISTRIB_UNCERTTYPE_STANDARDDEVIATION,
     Model,
     Package,
     Parameter,
@@ -29,16 +32,14 @@ model = Model(
                 Uncertainty(
                     sid="p1_uncertainty",
                     uncertParameters=[
+                        UncertParameter(type=DISTRIB_UNCERTTYPE_MEAN, value=5.0),
                         UncertParameter(
-                            type=libsbml.DISTRIB_UNCERTTYPE_MEAN, value=5.0
-                        ),
-                        UncertParameter(
-                            type=libsbml.DISTRIB_UNCERTTYPE_STANDARDDEVIATION, value=0.3
+                            type=DISTRIB_UNCERTTYPE_STANDARDDEVIATION, value=0.3
                         ),
                     ],
                     uncertSpans=[
                         UncertSpan(
-                            type=libsbml.DISTRIB_UNCERTTYPE_RANGE,
+                            type=DISTRIB_UNCERTTYPE_RANGE,
                             valueLower=2.0,
                             valueUpper=8.0,
                         ),
@@ -50,15 +51,24 @@ model = Model(
 )
 ```
 
-The types are the `libsbml.DISTRIB_UNCERTTYPE_*` constants. An `UncertParameter` takes the types of a single value, `MEAN`, `MEDIAN`, `MODE`, `STANDARDDEVIATION`, `STANDARDERROR`, `VARIANCE`, `COEFFICIENTOFVARIATION`, `COEFFIENTOFVARIATION`, `SKEWNESS`, `KURTOSIS`, `SAMPLESIZE`, `DISTRIBUTION` and `EXTERNALPARAMETER`; an `UncertSpan` takes the types of an interval, `RANGE`, `INTERQUARTILERANGE`, `CONFIDENCEINTERVAL` and `CREDIBLEINTERVAL`. `COEFFICIENTOFVARIATION` is written as `coefficientOfVariation`, the spelling of the specification; libsbml before 5.22.0 knew the coefficient of variation only under the misspelling `coeffientOfVariation`, which a document written with it carries, which is read as `COEFFIENTOFVARIATION` and written back as it was read.
+The factory re-exports libSBML’s `DISTRIB_UNCERTTYPE_*` constants. Choose a suffix based on the information you have.
 
-SBML holds the parameters and the spans of an uncertainty in one list, and `uncertParameters` is that list: it takes both kinds and writes them in the order they are given in. `uncertSpans` is the second way of writing the same thing, one list per kind, whose spans are written before `uncertParameters`.
+| Class | Suffixes |
+| --- | --- |
+| `UncertParameter` | `MEAN`, `MEDIAN`, `MODE`, `STANDARDDEVIATION`, `STANDARDERROR`, `VARIANCE`, `COEFFICIENTOFVARIATION`, `SKEWNESS`, `KURTOSIS`, `SAMPLESIZE`, `DISTRIBUTION`, `EXTERNALPARAMETER` |
+| `UncertSpan` | `RANGE`, `INTERQUARTILERANGE`, `CONFIDENCEINTERVAL`, `CREDIBLEINTERVAL` |
 
-An uncert parameter also carries a definition URL, which is how a distribution or a parameter of one from [ProbOnto](https://probonto.org) is referenced:
+For new models, use `COEFFICIENTOFVARIATION`. Versions of libSBML before 5.22.0 used the spelling `COEFFIENTOFVARIATION`. The reader preserves that spelling when you open and save an older model.
+
+Use `uncertParameters` to keep values and intervals in the order you supply. If you pass intervals separately in `uncertSpans`, the writer puts them first.
+
+### Link to a distribution
+
+Set `definitionURL` to identify a distribution or one of its parameters in [ProbOnto](https://probonto.org).
 
 ```python
 UncertParameter(
-    type=libsbml.DISTRIB_UNCERTTYPE_EXTERNALPARAMETER,
+    type=DISTRIB_UNCERTTYPE_EXTERNALPARAMETER,
     value=0.4,
     definitionURL="http://www.probonto.org/ontology#PROB_k0000789",
 )
@@ -68,7 +78,7 @@ An external distribution states its own parameters as `uncertParameters` of the 
 
 ```python
 UncertParameter(
-    type=libsbml.DISTRIB_UNCERTTYPE_DISTRIBUTION,
+    type=DISTRIB_UNCERTTYPE_DISTRIBUTION,
     definitionURL="http://www.sbml.org/sbml/symbols/distrib/normal",
     math="normal(1 mole, 3 mole)",
 )
@@ -78,7 +88,7 @@ An `Uncertainty`, an `UncertParameter` and an `UncertSpan` are elements of the m
 
 ```python
 UncertParameter(
-    type=libsbml.DISTRIB_UNCERTTYPE_MEAN,
+    type=DISTRIB_UNCERTTYPE_MEAN,
     value=5.0,
     sid="p1_mean",
     name="mean of p1",
@@ -119,9 +129,9 @@ The unit of the arguments matters as much as anywhere else, so a value with a un
 | the metadata of an uncertainty, a parameter and a span | preserved |
 | a distribution in a formula, e.g. `normal(0, 1)` | preserved |
 
-SBML lets every element carry an uncertainty, and a few of them have no `uncertainties` in a python model definition: the model itself, a unit definition, a species reference, a key-value pair, and an uncertainty or one of its children. Such an uncertainty is reported while the file is read, where the element is still known, rather than being dropped in silence.
+The Python definition cannot store uncertainties on the model itself, a unit definition, a species reference, a key-value pair or an uncertainty and its children. The parser reports these cases when it reads the file.
 
-The SBML test suite has no distrib case at all, so the round trip of distrib is verified on the files of this repository under `resources/distrib/` and `resources/examples/`. Those were written to show what `sbmlutils` can express, so they test what their authors already believed; a distrib construct which no file of the repository uses is not covered by a measurement.
+The SBML test suite has no distrib cases. Our round-trip tests use the models in `resources/distrib/` and `resources/examples/`. They cover only the constructs those files contain.
 
 ## Examples
 

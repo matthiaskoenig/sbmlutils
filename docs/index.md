@@ -1,105 +1,57 @@
 # sbmlutils
 
-Build, validate and exchange [SBML](https://sbml.org) models in Python. Define a model with `sbmlutils.factory` or read an existing file with `sbmlutils.io`. Both workflows use [libSBML](https://sbml.org/software/libsbml/) to represent the document.
+Build, edit and validate [SBML](https://sbml.org/) models in Python. You can start with a reaction network you’ve sketched out, an SBML file from a colleague or one of the models included with the package.
 
-[Install sbmlutils](installation.md){ .md-button .md-button--primary }
-[Explore examples](examples.md){ .md-button }
-
-## From a model to a result
-
-```mermaid
-flowchart TB
-    A["Python model"] -->|create_model| S[("SBML file")]
-    E["Existing SBML"] -->|read_sbml| D["libSBML document"]
-    D -->|write_sbml| S
-    B["Antimony"] -->|antimony_to_model| A
-    S -->|validate_sbml| V["Validation findings"]
-    S -->|export_ode| O["Code or equations"]
-    S -->|create_report| R["Interactive HTML"]
-    classDef model fill:#ccfbf1,stroke:#0f766e,stroke-width:2px,color:#134e4a
-    classDef output fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e
-    class S model
-    class V,O,R output
-```
-
-| Start with | Follow this guide |
-| --- | --- |
-| A reaction network | [Create a model](creation.md), set [units](units.md) and [validate](validation.md) |
-| An existing file | [Read SBML](io.md), convert [Antimony](io/antimony.md) or open a [COMBINE archive](omex.md) |
-| Model metadata | Add [annotations](annotations.md) and [notes](notes.md) |
-| A specialized model | [Composition](packages/comp.md), [uncertainty](packages/distrib.md), [flux bounds](packages/fbc.md), [groups](packages/groups.md) or [layout](packages/layout.md) |
-| A model to share | Write an [HTML report](reports.md) or [export equations and code](ode.md) |
+[Create a model](creation.md){ .md-button .md-button--primary }
+[Read an SBML file](io.md){ .md-button }
 
 ## Quickstart
 
-This example converts glucose to glucose 6-phosphate. The rate depends on glucose concentration, a maximum rate and a half-saturation constant.
+Install the package in your Python environment. The [installation guide](installation.md) covers supported versions, uv and optional extras.
+
+```bash
+python -m pip install sbmlutils
+```
+
+Open the bundled galactose transport model and print its first reaction.
 
 ```python
 from pathlib import Path
 
-from sbmlutils.factory import (
-    Compartment,
-    Model,
-    ModelUnits,
-    Parameter,
-    Reaction,
-    Species,
-    UnitDefinition,
-    Units,
-    create_model,
-)
+from sbmlutils.factory import create_model
+from sbmlutils.parser import sbml_to_model
+from sbmlutils.resources import EXAMPLES_DIR
 
-
-class U(Units):
-    """Units of the model."""
-
-    min = UnitDefinition("min")
-    mmole = UnitDefinition("mmole")
-    litre = UnitDefinition("l", "liter")
-    mM = UnitDefinition("mM", "mmole/liter")
-    mmole_per_min = UnitDefinition("mmole_per_min", "mmole/min")
-
-
-model = Model(
-    sid="glucose_uptake",
-    name="glucose uptake",
-    units=U,
-    model_units=ModelUnits(
-        time=U.min, substance=U.mmole, extent=U.mmole, volume=U.litre
-    ),
-    compartments=[Compartment("cell", value=1.0, unit=U.litre, name="cell")],
-    species=[
-        Species(
-            "glc", initialConcentration=5.0, compartment="cell", substanceUnit=U.mmole
-        ),
-        Species(
-            "g6p", initialConcentration=0.0, compartment="cell", substanceUnit=U.mmole
-        ),
-    ],
-    parameters=[Parameter("Vmax", 1.0, U.mmole_per_min), Parameter("Km", 0.1, U.mM)],
-    reactions=[
-        Reaction(
-            "GLUT",
-            equation="glc -> g6p",
-            formula=("Vmax * glc / (Km + glc)", U.mmole_per_min),
-            name="glucose transport",
-        )
-    ],
-)
-
-result = create_model(model=model, filepath=Path("glucose_uptake.xml"))
+source = EXAMPLES_DIR / "annotation.xml"
+model = sbml_to_model(source)
+equation = model.reactions[0].equation
+print(equation.to_string())
 ```
 
-Use the written file to generate a report and a Markdown document with the equations.
+You should see `e__gal <=> c__gal`. The double arrow means galactose can move in either direction between the two compartments.
+
+Give the model a name and save a copy in your working directory.
 
 ```python
-from sbmlutils.io import create_report, export_ode
-
-create_report(result.sbml_path, "glucose_uptake.html")
-export_ode(result.sbml_path, "glucose_uptake.md")
+model.name = "Galactose transport"
+output = Path("galactose.xml")
+result = create_model(model, filepath=output)
+report = result.validation
+print(report.backend, report.error_count)
 ```
 
-See [How it works](architecture.md) for the model lifecycle and [References](references.md) for the specifications.
+`create_model` checks the saved file. For this example the last line reads `rust 0`. That means the Rust checks found no errors. See [validation](validation.md) for what they cover and how to request a full libSBML check.
+
+## Where to go next { #from-a-model-to-a-result }
+
+| I want to… | Start here |
+| --- | --- |
+| Define a reaction and its rate law | [Create a model](creation.md) and [choose units](units.md) |
+| Track who built the model and where the data came from | [Annotations and model history](annotations.md) and [notes](notes.md) |
+| Combine models or describe uncertainty | [Composition](packages/comp.md) and [distributions](packages/distrib.md) |
+| Set flux bounds or organize model elements | [Flux constraints](packages/fbc.md), [groups](packages/groups.md) and [layout](packages/layout.md) |
+| Share a model with a colleague | [HTML reports](reports.md), [equations and code](ode.md) and [COMBINE archives](omex.md) |
+| Find a working example or look up a function | [Example models](examples.md) and [API reference](api/index.md) |
 
 ## How to cite
 

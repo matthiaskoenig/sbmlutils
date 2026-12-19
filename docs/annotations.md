@@ -1,8 +1,8 @@
 # Annotations
 
-An element named `glc` means nothing to a machine. MIRIAM annotations attach a qualifier - *what is the relation?* - and a resource - *which database entry?* - to a model element: "this species **is** [CHEBI:17234](https://identifiers.org/CHEBI:17234)".
+A name like `glc` may be clear to you. To tell other tools exactly which molecule you mean, link it to a database entry. A MIRIAM annotation pairs a **qualifier** such as `BQB.IS` with a **resource** such as `chebi/CHEBI:17234` for glucose.
 
-`sbmlutils` uses the annotation data structures of [pymetadata](https://matthiaskoenig.github.io/pymetadata) and offers two ways to apply them: in the model definition, or from a spreadsheet onto an existing model.
+Add a few annotations directly in Python, or use a [spreadsheet](#from-a-spreadsheet) to annotate many elements at once. Both approaches use [pymetadata](https://matthiaskoenig.github.io/pymetadata). To record who created or edited the model, see [model history](#editing-model-history).
 
 ## In the model definition
 
@@ -35,15 +35,13 @@ Species(
 )
 ```
 
-A resource is written as `collection/term` (`chebi/CHEBI:17234`), as an identifiers.org URL, as a `urn:miriam:*` URN or as an arbitrary URL. pymetadata normalizes it to an identifiers.org compact identifier and validates the term against the [identifiers.org](https://identifiers.org) registry.
+You can use a collection and term, an identifiers.org URL, a MIRIAM URN or another URL. For recognized collections, pymetadata checks the term against the [identifiers.org registry](https://identifiers.org).
 
-### Resources which are written as given
+### How resource links are stored { #resources-which-are-written-as-given }
 
-The normalization keeps the collection and the term of a resource and only changes how they are spelled, so `urn:miriam:chebi:CHEBI%3A17234` and `http://identifiers.org/chebi/CHEBI:17234` are both written as `https://identifiers.org/CHEBI:17234`. A collection which is not in the registry cannot be written as a compact identifier and keeps the classic form: `http://identifiers.org/sabiork/1406` is written as `https://identifiers.org/sabiork/1406`.
+The writer normalizes equivalent spellings. For example, `urn:miriam:chebi:CHEBI%3A17234` and `http://identifiers.org/chebi/CHEBI:17234` both become `https://identifiers.org/CHEBI:17234`. An unknown collection keeps the longer form, such as `https://identifiers.org/sabiork/1406`.
 
-What cannot be normalized is a resource which is malformed to begin with. `urn:miriam:chebi` and `chebi/` name a collection and no term, so there is nothing to write a canonical resource from, and `urn:miriam::1406` names a term and no collection.
-
-Such a resource is written exactly as it was given instead. A large model can hold tens of thousands of resources of one collection, so this is reported once per collection when the document is written, with the count and one example:
+If the collection or term is missing, the writer keeps the original text. You’ll get one warning per collection with a count and an example.
 
 ```
 2 annotation resource(s) of the collection 'chebi' are written as given, e.g. 'urn:miriam:chebi': pymetadata parses no term from the resource.
@@ -78,7 +76,7 @@ An `sboTerm` is written both as the `sboTerm` attribute and as an RDF annotation
 
 ## Creators
 
-The people behind a model are recorded on the model:
+Pass a list of `Creator` objects to `Model`. Each entry represents one contributor.
 
 ```python
 from sbmlutils.factory import Creator, Model
@@ -129,12 +127,12 @@ Annotating an existing model, or keeping the annotations of a large model outsid
 | `^glc$` | species | formula | | C6H12O6 | |
 | `^atp$` | species | charge | | -4 | |
 
-- `pattern` is a regular expression matched against the ids of the elements of `sbml_type`, so one row annotates many elements. It is empty for the document.
-- `sbml_type` is `document`, `model`, `unit`, `reaction`, `transporter`, `species`, `compartment`, `parameter`, `rule` or `fbc:geneproduct`.
-- `annotation_type` is `rdf` for a MIRIAM annotation, or `formula` and `charge`, which write the chemical formula and the charge through the fbc species plugin.
-- `name` is a comment for the reader, it is not written into the model.
+- `pattern` selects IDs with a regular expression. Use `^glc$` for an exact match or `^glc` for all IDs starting with `glc`. Leave the pattern empty for the document.
+- `sbml_type` narrows the search to a `document`, `model`, `unit`, `reaction`, `species`, `compartment`, `parameter`, `rule` or `fbc:geneproduct`. Use `reaction` for a transport reaction. For a rule, match the variable it sets.
+- `annotation_type` selects the operation. Use `rdf` for a MIRIAM annotation. Use `formula` or `charge` to set the corresponding FBC species attribute.
+- `name` helps people read the table. The writer leaves it out of the model.
 
-The file is applied to a model with `annotate_sbml`:
+To annotate an existing file, call `annotate_sbml`.
 
 ```python
 from pathlib import Path
@@ -148,7 +146,7 @@ annotate_sbml(
 )
 ```
 
-`create_model` takes the same file directly, so a model is annotated while it is created:
+To apply the same table as you build a new model, pass the file to `create_model`.
 
 ```python
 from sbmlutils.factory import create_model

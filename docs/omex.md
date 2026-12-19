@@ -1,8 +1,8 @@
 # COMBINE archives
 
-A model is rarely the whole story: a study consists of one or more models, the simulation experiments which were run on them, the data and the figures. The [COMBINE archive](https://combinearchive.org/) (OMEX) packages all of it into one file with a `manifest.xml` which says what every entry is.
+When you share a simulation, include the models, experiment descriptions and data in one [COMBINE archive](https://combinearchive.org/) (`.omex`). A `manifest.xml` file lists the contents and their formats.
 
-`sbmlutils` uses [pymetadata](https://matthiaskoenig.github.io/pymetadata/omex/) for archives; it is a dependency, so nothing extra has to be installed.
+The examples use [pymetadata](https://matthiaskoenig.github.io/pymetadata/omex/), which comes with sbmlutils.
 
 ## Creating an archive
 
