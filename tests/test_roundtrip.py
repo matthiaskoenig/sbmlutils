@@ -577,32 +577,9 @@ NONDETERMINISTIC: dict[str, str] = dict.fromkeys(
     "events with the same or no priority trigger at once, their order is random",
 )  # fmt: skip
 
-#: math round trips as an L3 infix string. `libsbml.formulaToL3String` spells
-#: a MathML constant or csymbol by its name (`pi`, `INF`, `NaN`, `time`,
-#: `avogadro`), and `libsbml.parseL3FormulaWithModel` reads that name back as
-#: the element of that id if the model has one, as the constant otherwise.
-_SHADOWED = "an id shadows a MathML constant in the L3 infix math"
-
-#: cases which do not round trip yet, with the reason, see
-#: https://github.com/matthiaskoenig/sbmlutils/issues/469
-KNOWN_FAILURES: dict[str, str] = {
-    "01760": (
-        f"{_SHADOWED}: the local parameter `avogadro` comes back as the "
-        "avogadro csymbol, local parameters are not in scope of the parser"
-    ),
-    "01762": (
-        f"{_SHADOWED}: the avogadro csymbol and the local parameter "
-        "`avogadro` of one formula both come back as the csymbol"
-    ),
-    "01763": (
-        f"{_SHADOWED}: the avogadro csymbol and the parameter `avogadro` of "
-        "one formula both come back as the parameter"
-    ),
-    "01811": f"{_SHADOWED}: `<infinity/>` comes back as the parameter `INF`",
-    "01813": f"{_SHADOWED}: `<notanumber/>` comes back as the parameter `NaN`",
-    "01819": f"{_SHADOWED}: `<pi/>` comes back as the parameter `pi`",
-    "01821": f"{_SHADOWED}: the time csymbol comes back as the parameter `time`",
-}
+#: Remaining expected failures for the sweep and scripts/roundtrip_report.py.
+#: Identifiers that shadow MathML constants now retain their original AST.
+KNOWN_FAILURES: dict[str, str] = {}
 
 
 @pytest.mark.skipif(

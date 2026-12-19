@@ -31,6 +31,7 @@ split along the SBML packages:
 # `docs/api/factory.md` lists it in `members`, which a test keeps complete.
 from pymetadata.core.creator import Creator as Creator
 from math import nan as NaN
+from typing import TYPE_CHECKING as _TYPE_CHECKING
 from sbmlutils.reaction_equation import (
     EquationPart as EquationPart,
     ReactionEquation as ReactionEquation,
@@ -54,8 +55,6 @@ from sbmlutils.factory._core import (
     Value as Value,
 )
 from sbmlutils.factory.units import (
-    ureg as ureg,
-    Q_ as Q_,
     UnitType as UnitType,
     ModelUnits as ModelUnits,
     Unit as Unit,
@@ -201,3 +200,18 @@ __all__ = [
 # imported, so that `typing.get_type_hints` resolves their annotations.
 _core.Uncertainty = Uncertainty
 units.Uncertainty = Uncertainty
+
+if _TYPE_CHECKING:
+    from sbmlutils.factory.units import ureg as ureg, Q_ as Q_
+
+
+def __getattr__(name: str) -> object:
+    """Resolve the Pint exports only when requested."""
+    if name in {"ureg", "Q_"}:
+        return getattr(units, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    """Include the lazy Pint exports in introspection."""
+    return sorted(set(globals()) | {"ureg", "Q_"})

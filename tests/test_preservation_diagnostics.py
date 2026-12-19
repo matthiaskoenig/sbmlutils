@@ -162,8 +162,8 @@ def test_fbc_association_metadata() -> None:
     assert "node_metadata" in (loss.example or "")
 
 
-def test_reserved_math_symbol() -> None:
-    """A MathML identifier which becomes ambiguous in infix is reported."""
+def test_reserved_math_symbol(tmp_path: Path) -> None:
+    """An identifier named pi remains an identifier even though infix is ambiguous."""
     doc = libsbml.SBMLDocument(3, 2)
     model = doc.createModel()
     model.setId("m")
@@ -175,7 +175,10 @@ def test_reserved_math_symbol() -> None:
     name = libsbml.ASTNode(libsbml.AST_NAME)
     name.setName("pi")
     rule.setMath(name)
-    parsed = sbml_to_model(libsbml.writeSBMLToString(doc))
-    assert any(
-        d.code == "ambiguous_math_symbol" for d in parsed.preservation_diagnostics
-    )
+    parsed = sbml_to_model(libsbml.writeSBMLToString(doc), strict_preservation=True)
+    path = tmp_path / "reserved.xml"
+    create_model(parsed, path, validate=False, strict_preservation=True)
+    reloaded = libsbml.readSBMLFromFile(str(path))
+    math = reloaded.getModel().getRule(0).getMath()
+    assert math.getType() == libsbml.AST_NAME
+    assert math.getName() == "pi"

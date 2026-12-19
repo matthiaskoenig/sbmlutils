@@ -15,7 +15,6 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import libsbml
-from pint import UndefinedUnitError, UnitRegistry
 
 from sbmlutils.factory._core import (
     KeyValuePair,
@@ -28,13 +27,25 @@ from sbmlutils.notes import Notes
 from sbmlutils.validation import check
 
 if TYPE_CHECKING:
+    from sbmlutils.factory._pint import Q_ as Q_
+    from sbmlutils.factory._pint import ureg as ureg
     from sbmlutils.factory.distrib import Uncertainty
 
 logger = logging.getLogger(__name__)
 
-ureg = UnitRegistry()
-Q_ = ureg.Quantity
-ureg.define("item = 1 dimensionless")
+
+def __getattr__(name: str) -> object:
+    """Expose the shared Pint registry and quantity class on demand."""
+    if name in {"ureg", "Q_"}:
+        from sbmlutils.factory import _pint
+
+        return getattr(_pint, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    """Include the lazy Pint exports in introspection."""
+    return sorted(set(globals()) | {"ureg", "Q_"})
 
 
 type UnitType = UnitDefinition | str | None
@@ -380,7 +391,10 @@ class UnitDefinition(Sbase):
                 the magnitude has no finite, non-zero root under the exponent
                 of the first unit
         """
-        # parse the string into pint
+        from pint import UndefinedUnitError
+
+        from sbmlutils.factory._pint import Q_, ureg
+
         try:
             quantity = Q_(self.definition)
         except UndefinedUnitError as err:
@@ -670,6 +684,8 @@ def _unit_term_to_string(factor: float, kind: str) -> str:
             factor, named_factor, rel_tol=1e-5, abs_tol=1e-8
         ):
             return name
+
+    from sbmlutils.factory._pint import Q_
 
     term = Q_(factor, kind)
     with contextlib.suppress(KeyError):

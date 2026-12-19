@@ -910,10 +910,10 @@ class Model(Sbase, FrozenClass):
         )
         # the rules and initial assignments check their variables against
         # the ids of the model, which are indexed once for all of them
-        with _ModelSymbols.indexed(model):
-            self._create_lists(
-                model, ["assignments", "rules", "rate_rules", "algebraic_rules"]
-            )
+        rule_lists = ["assignments", "rules", "rate_rules", "algebraic_rules"]
+        if any(getattr(self, attr) for attr in rule_lists):
+            with _ModelSymbols.indexed(model):
+                self._create_lists(model, rule_lists)
         self._create_lists(
             model,
             [
@@ -1772,6 +1772,8 @@ def create_model(
             raise ConstructionError(construction.diagnostics)
 
         write_sbml(doc=doc, filepath=filepath)
+        # Release the native tree before validation reads the file into a new one.
+        del doc
 
     # printed after the scopes reported their findings, which belong to the
     # writing; the validation of the file follows

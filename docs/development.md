@@ -60,7 +60,7 @@ The script is idempotent: it updates the rulesets which exist and creates the mi
 
 CI tests Python 3.12 through 3.15 on Linux and Python 3.14 on Windows and macOS. The `lowest` tox environment also tests Python 3.12 on Linux with the lowest compatible direct dependencies.
 
-Run `python scripts/performance_report.py --size 10000` from an installed checkout to measure imports, model parsing, full and fast validation, and HTML report creation in fresh processes. On Unix, peak RSS includes native allocations. Compare runs on the same machine with the same dependencies.
+Run `python scripts/performance_report.py --size 10000` from an installed checkout to measure imports, model parsing, full and fast validation, and HTML report creation in fresh processes. On Unix, peak RSS includes native allocations. Compare runs on the same machine with the same dependencies. See [Profiling and the Rust core](performance.md) for native libSBML measurements and the proposed Rust integration.
 
 Development needs [uv](https://docs.astral.sh/uv/) and a checkout of the repository:
 
