@@ -277,6 +277,10 @@ class ValidationOptions:
     * `rust_packages`: Allow the Rust package checks in supported namespaces.
     External or unresolved compositions still use the reference reader.
 
+    * `specification_checks`: Include additional Level 3 rules, including
+    checks that the reference implementation skips. Use `specification()`
+    to enable the supported package checks as well.
+
     * `general_consistency`: Check SBML language constructs (2xxxx).
     * `identifier_consistency`: Check identifiers and references (103xx).
     * `units_consistency`: Check units of quantities and formulas (105xx).
@@ -319,6 +323,7 @@ class ValidationOptions:
     comp_flat_model: bool = True
     backend: Literal["auto", "libsbml", "rust"] = "rust"
     rust_packages: bool = False
+    specification_checks: bool = False
 
     def for_final_output(self) -> ValidationOptions:
         """Require reference validation for a strict factory write."""
@@ -371,11 +376,23 @@ class ValidationOptions:
             "modeling_practice",
             "comp_flat_model",
         )
-        return {key: False for key in checks if not getattr(self, key)}
+        settings = {key: False for key in checks if not getattr(self, key)}
+        if self.specification_checks:
+            settings["specification"] = True
+        return settings
+
+    @classmethod
+    def specification(cls, *, log_errors: bool = True) -> ValidationOptions:
+        """Check additional Level 3 specification rules and supported packages.
+
+        Inspect the backend and report for unsupported or skipped checks.
+        This profile can report findings beyond libSBML's consistency passes.
+        """
+        return cls(log_errors=log_errors, rust_packages=True, specification_checks=True)
 
     @classmethod
     def full(cls, *, log_errors: bool = True) -> ValidationOptions:
-        """Enable every Rust check, including strict dimensional analysis.
+        """Enable all reference consistency categories, including strict units.
 
         This also opts in to supported packages. Inspect the report for scope.
         Use backend="libsbml" for independent reference validation.

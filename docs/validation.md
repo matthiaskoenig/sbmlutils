@@ -15,6 +15,7 @@ if result.rust_report is not None:
     print(result.rust_report["skipped"])
 
 full = validate_sbml("model.xml", ValidationOptions.full())
+spec = validate_sbml("model.xml", ValidationOptions.specification())
 fast = validate_sbml("model.xml", ValidationOptions.fast())
 reference = validate_sbml("model.xml", ValidationOptions(backend="libsbml"))
 ```
@@ -49,6 +50,8 @@ For algebraic rules the validator builds a bipartite graph of equations and vari
 
 An empty list cannot certify validity. Complete XML and package schemas, general MathML type inference, external model digests and unrestricted unit conversion remain outside the profile. Extreme unit scales and secondary diagnostics on malformed input can differ from libSBML. See the [differential checks](performance.md#rust-validation-against-libsbml).
 
+The specification profile is tested against 4,358 Level 3 validator fixtures from libSBML 5.22.0. The comparison checks the rule targeted by each fixture. One positive fixture omits required species feature values, which the Rust profile flags under [Multi rule 21407](https://sbml.org/specifications/sbml-level-3/version-1/multi/sbml-multi-version-1-release-2.pdf#page=69). These checks do not establish full specification coverage.
+
 ### Hierarchical models
 
 The Rust checker indexes each internal model definition independently. It checks submodel cycles, nested references, ports, replacements and deletions, then validates the flattened model. The `sources` argument maps source names to XML strings or trusted paths. Only paths you pass directly are read. An XML reference never triggers a network request or a file read. Supply nested names relative to the main document after resolving each reference against the directory containing it.
@@ -57,9 +60,12 @@ The Rust checker indexes each internal model definition independently. It checks
 from pathlib import Path
 
 from sbmlutils.native import validate_sbml_rust
+from sbmlutils.validation import ValidationOptions
 
 report = validate_sbml_rust(
-    Path("main.xml"), sources={"parts/liver.xml": Path("parts/liver.xml")}
+    Path("main.xml"),
+    sources={"parts/liver.xml": Path("parts/liver.xml")},
+    validation_options=ValidationOptions.specification(),
 )
 hierarchy = report.get("hierarchy")
 if hierarchy:
@@ -78,7 +84,11 @@ Source findings include definition diagnostics and structural problems introduce
 
 ## Consistency checks
 
-`ValidationOptions.full()` enables all implemented Rust passes and opts into native checks for comp v1, FBC v1 through v3 and distrib v1. The default uses the same checks for plain Core documents and sends package models to libSBML. Both presets keep the partial coverage marker on native results. The full preset describes the selected passes. It does not certify complete specification coverage.
+The default uses Rust for supported Core documents and sends package models to libSBML. `ValidationOptions.full()` selects all reference consistency categories and opts into native package checks. On a wheel exposing `VALIDATION_SPECIFICATION`, `ValidationOptions.specification()` also enables additional Level 3 rules. The latter reports `sbml-specification/1` in `result.rust_report["profile"]`. The two profiles can disagree when libSBML omits a check or stops after an earlier error.
+
+The new engine recognizes comp, distrib, FBC, Groups, Layout, Multi, Qual, Render, Spatial and Extended Math. FBC supports versions 1 to 3 and the other packages support version 1. Supported namespaces depend on the installed wheel. The checks include qualitative transition references, membership cycles, species features, glyph and style references, spatial geometry, sampled array lengths and triangle connectivity. Coverage varies by package.
+
+Older wheels without the specification profile trigger the libSBML fallback in `validate_sbml`. Inspect `result.backend` before relying on native checks. Use `validate_sbml_rust` to require Rust and receive a `ValueError` when the selected profile is unavailable. Levels 1 and 2 still require the reference backend.
 
 `ValidationOptions.fast()` skips dimensional analysis. Unit identifiers and MathML references remain checked. Customize either preset with `dataclasses.replace` or construct the options directly.
 
@@ -88,6 +98,7 @@ from sbmlutils.validation import ValidationOptions
 options = ValidationOptions(
     backend="rust",
     rust_packages=True,  # opt into supported package checks
+    specification_checks=True,  # include additional Level 3 rules
     general_consistency=True,  # the SBML language constructs
     identifier_consistency=True,  # the identifiers used in the model
     units_consistency=True,  # the units of every quantity and formula

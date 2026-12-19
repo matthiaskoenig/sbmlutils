@@ -45,6 +45,10 @@ def _full(xml: str) -> ValidationResult:
     return _validate(xml, ValidationOptions.full())
 
 
+def _specification(xml: str) -> ValidationResult:
+    return _validate(xml, ValidationOptions.specification())
+
+
 def _fast(xml: str) -> ValidationResult:
     return _validate(xml, ValidationOptions.fast())
 
@@ -58,6 +62,8 @@ def _benchmark(model: Path, repeat: int) -> None:
         ("API fast", _fast),
         ("libSBML full", _reference),
     ]
+    if getattr(_core(), "VALIDATION_SPECIFICATION", False):
+        calls.insert(-1, ("API spec", _specification))
     engines: dict[str, str] = {}
     times: dict[str, list[float]] = {label: [] for label, _ in calls}
     baseline: dict[str, Findings] = {}

@@ -137,7 +137,7 @@ class FlatteningFailure(TypedDict):
 class RustValidationReport(TypedDict):
     """A partial screening report. An empty list cannot certify validity."""
 
-    profile: Literal["sbml-core/1"]
+    profile: Literal["sbml-core/1", "sbml-specification/1"]
     complete: Literal[False]
     findings: list[RustFinding]
     skipped: list[str]
@@ -156,6 +156,7 @@ def validate_sbml_rust(
     Map source names to XML strings or trusted paths. Nested names are relative
     to the referring document. XML references never trigger file or URL access.
 
+    Use ValidationOptions.specification() for additional Level 3 checks.
     For full reference checks use validate_sbml with backend="libsbml".
     Malformed XML and unsupported inputs raise ValueError.
     The Rust implementation is shared by the simulation and utilities wheels.

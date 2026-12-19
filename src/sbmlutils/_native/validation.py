@@ -99,6 +99,11 @@ def validate_xml(
 ) -> RustValidationReport:
     """Call the shared engine and verify the report contract at the boundary."""
     settings = options._rust_options() if options else {}
+    profile = "sbml-core/1"
+    if settings.get("specification"):
+        if not getattr(core, "VALIDATION_SPECIFICATION", False):
+            raise ValueError("This Rust wheel lacks the specification profile")
+        profile = "sbml-specification/1"
     if settings:
         if not getattr(core, "VALIDATION_OPTIONS", False):
             raise ValueError("This Rust wheel does not support validation options")
@@ -111,7 +116,7 @@ def validate_xml(
             if sources is None
             else core.validate(xml, sources=sources)
         )
-    if report.get("profile") != "sbml-core/1" or report.get("complete") is not False:
+    if report.get("profile") != profile or report.get("complete") is not False:
         raise ValueError("Unexpected Rust validation contract")
     return report
 

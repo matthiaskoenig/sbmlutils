@@ -764,3 +764,42 @@ def test_old_provider_preserves_custom_options(monkeypatch: pytest.MonkeyPatch) 
     assert result.is_perfect()
     with pytest.raises(ValueError, match="does not support validation options"):
         validate_sbml_rust(xml, validation_options=options)
+
+
+@pytest.mark.skipif(
+    not getattr(core, "VALIDATION_SPECIFICATION", False),
+    reason="requires a wheel with Level 3 specification checks",
+)
+def test_specification_profile() -> None:
+    """Check explicit opt-in, package dispatch and a required Groups attribute."""
+    options = ValidationOptions.specification(log_errors=False)
+    xml = _model('<g:listOfGroups><g:group g:id="g1"/></g:listOfGroups>').replace(
+        "<sbml ",
+        '<sbml xmlns:g="http://www.sbml.org/sbml/level3/version1/groups/version1" '
+        'g:required="false" ',
+    )
+    with quiet():
+        result = validate_sbml(xml, options)
+        reference = validate_sbml(xml, replace(options, backend="libsbml"))
+    assert result.backend == "rust"
+    assert result.rust_report is not None
+    assert result.rust_report["profile"] == "sbml-specification/1"
+    assert not result.complete
+    assert (
+        {e.error_id for e in result.errors}
+        == {e.error_id for e in reference.errors}
+        == {4020303}
+    )
+    assert validate_sbml_rust(xml)["profile"] == "sbml-core/1"
+
+
+def test_specification_requires_capable_binding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The direct API must never silently drop the additional checks."""
+    monkeypatch.setattr(core, "VALIDATION_SPECIFICATION", False, raising=False)
+    options = ValidationOptions.specification()
+    with pytest.raises(ValueError, match="specification profile"):
+        validate_sbml_rust(_model(""), validation_options=options)
+    with quiet():
+        assert validate_sbml(_model(""), options).backend == "libsbml"
