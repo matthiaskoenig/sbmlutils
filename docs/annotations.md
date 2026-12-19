@@ -115,7 +115,7 @@ create_model(model, Path("edited.xml"), sbml_version=2)
 
 For a new model with creators, leaving both `created` and `modified` at `None` supplies the current UTC time for both fields at write time. Pass `modified=[]` to omit modification dates. Dates require at least one creator. The reference writer and the Rust writer share these defaults.
 
-The development wheel writes vCard 3 for Level 3 Version 1 and vCard 4 for Version 2. A single annotation can contain model history, model and biological qualifiers, FBC key-value pairs and custom XML. The native reader retains unrecognized XML, including nested qualifiers and descriptions of other subjects. Edit flat qualifiers through `annotations`. Keep the original XML when you need to change a nested graph or references to a renamed metaid. Unsupported creator forms and histories on other elements can trigger preservation findings.
+The Rust engine writes vCard 3 for Level 3 Version 1 and vCard 4 for Version 2. A single annotation can contain model history, model and biological qualifiers, FBC key-value pairs and custom XML. The native reader retains unrecognized XML, including nested qualifiers and descriptions of other subjects. Edit flat qualifiers through `annotations`. Keep the original XML when you need to change a nested graph or references to a renamed metaid. Unsupported creator forms and histories on other elements can trigger preservation findings.
 
 ## From a spreadsheet
 
@@ -158,7 +158,7 @@ create_model(
 )
 ```
 
-With the development wheel, `create_model` applies supported table entries to the native definition before validation. Patterns can select models, units, compartments, species, reactions and parameters. Formula and charge entries require FBC species. The input model stays unchanged. Document, rule and gene product targets use the reference annotator, as do calls returning a mutable libSBML document.
+With Rust, `create_model` applies supported table entries to the native definition before validation. Patterns can select models, units, compartments, species, reactions and parameters. Formula and charge entries require FBC species. The input model stays unchanged. Document, rule and gene product targets use the reference annotator, as do calls returning a mutable libSBML document.
 
 ## Validating annotations
 

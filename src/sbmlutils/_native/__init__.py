@@ -39,7 +39,7 @@ def _core() -> ModuleType:
             and hasattr(core, "decode_document")
         ):
             return core
-    raise ImportError("Install sbmlsim-core>=0.97.0 or sbmlutils-core>=0.2.0")
+    raise ImportError("Install sbmlsim-core>=0.98.0 or sbmlutils-core>=0.3.0")
 
 
 @cache

@@ -1,8 +1,8 @@
 # What still needs Python
 
-The [0.2.0 release](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.2.0) extends the portable `sbmlutils/1` interface with a package-aware decoder and expression parsers. See [installation](performance.md#installation) for the shared bindings included with sbmlsim-core and the standalone wheel.
+The [0.3.0 release](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.3.0) extends the portable `sbmlutils/1` interface with structured model history, annotation editing and configurable validation. See [installation](performance.md#installation) for the shared bindings included with sbmlsim-core and the standalone wheel.
 
-The sections below describe the development build. Install a matching local wheel following the [build instructions](performance.md#building-locally) to try the new operations. Existing released providers retain compatible fallbacks for automatic factory operations.
+The standard sbmlutils 0.27.0 installation includes these operations through sbmlsim-core 0.98.0. See the [build instructions](performance.md#building-locally) to test a local wheel.
 
 ## Choosing an API
 
@@ -54,4 +54,4 @@ The portable wheel uses `decode_document` and `build` directly. Its original `de
 
 With the 0.2 wheel installed, run `pytest -q -x --tb=short tests/test_native_documents.py`. The structural sweep compares libSBML's view of each source and rebuilt document as well as both portable definitions. All 157 Level 3 Version 2 package cases and 101 project fixtures passed. This checks the [package attributes covered by the structural comparison](io.md#the-packages). It does not certify complete schema support or byte-for-byte reconstruction.
 
-With the development wheel, `test_level_three_definitions` checks identical portable trees after decoding, rebuilding and decoding each of 3,303 Level 3 semantic documents. `test_level_three_factory_coverage` also exercises all 3,303 through the mutable factory adapters and checks for fallback. The factory can normalize the output, including FBC version conversion. The structural and simulation tests check the results independently.
+With the Rust engine, `test_level_three_definitions` checks identical portable trees after decoding, rebuilding and decoding each of 3,303 Level 3 semantic documents. `test_level_three_factory_coverage` also exercises all 3,303 through the mutable factory adapters and checks for fallback. The factory can normalize the output, including FBC version conversion. The structural and simulation tests check the results independently.

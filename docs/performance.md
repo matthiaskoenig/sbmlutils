@@ -46,7 +46,7 @@ Compare ordered error IDs, severity, package, location and messages across build
 
 ## Using the Rust backend
 
-See [What still needs Python](rust-coverage.md) for the capabilities and limits of [sbmlutils-core 0.2.0](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.2.0).
+See [What still needs Python](rust-coverage.md) for the capabilities and limits of [sbmlutils-core 0.3.0](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.3.0).
 
 The implementation for [issue 529](https://github.com/matthiaskoenig/sbmlutils/issues/529) has three layers. The `sbmlsim-utils` crate in sbmlsim-core owns Core authoring, decoding, definition merging, document inspection, batch editing and partial validation. The sbmlutils-core workspace provides the Rust facade, Python wheel, CLI and JavaScript/WebAssembly module. The sbmlutils package keeps the mutable Python definitions, formula handling, preservation diagnostics, package support, file I/O and libSBML validation.
 
@@ -58,11 +58,11 @@ Install the high-level Python API and the Rust engine together.
 python -m pip install sbmlutils
 ```
 
-Starting with sbmlutils 0.26.0, pip installs the authoring engine through the existing sbmlsim-core dependency (0.97.0 or later). Its wheels include `sbmlsim_core.sbml` on Linux, macOS and Windows. No Rust compiler or separate GitHub download is needed. To install a local checkout use `python -m pip install .`.
+For sbmlutils 0.27.0, pip installs the authoring engine through sbmlsim-core 0.98.0 or later. Its wheels include `sbmlsim_core.sbml` on Linux, macOS and Windows. No Rust compiler or separate GitHub download is needed. To install a local checkout use `python -m pip install .`.
 
 ### Building locally
 
-For development use `uv sync --locked --extra dev`. If you install a standalone sbmlutils-core 0.2.0 wheel as well, the high-level API prefers it. Use `use_python()` to exercise the Python fallback.
+For development use `uv sync --locked --extra dev`. If you install a standalone sbmlutils-core 0.3.0 wheel as well, the high-level API prefers it. Use `use_python()` to exercise the Python fallback.
 
 To build the small wheel, run the following from the sbmlutils checkout with the matching sbmlsim-core sources alongside it. The portable workspace uses the shared Rust crates from that same checkout. No solver submodules are required.
 
@@ -112,11 +112,11 @@ xml = edit_sbml(
 )
 ```
 
-With a compatible provider, `sbml_to_model` and `create_model` use Rust by default for supported Level 3 Core models, including new definitions. The factory still provides mutable Python objects, grouped authoring hints, model unit recommendations and warnings for variables that never change. The Rust writer resolves new Level 3 formulas in model and reaction scope. With a matching development wheel, parsed formulas retain their original MathML and Rust provides the editable text. A libSBML syntax tree is constructed on demand for a compatibility write.
+With a compatible provider, `sbml_to_model` and `create_model` use Rust by default for supported Level 3 Core models, including new definitions. The factory still provides mutable Python objects, grouped authoring hints, model unit recommendations and warnings for variables that never change. The Rust writer resolves new Level 3 formulas in model and reaction scope. Parsed formulas retain their original MathML and Rust provides the editable text. A libSBML syntax tree is constructed on demand for a compatibility write.
 
 Reaction equations and common unit expressions use Rust, with Python and Pint handling unsupported inputs. Use `with use_rust() as backend:` to require a provider and inspect per-context counts and fallback reasons. Use `with sbmlutils.native.use_python():` to disable automatic dispatch in the current context. Explicit native operations such as `edit_sbml` always require Rust.
 
-The development wheel supports editable [model history and annotations](annotations.md#editing-model-history), comp, FBC, distrib, factory-authored layouts and scoped local parameter promotion. Supported strict Core writes check construction diagnostics before opening the destination. Unsupported package geometry, complex strict construction and models requiring algebraic authoring hints use the reference path. Document-level notes still produce a preservation warning. [Validation](validation.md#rust-validation) uses Rust for eligible inputs. Pass `ValidationOptions(backend="libsbml")` for reference checks.
+The Rust engine supports editable [model history and annotations](annotations.md#editing-model-history), comp, FBC, distrib, factory-authored layouts and scoped local parameter promotion. Supported strict Core writes check construction diagnostics before opening the destination. Unsupported package geometry, complex strict construction and models requiring algebraic authoring hints use the reference path. Document-level notes still produce a preservation warning. [Validation](validation.md#rust-validation) uses Rust for eligible inputs. Pass `ValidationOptions(backend="libsbml")` for reference checks.
 
 For a small change, `edit_sbml` applies all edits together and returns XML without overwriting the source. It can change parameter values, add global parameters, change compartment sizes, set species initial quantities, and change names or units. Setting units does not convert values. Unrelated XML, including package content, remains in place. The function checks supported Core edits with Rust and disables external model resolution. Use the regular file workflow for relative references. `inspect_sbml` returns a projection for querying. Do not rebuild a document from it.
 

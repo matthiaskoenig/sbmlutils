@@ -97,7 +97,7 @@ This is how an existing model is brought into a python definition which can be e
 
 With the [standard installation](performance.md#installation), `sbml_to_model` and `create_model` use Rust automatically for supported Core models, including newly authored definitions. The factory keeps its authoring hints. See [backend selection](performance.md#python-api) for `use_rust()` and `use_python()`. For a small set of changes, `sbmlutils.native.edit_sbml` applies a batch directly to XML and uses [Rust validation](validation.md#rust-validation) on supported Core documents.
 
-With the 0.2.0 build, [decode_document and build_document](rust-coverage.md#editing-a-package-document) expose native package definitions without converting through factory classes.
+The functions [decode_document and build_document](rust-coverage.md#editing-a-package-document) expose native package definitions without converting through factory classes.
 
 ## Round tripping
 
@@ -162,7 +162,7 @@ The SBML test suite has no distrib case at all, so distrib is verified only on t
 ### What is not preserved
 
 - **Edited math is parsed as text.** Parsed formulas behave like strings and retain the original MathML or an owned libSBML syntax tree. Writing an unchanged formula preserves the distinction between an identifier named `pi` and the constant `<pi/>`. Replacing a formula with plain text, including the result of `str(formula)`, parses it again in the target model. Infix text alone can be ambiguous for `pi`, `INF`, `NaN`, `time` and `avogadro`.
-- **Package coverage.** The mutable factory omits Groups, Render, Qual, Multi, Spatial and Arrays. The development wheel reads factory-authored Layout geometry, generated labels and reaction curves. Unsupported diagrams use the reference parser and can produce a preservation finding. The [portable document API](rust-coverage.md) supports additional package trees.
+- **Package coverage.** The mutable factory omits Groups, Render, Qual, Multi, Spatial and Arrays. The Rust engine reads factory-authored Layout geometry, generated labels and reaction curves. Unsupported diagrams use the reference parser and can produce a preservation finding. The [portable document API](rust-coverage.md) supports additional package trees.
 - **An external model definition is a reference and stays one.** Its `source`, `modelRef` and `md5` come back unchanged and the file is never opened, so a hierarchical model has to be written next to the files it references, see [Model composition](comp.md#what-round-trips).
 - **Annotation URIs are canonicalized.** The annotations are written through pymetadata, which writes a resource in its canonical form: `urn:miriam:pubmed:10659856` becomes `https://identifiers.org/pubmed:10659856`. This is intentional, and idempotent: round tripping the result again writes the same document. A collection which is not in the identifiers.org registry keeps the classic form, `http://identifiers.org/sabiork/1406` becomes `https://identifiers.org/sabiork/1406`. A malformed resource, which has no canonical form, is written exactly as it was read instead, and reported once for its collection, see [Annotations](annotations.md#resources-which-are-written-as-given).
 - **Rules are grouped by kind.** A model keeps its assignment rules, rate rules and algebraic rules in a list each, so the round trip writes them in that order rather than in the order of the file. The order of the rules has no meaning in SBML.
