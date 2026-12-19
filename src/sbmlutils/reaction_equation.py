@@ -87,6 +87,11 @@ class EquationPart:
     notes: str | None = field(default=None, repr=False)
     keyValuePairs: list[Any] | None = field(default=None, repr=False)
 
+    @property
+    def _annotation_extra(self) -> str | None:
+        """Pass opaque XML through the species-reference adapter."""
+        return getattr(self.annotations, "extra", None)
+
 
 REVERSIBILITY_PATTERN: Final = r"<[-=]>"
 IRREVERSIBILITY_PATTERN: Final = r"[-=]>"

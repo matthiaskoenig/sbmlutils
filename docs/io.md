@@ -161,14 +161,14 @@ The SBML test suite has no distrib case at all, so distrib is verified only on t
 
 ### What is not preserved
 
-- **Edited math is parsed as text.** Parsed formulas behave like strings and retain an owned copy of their libSBML syntax tree. Writing an unchanged formula preserves the distinction between an identifier named `pi` and the constant `<pi/>`. Replacing a formula with plain text, including the result of `str(formula)`, asks libSBML to parse it in the target model. Infix text alone can be ambiguous for `pi`, `INF`, `NaN`, `time` and `avogadro`.
-- **The packages which are not modelled:** `groups`, `layout`, `render`, `qual`, `multi`, `spatial` and `arrays`. `sbml_to_model` declares the packages it reads, so neither the content of such a package nor its declaration survives a round trip.
+- **Edited math is parsed as text.** Parsed formulas behave like strings and retain the original MathML or an owned libSBML syntax tree. Writing an unchanged formula preserves the distinction between an identifier named `pi` and the constant `<pi/>`. Replacing a formula with plain text, including the result of `str(formula)`, parses it again in the target model. Infix text alone can be ambiguous for `pi`, `INF`, `NaN`, `time` and `avogadro`.
+- **Package coverage.** The mutable factory omits Groups, Render, Qual, Multi, Spatial and Arrays. The development wheel reads factory-authored Layout geometry, generated labels and reaction curves. Unsupported diagrams use the reference parser and can produce a preservation finding. The [portable document API](rust-coverage.md) supports additional package trees.
 - **An external model definition is a reference and stays one.** Its `source`, `modelRef` and `md5` come back unchanged and the file is never opened, so a hierarchical model has to be written next to the files it references, see [Model composition](comp.md#what-round-trips).
 - **Annotation URIs are canonicalized.** The annotations are written through pymetadata, which writes a resource in its canonical form: `urn:miriam:pubmed:10659856` becomes `https://identifiers.org/pubmed:10659856`. This is intentional, and idempotent: round tripping the result again writes the same document. A collection which is not in the identifiers.org registry keeps the classic form, `http://identifiers.org/sabiork/1406` becomes `https://identifiers.org/sabiork/1406`. A malformed resource, which has no canonical form, is written exactly as it was read instead, and reported once for its collection, see [Annotations](annotations.md#resources-which-are-written-as-given).
 - **Rules are grouped by kind.** A model keeps its assignment rules, rate rules and algebraic rules in a list each, so the round trip writes them in that order rather than in the order of the file. The order of the rules has no meaning in SBML.
 - **Notes are wrapped into a body.** Notes which are a sequence of elements such as `<p>` are written inside a `<body>`, an equivalent form. Notes which are a `<body>` or a complete XHTML document rooted at `<html>` are kept as they are.
 - **Inherited species units are made explicit.** A species without `substanceUnits` is written with the `substanceUnits` of the model, which it inherits anyway.
-- **Model history** generates a `model_history` finding. The parser does not transfer creators or timestamps to the model definition.
+- **Model history.** Structured creators and dates survive on models and model definitions. Unstructured creator names and histories on other elements can produce a `model_history` finding. See [editing model history](annotations.md#editing-model-history).
 - **FBC associations** use infix strings. The parser reports metadata on individual association nodes that cannot be expressed in the string. If a source objective lacks its required `fbc:type`, the parser reports `defaulted_objective_type` and uses `maximize`.
 - **Composition references** can be ambiguous when a metaid matches another element's id. The parser reports replacements it cannot identify unambiguously. It also reports a `substanceConversionFactor` on a submodel, which comp version 1 does not define.
 
@@ -238,10 +238,4 @@ writing output, preserving an existing destination. In permissive mode, inspect
 `preservation_diagnostics` for grouped codes, messages, counts, and examples.
 `PreservationError.diagnostics` contains the same immutable findings.
 
-Known losses include history, groups/layout and other unsupported package
-content, document-level metadata, custom non-RDF annotations, dropped
-uncertainties/replacements, FBC association metadata and secondary variables. An empty unsupported package declaration
-alone does not report a content loss. This check covers known parser omissions;
-it does not prove structural equivalence or detect XML discarded by libSBML or
-arbitrary RDF outside the parsed CVTerms. Strict construction (`strict=True`)
-and final SBML validation (`raise_on_error=True`) remain separate options.
+Known losses include unsupported package content, document notes, dropped uncertainties and replacements, FBC association metadata and secondary variables. The native path retains document metaids, SBO terms and application annotations. The reference parser can report additional document and custom XML losses. An empty unsupported package declaration alone does not report a content loss. This check covers known parser omissions and cannot establish structural equivalence. Strict construction (`strict=True`) and final SBML validation (`raise_on_error=True`) remain separate options.

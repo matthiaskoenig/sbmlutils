@@ -116,7 +116,7 @@ With a compatible provider, `sbml_to_model` and `create_model` use Rust by defau
 
 Reaction equations and common unit expressions use Rust, with Python and Pint handling unsupported inputs. Use `with use_rust() as backend:` to require a provider and inspect per-context counts and fallback reasons. Use `with sbmlutils.native.use_python():` to disable automatic dispatch in the current context. Explicit native operations such as `edit_sbml` always require Rust.
 
-The development wheel also supports eligible comp, FBC and distrib objects, simple RDF annotations and scoped local parameter promotion. Strict construction, complex annotations, new models with algebraic rules requiring authoring hints and unsupported content use the full parser or writer. Document-level notes still produce a preservation warning and strict preservation still rejects them. [Validation](validation.md#rust-validation) uses Rust for eligible inputs. Pass `ValidationOptions(backend="libsbml")` to request the reference checks.
+The development wheel supports editable [model history and annotations](annotations.md#editing-model-history), comp, FBC, distrib, factory-authored layouts and scoped local parameter promotion. Supported strict Core writes check construction diagnostics before opening the destination. Unsupported package geometry, complex strict construction and models requiring algebraic authoring hints use the reference path. Document-level notes still produce a preservation warning. [Validation](validation.md#rust-validation) uses Rust for eligible inputs. Pass `ValidationOptions(backend="libsbml")` for reference checks.
 
 For a small change, `edit_sbml` applies all edits together and returns XML without overwriting the source. It can change parameter values, add global parameters, change compartment sizes, set species initial quantities, and change names or units. Setting units does not convert values. Unrelated XML, including package content, remains in place. The function checks supported Core edits with Rust and disables external model resolution. Use the regular file workflow for relative references. `inspect_sbml` returns a projection for querying. Do not rebuild a document from it.
 
@@ -130,6 +130,10 @@ python scripts/profile_rust.py --validate
 ```
 
 The semantic workers record native reads, writes and fallback reasons in each case directory's `backend.json`. The benchmark warms both paths, then alternates their order for five repetitions. It starts with the same in-memory Galactose XML and changes two parameter values. Factory totals include writing a file. The separate batch edit returns a string without constructing a mutable Python model. The optional validation run includes full libSBML checks in the write or edit time.
+
+### Annotated models
+
+On Linux x86-64 with Python 3.14.10 and libSBML 5.22.0, a model with 1,000 parameters, one biological qualifier per parameter and one creator with a fixed creation date took 32.71 ms to read with `sbml_to_model` and serialize with `Model.get_sbml()` using the development wheel. The reference path took 81.82 ms (2.50x speedup). These are warm medians over five alternating runs in memory without validation. Use `Document.create_sbml()` when you need a mutable libSBML document.
 
 ### Galactose measurements with the development wheel
 

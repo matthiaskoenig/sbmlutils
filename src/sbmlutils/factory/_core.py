@@ -779,6 +779,14 @@ type AnnotationsType = Sequence[AnnotationType]
 type OptionalAnnotationsType = Sequence[AnnotationType] | None
 
 
+class _ParsedAnnotations(list[AnnotationType]):
+    """Carry unrecognized XML through the existing factory constructors."""
+
+    def __init__(self, extra: str) -> None:
+        super().__init__()
+        self.extra = extra
+
+
 def set_notes(
     sbase: libsbml.SBase, notes: str, format: NotesFormat = NotesFormat.MARKDOWN
 ) -> None:
@@ -967,6 +975,9 @@ class Sbase:
         self.port = port
         self.uncertainties = uncertainties
         self.replacedBy = replacedBy
+        self._annotation_extra = (
+            annotations.extra if isinstance(annotations, _ParsedAnnotations) else None
+        )
         self.annotations: list[AnnotationType] = (
             list(annotations) if annotations else []
         )
@@ -1176,6 +1187,11 @@ class Sbase:
         if self.notes is not None and self.notes.strip():
             # notes are normalized to xhtml by `Sbase._process_notes`
             set_notes(sbase, self.notes, format=NotesFormat.HTML)
+
+        # Retain application-specific XML when a parsed model needs a
+        # compatibility write. libSBML merges the managed RDF fields below.
+        if getattr(self, "_annotation_extra", None):
+            check(sbase.setAnnotation(self._annotation_extra), "set annotation XML")
 
         # annotation handling
         processed_annotations: list[Annotation] = []

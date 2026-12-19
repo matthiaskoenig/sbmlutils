@@ -283,6 +283,17 @@ class Writer:
 
     def _model_lists(self, children: list[Row]) -> None:
         model = self.model
+        if model.layouts:
+            from .layout import write_layout
+
+            _list(
+                children,
+                "layout:listOfLayouts",
+                [
+                    write_layout(layout, self.version, self._named)
+                    for layout in model.layouts
+                ],
+            )
         _list(
             children,
             "comp:listOfPorts",

@@ -7,7 +7,7 @@ import libsbml
 
 from sbmlutils import factory as f
 from sbmlutils._native import Session, current_core, packages
-from sbmlutils._native.metadata import read_terms
+from sbmlutils._native.metadata import read_metadata
 from sbmlutils.factory._core import _ParsedFormula
 from sbmlutils.native import _xml
 from sbmlutils.parser import _record_document_metadata
@@ -25,8 +25,9 @@ def _notes(row: dict[str, Any]) -> str | None:
     return ext["notes"]
 
 
-def _metadata(row: dict[str, Any], *, uncertainties: bool = True) -> dict[str, Any]:
-    pairs = packages.read_pairs(row)
+def _metadata(
+    row: dict[str, Any], *, uncertainties: bool = True, model: bool = False
+) -> dict[str, Any]:
     if row.get("extensions", {}).keys() - {
         "notes",
         "attributes",
@@ -41,8 +42,7 @@ def _metadata(row: dict[str, Any], *, uncertainties: bool = True) -> dict[str, A
         "metaId": row.get("meta_id"),
         "sboTerm": f"SBO:{sbo:07d}" if sbo is not None else None,
         "notes": _notes(row),
-        "annotations": read_terms(row),
-        "keyValuePairs": pairs,
+        **read_metadata(row, model=model),
         **({"uncertainties": []} if uncertainties else {}),
     }
 
@@ -151,7 +151,7 @@ def _number(value: float | str | None) -> float | None:
 
 def _model(data: dict[str, Any]) -> f.Model:
     model = f.Model(
-        **_metadata(data, uncertainties=False),
+        **_metadata(data, uncertainties=False, model=True),
         conversionFactor=data.get("conversion_factor"),
         model_units=f.ModelUnits(
             **{
@@ -258,16 +258,34 @@ def try_read(
                 raise ValueError("local parameter promotion")
             xml = session.core.promote_local_variables(xml)
         data = session.core.decode_document(xml)
-        if "id" not in data or (strict_preservation and data.get("packages")):
+        upgrade_fbc = data.get("packages", {}).get("fbc") == 1 and hasattr(
+            session.core, "decode_fbc_v2"
+        )
+        if upgrade_fbc:
+            data = session.core.decode_fbc_v2(xml)
+        if "id" not in data or (
+            strict_preservation and set(data.get("packages", {})) - {"layout"}
+        ):
             raise ValueError("strict package preservation or anonymous model")
         with f.Sbase.no_authoring_hints():
             model = _model(data)
+        if upgrade_fbc:
+            # FBC v1 makes no strictness claim. Only the v2 writer needs a boolean.
+            model.strict = None
         if validation_options is not None and model.external_model_definitions:
             raise ValueError("validate external references relative to the source file")
         if document := data.get("document"):
             ext = document.get("extensions", {})
-            if document.keys() != {"extensions"} or ext.keys() - {"children", "notes"}:
-                raise ValueError("document metadata")
+            if document.keys() - {"extensions", "meta_id", "sbo_term"} or ext.keys() - {
+                "children",
+                "notes",
+                "annotation",
+            }:
+                raise ValueError("unsupported document metadata")
+            model._document_meta_id = document.get("meta_id")
+            model._document_annotation = ext.get("annotation")
+            if "sbo_term" in document:
+                model._document_sbo = f"SBO:{document['sbo_term']:07d}"
             if "notes" in ext and (strict_preservation or not _notes(document)):
                 raise ValueError("document metadata")
             if "notes" in ext:

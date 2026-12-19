@@ -72,7 +72,14 @@ def write_pairs(obj: Any, row: Row) -> None:
         raise ValueError("mixed FBC annotations")
     root = ET.Element("annotation")
     group = ET.SubElement(root, "listOfKeyValuePairs", xmlns=_KVP)
-    for pair in obj.keyValuePairs:
+    for attrs in pair_definitions(obj.keyValuePairs):
+        ET.SubElement(group, "keyValuePair", attrs)
+    ext["annotation"] = ET.tostring(root, encoding="unicode")
+
+
+def pair_definitions(pairs: list[f.KeyValuePair]) -> Iterator[dict[str, str]]:
+    """Decline pair metadata that the FBC annotation vocabulary cannot encode."""
+    for pair in pairs:
         if (
             type(pair) is not f.KeyValuePair
             or any(
@@ -90,10 +97,10 @@ def write_pairs(obj: Any, row: Row) -> None:
             or pair.value is None
         ):
             raise ValueError("unsupported FBC key-value entry")
-        item = ET.SubElement(group, "keyValuePair", key=pair.key, value=pair.value)
+        attrs = {"key": pair.key, "value": pair.value}
         if pair.uri:
-            item.set("uri", pair.uri)
-    ext["annotation"] = ET.tostring(root, encoding="unicode")
+            attrs["uri"] = pair.uri
+        yield attrs
 
 
 def _rows(model: f.Model, data: Row) -> Iterator[tuple[Any, Row]]:
@@ -174,6 +181,7 @@ def _as_model[T: f.Model](model: f.Model, cls: type[T], packages: list[f.Package
         and key not in {"packages", "parsed", "port", "uncertainties", "replacedBy"}
     }
     copy = cls(**fields, packages=packages)
+    copy._annotation_extra = model._annotation_extra
     copy.parsed = model.parsed
     return copy
 
@@ -191,7 +199,10 @@ def decode(
 
     packages = data.get("packages", {})
     try:
-        model.packages = [_PACKAGES[item] for item in packages.items()]
+        # Layout is enabled from model.layouts, not a factory Package enum.
+        model.packages = [
+            _PACKAGES[item] for item in packages.items() if item != ("layout", 1)
+        ]
         reader = Reader(model, metadata, math, data["version"])
         for obj, row in _rows(model, data):
             if ext := row.get("extensions"):
@@ -258,11 +269,14 @@ def encode(
         required.update(child._required_packages(3, data["version"]))
     if f.Package.FBC_V2 in model.packages:
         required.discard(f.Package.FBC_V3)
-    if not required:
+    has_layout = any(item.layouts for item in (model, *model.model_definitions))
+    if not required and not has_layout:
         return
     packages = {key: v for (key, v), p in _PACKAGES.items() if p in required}
     if len(packages) != len(required):
         raise ValueError("unsupported SBML package")
+    if has_layout:
+        packages["layout"] = 1
     data["packages"] = packages
     try:
         writer = Writer(model, named, math, packages, data["version"])

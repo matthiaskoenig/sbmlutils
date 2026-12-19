@@ -77,7 +77,7 @@ class Reader:
             for name in ("id", "name"):
                 if name in attrs:
                     qualified = node["tag"].split(":")[0] + ":" + name
-                    if qualified in attrs:
+                    if qualified in attrs and attrs[qualified] != attrs[name]:
                         raise ValueError("ambiguous package identifier")
                     attrs[qualified] = attrs.pop(name)
         fields = _fields({**item, "attributes": attrs}, keys + " id name")
@@ -135,7 +135,14 @@ class Reader:
         attrs = _fields(
             node, "activeObjective" if tag == "fbc:listOfObjectives" else ""
         )
-        if tag == "comp:listOfPorts":
+        if tag == "layout:listOfLayouts":
+            from .layout import read_layout
+
+            model.layouts = [
+                read_layout(item, self.version, self._named)
+                for item in _items(node, "layout:layout")
+            ]
+        elif tag == "comp:listOfPorts":
             for port in _items(node, "comp:port"):
                 model.ports.append(f.Port(portType=None, **self._reference(port)))
         elif tag == "comp:listOfSubmodels":

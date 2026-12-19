@@ -332,7 +332,7 @@ def test_empty_math_and_special_values(tmp_path: Path) -> None:
     not hasattr(core, "annotation_terms"), reason="requires RDF support"
 )
 def test_annotation_targets_and_mixed_rdf(tmp_path: Path) -> None:
-    """Retain model and biological qualifiers and refuse an ambiguous RDF target."""
+    """Retain model and biological qualifiers alongside custom XML."""
     from sbmlutils.metadata import BQB, BQM
 
     path = tmp_path / "annotated.xml"
@@ -353,6 +353,38 @@ def test_annotation_targets_and_mixed_rdf(tmp_path: Path) -> None:
         "</annotation>", '<extra xmlns="urn:custom"/></annotation>'
     )
     with use_rust() as session:
-        sbml_to_model(xml)
-    assert not session.reads
-    assert session.fallbacks
+        parsed = sbml_to_model(xml)
+        if hasattr(core, "decode_annotation"):
+            create_model(parsed, path, validate=False)
+            assert (session.reads, session.writes, session.fallbacks) == (1, 1, [])
+            assert '<extra xmlns="urn:custom"/>' in path.read_text()
+            assert parsed.annotations == model.annotations
+        else:
+            assert not session.reads
+            assert session.fallbacks
+
+
+@pytest.mark.sbml_testsuite
+@requires_testsuite
+@pytest.mark.skipif(
+    not hasattr(core, "decode_fbc_v2"), reason="requires native FBC conversion"
+)
+def test_level_three_factory_coverage() -> None:
+    """Every Level 3 semantic fixture must reach both native factory adapters."""
+    from sbmlutils._native.writer import _encode
+    from sbmlutils.factory import Document
+
+    paths = sorted(SEMANTIC_DIR.glob("*/*-sbml-l3v[12].xml"))
+    assert paths
+    with use_rust() as session:
+        for path in paths:
+            model = sbml_to_model(path)
+            assert not session.fallbacks, (path, session.fallbacks)
+            if "/fbc/version1" in path.read_text():
+                assert model.strict is None, path
+            definition = _encode(
+                Document(model, sbml_version=int(path.stem[-1])), hints=None
+            )
+            xml = core.build(definition)
+            assert core.decode_document(xml)["id"] == model.sid, path
+        assert session.reads == len(paths)

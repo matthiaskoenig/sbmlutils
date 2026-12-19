@@ -1,5 +1,6 @@
 """Translate factory definitions into the typed Level 3 Core writer contract."""
 
+from collections.abc import Callable
 from math import isfinite, isnan
 from pathlib import Path
 from typing import Any
@@ -8,10 +9,11 @@ import libsbml
 
 from sbmlutils import factory as f
 from sbmlutils._native import Session, packages
-from sbmlutils._native.metadata import write_terms
+from sbmlutils._native.metadata import apply_external, write_metadata
 from sbmlutils.factory._core import _ParsedFormula, _sbo_term
 from sbmlutils.factory.model import _report_never_changed
 from sbmlutils.io import files
+from sbmlutils.metadata.annotator import ExternalAnnotation
 from sbmlutils.reaction_equation import EquationPart
 
 _unit = f.UnitDefinition.get_uid_for_unit
@@ -55,8 +57,7 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
             ):
                 raise ValueError("nonstandard SBO term")
             row["sbo_term"] = int(term[4:])
-        write_terms(obj, row)
-        packages.write_pairs(obj, row)
+        write_metadata(obj, row, document.sbml_version)
         return row
 
     def _ref(part: EquationPart, *, modifier: bool = False) -> dict[str, Any]:
@@ -69,8 +70,6 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
     m = document.model
     if type(m) is not f.Model or document.sbml_level != 3:
         raise ValueError("requires a Level 3 Core model")
-    if m.creators or m.layouts:
-        raise ValueError("layout or history")
     if hints is not None and m.algebraic_rules:
         # The full factory resolves the symbols targeted by algebraic rules.
         raise ValueError("model-scoped algebraic authoring hints")
@@ -292,6 +291,20 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
         )
 
     packages.encode(m, data, named=_named, math=math, model_writer=model_writer)
+    if document.metaId or document.sboTerm or document._annotation_extra:
+        root = data.setdefault("document", {})
+        if document.metaId:
+            root["meta_id"] = document.metaId
+        if document.sboTerm:
+            term = _sbo_term(document.sboTerm)
+            if not isinstance(term, str) or not term.startswith("SBO:"):
+                raise ValueError("unsupported document SBO term")
+            root["sbo_term"] = int(term[4:])
+        if document._annotation_extra:
+            ext = root.setdefault("extensions", {})
+            ext["annotation"] = document._annotation_extra
+            if notes := data.pop("document_notes", None):
+                ext["notes"] = f"<notes>{notes}</notes>"
     return data
 
 
@@ -318,23 +331,43 @@ def _report_hints(model: f.Model, elements: list[f.Sbase]) -> None:
         _report_never_changed(model.sid, kind, unused)
 
 
-def try_write(session: Session, document: f.Document, path: Path) -> bool:
-    """Finish translation before touching the destination, or defer to libSBML."""
+def try_xml(
+    session: Session,
+    document: f.Document,
+    *,
+    external: list[ExternalAnnotation] | None = None,
+) -> str | None:
+    """Encode the same native snapshot for file and string output."""
     hints: list[f.Sbase] | None = (
         [] if not document.model.parsed and f.Sbase._authoring_hints.get() else None
     )
     try:
-        xml = session.core.build(
-            _encode(
-                document,
-                hints=hints,
-            )
-        )
+        data = _encode(document, hints=hints)
+        if external is not None:
+            apply_external(data, external)
+        xml = session.core.build(data)
     except (TypeError, ValueError) as error:
         session.fallbacks.append(f"write: {error}")
-        return False
+        return None
     if hints is not None:
         _report_hints(document.model, hints)
+    return xml
+
+
+def try_write(
+    session: Session,
+    document: f.Document,
+    path: Path,
+    *,
+    before_write: Callable[[], None] | None = None,
+    external: list[ExternalAnnotation] | None = None,
+) -> bool:
+    """Finish translation before touching the destination, or defer to libSBML."""
+    xml = try_xml(session, document, external=external)
+    if xml is None:
+        return False
+    if before_write is not None:
+        before_write()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         files.write_text(path, xml)

@@ -56,6 +56,8 @@ def test_model_keys_pinned() -> None:
         "port": None,
         "packages": list,
         "creators": None,
+        "created": None,
+        "modified": list,
         "model_units": None,
         "conversionFactor": None,
         "units": None,

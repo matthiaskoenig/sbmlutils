@@ -98,6 +98,25 @@ model = Model(
 )
 ```
 
+### Editing model history
+
+`sbml_to_model` reads creators, creation time and modification times from the model and its comp model definitions. Names, organization and email are editable through `Model.creators`. Use whole-second W3CDTF timestamps with a time zone. The order of `Model.modified` is significant.
+
+```python
+from pathlib import Path
+from sbmlutils.factory import create_model
+from sbmlutils.parser import sbml_to_model
+
+model = sbml_to_model(Path("original.xml"))
+if model.creators:
+    model.modified = [*(model.modified or []), "2026-12-19T10:15:00Z"]
+create_model(model, Path("edited.xml"), sbml_version=2)
+```
+
+For a new model with creators, leaving both `created` and `modified` at `None` supplies the current UTC time for both fields at write time. Pass `modified=[]` to omit modification dates. Dates require at least one creator. The reference writer and the Rust writer share these defaults.
+
+The development wheel writes vCard 3 for Level 3 Version 1 and vCard 4 for Version 2. A single annotation can contain model history, model and biological qualifiers, FBC key-value pairs and custom XML. The native reader retains unrecognized XML, including nested qualifiers and descriptions of other subjects. Edit flat qualifiers through `annotations`. Keep the original XML when you need to change a nested graph or references to a renamed metaid. Unsupported creator forms and histories on other elements can trigger preservation findings.
+
 ## From a spreadsheet
 
 Annotating an existing model, or keeping the annotations of a large model outside the code, is done with an annotation file - an Excel sheet, a csv or a tsv - with one annotation per row:
@@ -138,6 +157,8 @@ create_model(
     model=model, filepath=Path("model.xml"), annotations=Path("annotations.xlsx")
 )
 ```
+
+With the development wheel, `create_model` applies supported table entries to the native definition before validation. Patterns can select models, units, compartments, species, reactions and parameters. Formula and charge entries require FBC species. The input model stays unchanged. Document, rule and gene product targets use the reference annotator, as do calls returning a mutable libSBML document.
 
 ## Validating annotations
 

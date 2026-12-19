@@ -181,17 +181,16 @@ def test_expression_metadata(tmp_path: Path) -> None:
     assert event.getEventAssignment(0).getMetaId() == "a-1"
 
 
-def test_package_read_fallback(tmp_path: Path) -> None:
+def test_package_metadata_roundtrip(tmp_path: Path) -> None:
     """The normal parser and writer retain the FBC objectives and genes."""
     output = tmp_path / "ecoli.xml"
     with use_rust() as session:
         model = sbml_to_model(FBC_ECOLI_CORE_SBML)
         create_model(model, output, validate=False)
-    # The source contains an empty RDF bag. The normalized factory objects
-    # are writable with providers that support qualifiers on package elements.
-    assert session.reads == 0
+    # The source contains an empty RDF bag. Preserve it as opaque XML.
+    assert session.reads == int(hasattr(session.core, "decode_annotation"))
     assert session.writes == int(hasattr(session.core, "annotation_terms"))
-    assert len(session.fallbacks) == 2 - session.writes
+    assert len(session.fallbacks) == 2 - session.reads - session.writes
     doc = read_sbml(output)
     fbc = doc.getModel().getPlugin("fbc")
     assert fbc.getNumObjectives() == len(model.objectives) == 1

@@ -14,8 +14,8 @@ which SBML allows from L3V2 on, is read without math. It also reads
 objectives, the gene product association of a reaction, as an infix string of
 gene product ids, its flux bounds, the charge and chemical formula of a
 species, and the user-defined constraints of the model with their components.
-A document which declares fbc version 1 is converted to fbc version 2 before
-it is read, see `_convert_fbc_v1`. Of `distrib` it reads the uncertainties of
+The parser upgrades fbc version 1 to version 2 with Rust or the reference
+converter `_convert_fbc_v1`. Of `distrib` it reads the uncertainties of
 every element, with their uncert parameters and spans in the order of the
 document, and on each of those its type, value, variable, bounds, unit,
 definitionURL, math and the uncert parameters of an external distribution, see
@@ -29,8 +29,12 @@ definition is preserved as the reference it is, `source`, `modelRef` and `md5`:
 the file it names is not opened and its content is not resolved into the
 document.
 
-Not read are the model history, the content of the `groups` and `layout`
-packages, an uncertainty on an element which cannot carry one and a
+Models and comp model definitions retain their structured creators, creation
+date and modification dates. History on other elements is reported as a loss.
+The native path also reads factory-authored layouts and retains opaque
+annotation XML. The reference parser reports layout loss.
+Unsupported constructs include the content of the `groups`
+package, an uncertainty on an element which cannot carry one and a
 `<comp:replacedBy>` on an element which cannot carry one, both of which are
 reported (`_drop_uncertainties`, `_drop_replaced_by`; of the elements libsbml
 reads a replacement from at all, a species reference and a local parameter
@@ -65,6 +69,7 @@ from sbmlutils.factory import (
     AssignmentRule,
     Compartment,
     Constraint,
+    Creator,
     Delay,
     Deletion,
     Event,
@@ -211,10 +216,6 @@ def _parse_sbase_kwargs(sbase: libsbml.SBase) -> dict[str, Any]:
         "sboTerm": sbase.getSBOTermID() if sbase.isSetSBOTerm() else None,
         "annotations": annotations,
     }
-
-    # model history
-    # FIXME: currently not supported consistently, see
-    # https://github.com/matthiaskoenig/sbmlutils/issues/416
 
     # keyValuePairs
     packages = _active_packages.get()
@@ -1012,6 +1013,42 @@ def _parse_comp_model(model_comp: libsbml.CompModelPlugin, m: Model) -> None:
         )
 
 
+def _parse_history(model: libsbml.Model, m: Model) -> None:
+    """Detach structured creators and timestamps from their native owner."""
+    history = model.getModelHistory()
+    if not history.getNumCreators():
+        _record_preservation_loss(
+            "model_history",
+            "A history without creators cannot be written by libSBML.",
+            model,
+        )
+        return
+    for index in range(history.getNumCreators()):
+        creator = history.getCreator(index)
+        if creator.isSetName():
+            _record_preservation_loss(
+                "model_history",
+                "An unstructured creator name cannot be preserved as separate names.",
+                model,
+            )
+        m.creators.append(
+            Creator(
+                familyName=creator.getFamilyName(),
+                givenName=creator.getGivenName(),
+                email=creator.getEmail(),
+                organization=creator.getOrganization(),
+            )
+        )
+    if history.isSetCreatedDate():
+        m.created = history.getCreatedDate().getDateAsString()
+    # Explicitly empty means no recorded dates. The None default would
+    # otherwise timestamp a creator-only history on every write.
+    m.modified = [
+        history.getModifiedDate(i).getDateAsString()
+        for i in range(history.getNumModifiedDates())
+    ]
+
+
 def _parse_model_body(model: libsbml.Model, m: Model) -> None:
     """Parse the body of a model into an already constructed `Model`.
 
@@ -1037,6 +1074,9 @@ def _parse_model_body(model: libsbml.Model, m: Model) -> None:
     # a parsed model carries whatever the source file had, so the authoring
     # hints of `Sbase._set_fields` are noise when it is written back out
     m.parsed = True
+
+    if model.isSetModelHistory():
+        _parse_history(model, m)
 
     # conversion factor
     m.conversionFactor = (
@@ -1487,9 +1527,11 @@ def _scan_preservation_losses(doc: libsbml.SBMLDocument) -> None:
                     element,
                 )
             continue
-        if element.isSetModelHistory():
+        if element.isSetModelHistory() and not isinstance(element, libsbml.Model):
             _record_preservation_loss(
-                "model_history", "Model history is not parsed.", element
+                "model_history",
+                "History on a non-model element is not parsed.",
+                element,
             )
         if element is doc and (
             element.isSetNotes()

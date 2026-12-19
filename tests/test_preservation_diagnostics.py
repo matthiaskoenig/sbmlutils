@@ -6,6 +6,7 @@ import libsbml
 import pytest
 
 from sbmlutils.factory import Model, create_model
+from sbmlutils.native import use_python
 from sbmlutils.parser import sbml_to_model
 from sbmlutils.validation import PreservationError
 
@@ -73,7 +74,7 @@ def test_empty_package_and_core_control(tmp_path: Path) -> None:
 
 
 def test_model_history() -> None:
-    """A creator and timestamps are reported rather than silently omitted."""
+    """Structured model creators and dates survive strict parsing."""
     doc = libsbml.SBMLDocument(3, 2)
     model = doc.createModel()
     model.setId("m")
@@ -87,12 +88,16 @@ def test_model_history() -> None:
     history.setCreatedDate(date)
     history.setModifiedDate(date)
     assert model.setModelHistory(history) == libsbml.LIBSBML_OPERATION_SUCCESS
-    parsed = sbml_to_model(libsbml.writeSBMLToString(doc))
-    assert any(d.code == "model_history" for d in parsed.preservation_diagnostics)
+    parsed = sbml_to_model(libsbml.writeSBMLToString(doc), strict_preservation=True)
+    assert parsed.creators[0].familyName == "Example"
+    assert parsed.creators[0].givenName == "Author"
+    assert parsed.created == "2026-01-01T00:00:00Z"
+    assert parsed.modified == ["2026-01-01T00:00:00Z"]
+    assert parsed.preservation_diagnostics == ()
 
 
-def test_layout_loss() -> None:
-    """Layout content is detected even though the factory can author layouts."""
+def test_reference_layout_loss() -> None:
+    """The reference parser reports layout content it cannot represent."""
     source = (
         f'<sbml xmlns="{CORE}" xmlns:layout="{LAYOUT}" level="3" version="2" '
         'layout:required="false"><model id="m"><layout:listOfLayouts>'
@@ -100,7 +105,7 @@ def test_layout_loss() -> None:
         'layout:height="1" layout:depth="1"/></layout:layout>'
         "</layout:listOfLayouts></model></sbml>"
     )
-    with pytest.raises(PreservationError) as caught:
+    with use_python(), pytest.raises(PreservationError) as caught:
         sbml_to_model(source, strict_preservation=True)
     assert any("layout" in d.message for d in caught.value.diagnostics)
 
@@ -112,7 +117,8 @@ def test_custom_annotation_and_document_metadata() -> None:
         '<model id="m"><annotation><custom:data xmlns:custom="urn:example">'
         "keep me</custom:data></annotation></model></sbml>"
     )
-    model = sbml_to_model(source)
+    with use_python():
+        model = sbml_to_model(source)
     assert {d.code for d in model.preservation_diagnostics} == {
         "document_metadata",
         "custom_annotation",

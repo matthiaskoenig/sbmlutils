@@ -100,15 +100,24 @@ logger = logging.getLogger(__name__)
 
 
 def set_model_history(
-    sbase: libsbml.SBase, creators: list[Creator], set_timestamps: bool = True
+    sbase: libsbml.SBase,
+    creators: list[Creator],
+    set_timestamps: bool = True,
+    *,
+    created: str | None = None,
+    modified: list[str] | None = None,
 ) -> None:
     """Set the model history from given creators.
 
     :param sbase: SBML model
     :param creators: list of creators
-    :param set_timestamps: boolean flag to set timestamps on history.
-    :return:
+    :param set_timestamps: use the current time, or the legacy 1900 placeholder
+        if false, when both dates are omitted
+    :param created: optional creation timestamp in W3CDTF format
+    :param modified: ordered modification timestamps, or an empty list to
+        omit modification dates
     """
+    created, dates = _history_dates(creators, created, modified, set_timestamps)
     if not sbase.isSetMetaId():
         # a model history is attached to the metaid of the model, so a
         # document which has no metaid at all (SBML L1) cannot carry one
@@ -121,44 +130,65 @@ def set_model_history(
             f"Model({sbase.getId()})",
         )
 
-    # create and set model history
-    h = _create_history(creators=creators, set_timestamps=set_timestamps)
-    check(sbase.setModelHistory(h), "set model history")
-
-
-def _create_history(
-    creators: Iterable[Creator], set_timestamps: bool = True
-) -> libsbml.ModelHistory:
-    """Create the model history.
-
-    Sets the create and modified date to the current time.
-    The `set_timestamps` flag allows to set no timestamps.
-    """
-    h: libsbml.ModelHistory = libsbml.ModelHistory()
-
+    h = libsbml.ModelHistory()
     for creator in creators:
         c: libsbml.ModelCreator = libsbml.ModelCreator()
         if creator.familyName:
-            c.setFamilyName(creator.familyName)
+            check(c.setFamilyName(creator.familyName), "set creator familyName")
         if creator.givenName:
-            c.setGivenName(creator.givenName)
+            check(c.setGivenName(creator.givenName), "set creator givenName")
         if creator.email:
-            c.setEmail(creator.email)
+            check(c.setEmail(creator.email), "set creator email")
         if creator.organization:
-            c.setOrganization(creator.organization)
+            check(c.setOrganization(creator.organization), "set creator organization")
         check(h.addCreator(c), "add creator")
 
-    # create time is now
-    if set_timestamps:
-        datetime = date_now()
-        check(h.setCreatedDate(datetime), "set creation date")
-        check(h.setModifiedDate(datetime), "set modified date")
-    else:
-        datetime = libsbml.Date("1900-01-01T00:00:00")
-        check(h.setCreatedDate(datetime), "set creation date")
-        check(h.setModifiedDate(datetime), "set modified date")
+    if created is not None:
+        check(h.setCreatedDate(libsbml.Date(created)), "set creation date")
+    for date in dates:
+        check(h.addModifiedDate(libsbml.Date(date)), "add modified date")
+    check(sbase.setModelHistory(h), "set model history")
 
-    return h
+
+def _history_date(value: str) -> str:
+    """Reject invalid calendar dates before libSBML normalizes them."""
+    try:
+        date = datetime.datetime.fromisoformat(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"Invalid model history date: {value!r}") from error
+    if date.microsecond:
+        raise ValueError("Model history dates require whole seconds.")
+    if date.tzinfo is None:
+        date = date.replace(tzinfo=datetime.UTC)
+    offset = date.utcoffset()
+    if offset and offset.total_seconds() % 60:
+        raise ValueError("Model history time zone offsets require whole minutes.")
+    return date.isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _history_dates(
+    creators: list[Creator],
+    created: str | None,
+    modified: list[str] | None,
+    set_timestamps: bool,
+) -> tuple[str | None, list[str]]:
+    """Resolve the same explicit and implicit dates for both writers."""
+    if not creators:
+        if created is not None or modified:
+            raise ValueError("Model history dates require at least one creator.")
+        return None, []
+    if created is None and modified is None:
+        timestamp = _timestamp_now() if set_timestamps else "1900-01-01T00:00:00Z"
+        return timestamp, [timestamp]
+    return (
+        _history_date(created) if created is not None else None,
+        [_history_date(date) for date in modified or ()],
+    )
+
+
+def _timestamp_now() -> str:
+    """Get the current W3CDTF timestamp without creating native objects."""
+    return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def date_now() -> libsbml.Date:
@@ -166,9 +196,7 @@ def date_now() -> libsbml.Date:
 
     :return: current libsbml Date
     """
-    now = datetime.datetime.now()
-    timestr = now.strftime("%Y-%m-%dT%H:%M:%S")
-    return libsbml.Date(timestr)
+    return libsbml.Date(_timestamp_now())
 
 
 def _iter_sbases_with_model(
@@ -306,6 +334,8 @@ class ModelDict(TypedDict, total=False):
     keyValuePairs: list[KeyValuePair] | None
     packages: list[Package] | None
     creators: list[Creator] | None
+    created: str | None
+    modified: list[str] | None
     model_units: ModelUnits | None
     conversionFactor: str | None
     objects: list[Sbase] | None
@@ -505,6 +535,8 @@ class Model(Sbase, FrozenClass):
     port: Any | None
     packages: list[Package]
     creators: list[Creator]
+    created: str | None
+    modified: list[str] | None
     model_units: ModelUnits | None
     conversionFactor: str | None
     units: list[UnitDefinition]
@@ -563,6 +595,14 @@ class Model(Sbase, FrozenClass):
     #: which have no place on a `<comp:modelDefinition>`.
     _unsupported_fields: ClassVar[dict[str, str]] = {}
 
+    def _history_dates(
+        self, set_timestamps: bool = True
+    ) -> tuple[str | None, list[str]]:
+        """Resolve this model's dates without mutating its history."""
+        return _history_dates(
+            self.creators, self.created, self.modified, set_timestamps
+        )
+
     def __str__(self) -> str:
         """Get string."""
         # FIXME: issue with access
@@ -607,8 +647,16 @@ class Model(Sbase, FrozenClass):
         objectives: list[Objective] | None = None,
         gene_products: list[GeneProduct] | None = None,
         layouts: list[Layout] | None = None,
+        *,
+        created: str | None = None,
+        modified: list[str] | None = None,
     ):
-        """Model constructor."""
+        """Construct a model with optional editable history.
+
+        With creators and no explicit dates, both timestamps default to the
+        write time. Pass W3CDTF strings for a fixed history or an empty
+        modified list to omit timestamps when no creation date is supplied.
+        """
         super().__init__(
             sid=sid,
             name=name,
@@ -622,6 +670,8 @@ class Model(Sbase, FrozenClass):
         self.packages = self.check_packages(packages)
 
         self.creators = list(creators) if creators else []
+        self.created = created
+        self.modified = list(modified) if modified is not None else None
         self.model_units = model_units
         self.conversionFactor = conversionFactor
         self.units = Model._normalize_units(units)
@@ -669,6 +719,11 @@ class Model(Sbase, FrozenClass):
         #: `True` when the model was created by `sbmlutils.parser`, which
         #: suppresses the authoring hints when it is written back out
         self.parsed = False
+        # The factory returns a Model, so retain metadata owned by the
+        # surrounding SBML document separately from model-level annotations.
+        self._document_meta_id: str | None = None
+        self._document_annotation: str | None = None
+        self._document_sbo: str | None = None
         self._preservation_diagnostics: tuple[ConstructionDiagnostic, ...] = ()
 
         if objects:
@@ -864,8 +919,10 @@ class Model(Sbase, FrozenClass):
         self._set_fields(model, model)
 
         # history
-        if self.creators:
-            set_model_history(model, self.creators)
+        if self.creators or self.created is not None or self.modified:
+            set_model_history(
+                model, self.creators, created=self.created, modified=self.modified
+            )
 
         # conversion factor
         if self.conversionFactor is not None:
@@ -950,8 +1007,17 @@ class Model(Sbase, FrozenClass):
                 create_objects(model, obj_iter=objects, key=attr)
 
     def get_sbml(self) -> str:
-        """Create SBML model."""
-        return Document(model=self).get_sbml()
+        """Serialize this definition using the same native writer as create_model."""
+        document = Document(model=self)
+        if session := current_session():
+            from sbmlutils._native.writer import try_xml
+
+            with annotator.collect_resource_losses(), collect_authoring_hints():
+                xml = try_xml(session, document)
+            if xml is not None:
+                session.writes += 1
+                return xml
+        return document.get_sbml()
 
     def check_packages(self, packages: list[Package] | None) -> list[Package]:
         """Check that all provided packages are supported.
@@ -1181,6 +1247,10 @@ class Model(Sbase, FrozenClass):
             for key, value in m2.__dict__.items():
                 if key == "_preservation_diagnostics":
                     model._preservation_diagnostics += value
+                    continue
+                # None means automatic history dates. Preserve that distinction
+                # from an explicitly empty modified list (no timestamps).
+                if key in {"created", "modified"} and value is None:
                     continue
                 kind = m2._keys.get(key, None)
                 # lists of higher modules are extended
@@ -1489,8 +1559,9 @@ class Document(Sbase):
         self.model = model
         self.sid = sid
         self.name = name
-        self.sboTerm = sboTerm
-        self.metaId = metaId
+        self.sboTerm = sboTerm if sboTerm is not None else model._document_sbo
+        self.metaId = metaId if metaId is not None else model._document_meta_id
+        self._annotation_extra = model._document_annotation
         self.annotations: list[AnnotationType] = (
             list(annotations) if annotations else []
         )
@@ -1763,29 +1834,40 @@ def create_model(
         collect_authoring_hints(),
     ):
         definition = Document(model=m, sbml_level=sbml_level, sbml_version=sbml_version)
+
+        def check_construction() -> None:
+            if strict and any(d.severity != "info" for d in construction.diagnostics):
+                raise ConstructionError(construction.diagnostics)
+
+        external = (
+            annotator.ModelAnnotator.read_annotations(annotations)
+            if annotations is not None
+            else None
+        )
         written = False
         if session := current_session():
-            if strict or annotations is not None:
-                session.fallbacks.append(
-                    "write: strict construction or external annotations"
-                )
-            else:
-                from sbmlutils._native.writer import try_write
+            from sbmlutils._native.strict import supports_strict
+            from sbmlutils._native.writer import try_write
 
-                written = try_write(session, definition, filepath)
+            if strict and not supports_strict(definition):
+                session.fallbacks.append("write: strict construction requires libSBML")
+            else:
+                written = try_write(
+                    session,
+                    definition,
+                    filepath,
+                    before_write=check_construction if strict else None,
+                    external=external,
+                )
 
         if not written:
             doc = definition.create_sbml()
             del definition
             # Annotate the in-memory document before writing and validating it.
-            if annotations is not None:
-                doc = annotator.annotate_sbml_doc(
-                    doc, annotator.ModelAnnotator.read_annotations(annotations)
-                )
+            if external is not None:
+                doc = annotator.annotate_sbml_doc(doc, external)
 
-            if strict and any(d.severity != "info" for d in construction.diagnostics):
-                raise ConstructionError(construction.diagnostics)
-
+            check_construction()
             write_sbml(doc=doc, filepath=filepath)
             # Release the native tree before validation reads the file into a new one.
             del doc
