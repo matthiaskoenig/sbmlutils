@@ -14,6 +14,58 @@ print(results.is_valid())
 
 `validate_sbml` accepts a path or an SBML string and returns a `ValidationResult` with the errors and warnings and a count of each severity. Validation reports, it never raises for the content: a source which cannot be read as SBML, e.g. malformed XML, gives a result with the read errors. Only a path which does not exist raises a `FileNotFoundError`. `validate_doc` does the same for an `SBMLDocument` which is already read.
 
+## Experimental Rust checks
+
+Use `validate_sbml_rust` for quick feedback during editing. It accepts a path or XML string and checks a subset of Level 3 Core Versions 1 and 2. The [local build instructions](performance.md#building-locally) describe the two wheels that provide this operation.
+
+```python
+from sbmlutils.native import validate_sbml_rust
+from sbmlutils.io import validate_sbml
+
+report = validate_sbml_rust("model.xml")
+for finding in report["findings"]:
+    print(finding["line"], finding["code"], finding["message"])
+
+final = validate_sbml("model.xml")
+```
+
+The report includes a `complete` flag that is always false, a list of skipped checks and a `truncated` flag for results exceeding 1,024 findings. Errors take precedence when the result reaches the limit. Each finding includes the severity, libSBML rule ID, element, optional ID, message and one-based source coordinates. Malformed XML and unsupported inputs raise `ValueError`.
+
+Rust checks Core element placement, list cardinality, required and unexpected attributes, numeric values and identifiers. It checks SBO terms against a snapshot of the libSBML 5.22.0 ontology, including obsolete and unrecognized terms and element-specific placement. The MathML pass checks operator arity, attributes, scopes, function calls and selected Version 1 number and Boolean types. It detects dependency cycles and distinguishes ordinary rate-rule feedback from circular derivative references through `rateOf`.
+
+Unit analysis covers Core unit kinds, scales and multipliers, fractional powers, piecewise values, delays and common built-in functions. It binds arguments in user-defined functions to infer return dimensions. The analysis bounds expansion of nested calls. It also checks selected FBC v1 through v3 flux bounds, objectives, strict stoichiometries and gene associations, comp v1 references and distrib v1 uncertainty types and numeric attributes.
+
+For algebraic rules the validator builds a bipartite graph of equations and variables. Rule 10601 indicates that the equations cannot be matched to distinct variables. This checks structure, without solving the equations. For example, three algebraic equations involving only x and y remain structurally overdetermined when the model also declares an unrelated z. Rust flags this case even when libSBML accepts it.
+
+An empty list cannot certify validity. Complete XML and package schemas, general MathML type inference, external model digests and unrestricted unit conversion remain outside the profile. Extreme unit scales and secondary diagnostics on malformed input can differ from libSBML. See the [differential checks](performance.md#rust-validation-against-libsbml).
+
+### Hierarchical models
+
+The Rust checker indexes each internal model definition independently. It checks submodel cycles, nested references, ports, replacements and deletions, then validates the flattened model. The `sources` argument maps source names to XML strings or trusted paths. Only paths you pass directly are read. An XML reference never triggers a network request or a file read. Supply nested names relative to the main document after resolving each reference against the directory containing it.
+
+```python
+from pathlib import Path
+
+from sbmlutils.native import validate_sbml_rust
+
+report = validate_sbml_rust(
+    Path("main.xml"), sources={"parts/liver.xml": Path("parts/liver.xml")}
+)
+hierarchy = report.get("hierarchy")
+if hierarchy:
+    if hierarchy["status"] == "flattened":
+        for finding in hierarchy["report"]["findings"]:
+            print(finding["line"], finding["code"], finding["message"])
+    elif hierarchy["status"] == "unresolved":
+        print("Missing model", hierarchy["source"])
+    else:
+        print("Flattening failed", hierarchy["message"])
+```
+
+Source findings include definition diagnostics and structural problems introduced by composition. For example, deleting a parameter referenced by a rule produces 1090105 and 10215. Generated model diagnostics use line numbers in the flattened XML. This view also includes a separate strict unit check. Some findings appear in both views, so keep the two lists separate. Always inspect the hierarchy status. A failed or unresolved composition has no flattened report.
+
+Full libSBML validation remains the default in `create_model`, `edit_sbml` and `validate_sbml`, including inside `use_rust()`. See the [validation benchmark](performance.md#rust-validation-against-libsbml) for measured coverage.
+
 ## Consistency checks
 
 Which checks run is configured with `ValidationOptions`:

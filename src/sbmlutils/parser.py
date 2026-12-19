@@ -59,6 +59,7 @@ from typing import Any
 
 import libsbml
 
+from sbmlutils._native import active
 from sbmlutils.factory import (
     AlgebraicRule,
     AssignmentRule,
@@ -1561,6 +1562,16 @@ def sbml_to_model(
         ValueError: if the document declares fbc version 1 and libsbml cannot
             convert it to fbc version 2
     """
+    if session := active.get():
+        if validate or promote:
+            session.fallbacks.append("read: validation or local parameter promotion")
+        else:
+            from sbmlutils._native.reader import try_read
+
+            parsed = try_read(session, source)
+            if parsed is not None:
+                return parsed
+
     doc: libsbml.SBMLDocument = read_sbml(
         source=source,
         promote=promote,

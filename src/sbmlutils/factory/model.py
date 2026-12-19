@@ -34,6 +34,7 @@ from pymetadata.core.creator import Creator
 from rich.syntax import Syntax
 from rich.text import Text
 
+from sbmlutils._native import active
 from sbmlutils.console import console, path_text
 from sbmlutils.factory._core import (
     SBML_LEVEL,
@@ -1756,24 +1757,33 @@ def create_model(
         collect_content_losses(),
         collect_authoring_hints(),
     ):
-        doc: libsbml.SBMLDocument = Document(
-            model=m,
-            sbml_level=sbml_level,
-            sbml_version=sbml_version,
-        ).create_sbml()
+        definition = Document(model=m, sbml_level=sbml_level, sbml_version=sbml_version)
+        written = False
+        if session := active.get():
+            if strict or annotations is not None:
+                session.fallbacks.append(
+                    "write: strict construction or external annotations"
+                )
+            else:
+                from sbmlutils._native.writer import try_write
 
-        # Annotate the in-memory document before writing and validating it.
-        if annotations is not None:
-            doc = annotator.annotate_sbml_doc(
-                doc, annotator.ModelAnnotator.read_annotations(annotations)
-            )
+                written = try_write(session, definition, filepath)
 
-        if strict and any(d.severity != "info" for d in construction.diagnostics):
-            raise ConstructionError(construction.diagnostics)
+        if not written:
+            doc = definition.create_sbml()
+            del definition
+            # Annotate the in-memory document before writing and validating it.
+            if annotations is not None:
+                doc = annotator.annotate_sbml_doc(
+                    doc, annotator.ModelAnnotator.read_annotations(annotations)
+                )
 
-        write_sbml(doc=doc, filepath=filepath)
-        # Release the native tree before validation reads the file into a new one.
-        del doc
+            if strict and any(d.severity != "info" for d in construction.diagnostics):
+                raise ConstructionError(construction.diagnostics)
+
+            write_sbml(doc=doc, filepath=filepath)
+            # Release the native tree before validation reads the file into a new one.
+            del doc
 
     # printed after the scopes reported their findings, which belong to the
     # writing; the validation of the file follows

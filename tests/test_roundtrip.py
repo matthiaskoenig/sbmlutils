@@ -31,6 +31,7 @@ end.
 
 import json
 import logging
+import os
 import re
 import shutil
 import signal
@@ -1858,4 +1859,19 @@ def test_roundtrip_spatial_dimensions_of_a_definition(
 if __name__ == "__main__":
     # the worker of `run_case_isolated`: `python test_roundtrip.py <sbml_path>
     # <case_dir>` round trips the case and records its outcome in `case_dir`
-    run_worker(Path(sys.argv[1]), Path(sys.argv[2]))
+    if os.environ.get("SBMLUTILS_TEST_RUST") == "1":
+        from sbmlutils.native import use_rust
+
+        with use_rust() as backend:
+            run_worker(Path(sys.argv[1]), Path(sys.argv[2]))
+        (Path(sys.argv[2]) / "backend.json").write_text(
+            json.dumps(
+                {
+                    "reads": backend.reads,
+                    "writes": backend.writes,
+                    "fallbacks": backend.fallbacks,
+                }
+            )
+        )
+    else:
+        run_worker(Path(sys.argv[1]), Path(sys.argv[2]))
