@@ -1,6 +1,6 @@
 # What still needs Python
 
-The [0.1.0 release](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.1.0) introduced the portable `sbmlutils/1` interface. This page describes the **0.2.0 development version**. Build the matching standalone or simulation wheel using the [local build instructions](performance.md#building-locally). The release of 0.1.0 lacks the extended decoder and expression parsers.
+The [0.2.0 release](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.2.0) extends the portable `sbmlutils/1` interface with a package-aware decoder and expression parsers. See [installation](performance.md#installation) for the standalone wheel and compatible simulation bindings.
 
 ## Choosing an API
 
@@ -11,7 +11,7 @@ For a browser or native application, use the same Rust engine through WebAssembl
 | Display fields or counts | `native.inspect_sbml` | Returns a view of the document. Always keep the XML for subsequent edits. |
 | Change selected values or names | `native.edit_sbml` | Retains the XML outside the edited spans and validates the result with libSBML by default. |
 | Edit definitions including packages | `native.decode_document` and `native.build_document` | Returns editable dictionaries with nested package content, metadata and MathML. The build validates by default. Unsupported structures raise errors. |
-| Work with mutable factory classes | `parser.sbml_to_model` and `factory.create_model` | Inside [use_rust()](performance.md#python-api) eligible Core operations use Rust. The factory uses its Python and libSBML implementations for package objects, strict construction and unsupported content. |
+| Work with mutable factory classes | `parser.sbml_to_model` and `factory.create_model` | Eligible Core round trips, reaction equations and unit expressions use Rust automatically when installed. [Backend selection](performance.md#python-api) controls new model writing. Package objects and strict construction still use Python and libSBML. |
 | Screen a model during editing | `native.validate_sbml_rust` | Always returns `complete: false`. Use [libSBML](validation.md) for the final verdict. |
 
 ## Editing a package document

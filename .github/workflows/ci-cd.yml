@@ -117,6 +117,13 @@ jobs:
         --durations=15 -m "not sbml_testsuite and not slow"
       shell: bash
 
+    - name: Test the released Rust backend
+      if: runner.os == 'Linux' && matrix.tox-env == 'py3.14'
+      run: |
+        uv sync --locked --extra dev
+        uv run --no-sync python -c "import sbmlutils_core"
+        uv run --no-sync python -m pytest -q -x --tb=short tests/test_native*.py tests/test_lazy_pint.py tests/test_reaction_equation.py
+
   tests:
     # the one check the branch protection requires; the names of the matrix
     # jobs change with the matrix, this name does not

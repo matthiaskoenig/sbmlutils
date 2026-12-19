@@ -34,7 +34,7 @@ from pymetadata.core.creator import Creator
 from rich.syntax import Syntax
 from rich.text import Text
 
-from sbmlutils._native import active
+from sbmlutils._native import current_session
 from sbmlutils.console import console, path_text
 from sbmlutils.factory._core import (
     SBML_LEVEL,
@@ -1759,7 +1759,8 @@ def create_model(
     ):
         definition = Document(model=m, sbml_level=sbml_level, sbml_version=sbml_version)
         written = False
-        if session := active.get():
+        # New models need the full factory authoring hints unless explicitly opted in.
+        if session := current_session(automatic=m.parsed):
             if strict or annotations is not None:
                 session.fallbacks.append(
                     "write: strict construction or external annotations"

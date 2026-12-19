@@ -9,7 +9,19 @@ from sbmlutils import factory as f
 from sbmlutils._native import Session
 from sbmlutils.factory._core import _ParsedFormula
 from sbmlutils.native import _xml
+from sbmlutils.parser import _record_document_metadata
 from sbmlutils.reaction_equation import EquationPart, ReactionEquation
+from sbmlutils.validation import collect_construction_diagnostics
+
+
+def _notes(row: dict[str, Any]) -> str | None:
+    """Accept only XHTML that the factory can carry on this object."""
+    ext = row.get("extensions")
+    if not ext:
+        return None
+    if ext.keys() != {"notes"} or not ext["notes"].startswith("<notes>"):
+        raise ValueError("unsupported metadata or package content")
+    return ext["notes"]
 
 
 def _metadata(row: dict[str, Any], *, uncertainties: bool = True) -> dict[str, Any]:
@@ -19,13 +31,16 @@ def _metadata(row: dict[str, Any], *, uncertainties: bool = True) -> dict[str, A
         "name": row.get("name"),
         "metaId": row.get("meta_id"),
         "sboTerm": f"SBO:{sbo:07d}" if sbo is not None else None,
+        "notes": _notes(row),
         "annotations": [],
         "keyValuePairs": [],
         **({"uncertainties": []} if uncertainties else {}),
     }
 
 
-def _math(xml: str) -> str:
+def _math(xml: str | None) -> str:
+    if xml is None:
+        raise ValueError("unset math")
     ast = libsbml.readMathMLFromString(xml)
     if ast is None or not ast.isWellFormedASTNode():
         raise ValueError("unrecognized MathML")
@@ -51,7 +66,7 @@ def _reaction(row: dict[str, Any]) -> f.Reaction:
             math=_math(row["math"]),
             local_parameters=[
                 f.LocalParameter(
-                    value=p.get("value"), unit=p.get("units"), **_metadata(p)
+                    value=_number(p.get("value")), unit=p.get("units"), **_metadata(p)
                 )
                 for p in row["local_parameters"]
             ],
@@ -86,12 +101,19 @@ def _event(row: dict[str, Any]) -> f.Event:
         useValuesFromTriggerTime=row["use_values_from_trigger_time"],
         assignments=[
             f.EventAssignment(
-                variable=a["variable"], value=_math(a["math"]), **_metadata(a)
+                variable=a["variable"], value=_math(a.get("math")), **_metadata(a)
             )
             for a in row["assignments"]
         ],
         **_metadata(row),
     )
+
+
+def _number(value: float | str | None) -> float | None:
+    # The extended JSON schema encodes non-finite numbers as strings.
+    if isinstance(value, str):
+        raise ValueError("non-finite numeric attribute")
+    return value
 
 
 def _model(data: dict[str, Any]) -> f.Model:
@@ -107,6 +129,8 @@ def _model(data: dict[str, Any]) -> f.Model:
     )
     model.parsed = True
     for u in data["units"]:
+        if any("metadata" in factor for factor in u["factors"]):
+            raise ValueError("unit factor metadata")
         model.units.append(
             f.UnitDefinition(
                 units=[f.Unit(**factor) for factor in u["factors"]],
@@ -116,7 +140,7 @@ def _model(data: dict[str, Any]) -> f.Model:
     for p in data["parameters"]:
         model.parameters.append(
             f.Parameter(
-                value=p.get("value"),
+                value=_number(p.get("value")),
                 constant=p["constant"],
                 unit=p.get("units"),
                 **_metadata(p),
@@ -125,7 +149,7 @@ def _model(data: dict[str, Any]) -> f.Model:
     for c in data["compartments"]:
         model.compartments.append(
             f.Compartment(
-                value=c.get("size"),
+                value=_number(c.get("size")),
                 constant=c["constant"],
                 unit=c.get("units"),
                 spatialDimensions=c.get("spatial_dimensions"),
@@ -136,8 +160,8 @@ def _model(data: dict[str, Any]) -> f.Model:
         model.species.append(
             f.Species(
                 compartment=s["compartment"],
-                initialAmount=s.get("initial_amount"),
-                initialConcentration=s.get("initial_concentration"),
+                initialAmount=_number(s.get("initial_amount")),
+                initialConcentration=_number(s.get("initial_concentration")),
                 constant=s["constant"],
                 boundaryCondition=s["boundary_condition"],
                 substanceUnit=s.get("substance_units"),
@@ -151,11 +175,11 @@ def _model(data: dict[str, Any]) -> f.Model:
     for a in data["assignments"]:
         model.assignments.append(
             f.InitialAssignment(
-                symbol=a["symbol"], value=_math(a["math"]), **_metadata(a)
+                symbol=a["symbol"], value=_math(a.get("math")), **_metadata(a)
             )
         )
     for r in data["rules"]:
-        value = _math(r["math"])
+        value = _math(r.get("math"))
         if r["kind"] == "assignment":
             model.rules.append(
                 f.AssignmentRule(variable=r["variable"], value=value, **_metadata(r))
@@ -177,12 +201,32 @@ def _model(data: dict[str, Any]) -> f.Model:
     return model
 
 
-def try_read(session: Session, source: Path | str) -> f.Model | None:
+def try_read(
+    session: Session, source: Path | str, *, strict_preservation: bool
+) -> f.Model | None:
     """Delegate incompatible inputs to the full parser before returning a model."""
     try:
         xml = _xml(source)
+        # The strict projection rejects all notes. For a factory file, use
+        # the extended decoder and check metadata before returning any objects.
+        if (
+            not strict_preservation
+            and "<notes" in xml
+            and hasattr(session.core, "decode_document")
+        ):
+            data = session.core.decode_document(xml)
+            if "packages" in data or "id" not in data:
+                raise ValueError("package document or anonymous model")
+        else:
+            data = session.core.decode(xml)
         with f.Sbase.no_authoring_hints():
-            model = _model(session.core.decode(xml))
+            model = _model(data)
+        if document := data.get("document"):
+            if document.keys() != {"extensions"} or not _notes(document):
+                raise ValueError("document metadata")
+            with collect_construction_diagnostics() as preservation:
+                _record_document_metadata()
+            model._preservation_diagnostics = preservation.diagnostics
     except (OSError, ValueError) as error:
         session.fallbacks.append(f"read: {error}")
         return None

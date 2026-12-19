@@ -1768,6 +1768,7 @@ wheels = [
 [[package]]
 name = "sbmlutils"
 source = { editable = "." }
+default-groups = ["rust"]
 dependencies = [
     { name = "antimony" },
     { name = "defusedxml" },
@@ -1807,6 +1808,11 @@ examples = [
     { name = "pillow" },
 ]
 
+[package.dev-dependencies]
+rust = [
+    { name = "sbmlutils-core", marker = "implementation_name == 'cpython' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "antimony", specifier = ">=3.3.0" },
@@ -1841,6 +1847,17 @@ requires-dist = [
     { name = "zensical", marker = "extra == 'dev'", specifier = ">=0.1.6" },
 ]
 provides-extras = ["dev", "examples"]
+
+[package.metadata.requires-dev]
+rust = [{ name = "sbmlutils-core", marker = "implementation_name == 'cpython' and platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/matthiaskoenig/sbmlsim-core/releases/download/sbmlutils-core-v0.2.0/sbmlutils_core-0.2.0-cp312-abi3-manylinux_2_34_x86_64.whl" }]
+
+[[package]]
+name = "sbmlutils-core"
+version = "0.2.0"
+source = { url = "https://github.com/matthiaskoenig/sbmlsim-core/releases/download/sbmlutils-core-v0.2.0/sbmlutils_core-0.2.0-cp312-abi3-manylinux_2_34_x86_64.whl" }
+wheels = [
+    { url = "https://github.com/matthiaskoenig/sbmlsim-core/releases/download/sbmlutils-core-v0.2.0/sbmlutils_core-0.2.0-cp312-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:a6610665d8955f54df3fe90ef3ca6a39e67a71cc47c80fd02688d05260c93ed1" },
+]
 
 [[package]]
 name = "tomli"

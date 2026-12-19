@@ -59,7 +59,7 @@ from typing import Any
 
 import libsbml
 
-from sbmlutils._native import active
+from sbmlutils._native import current_session
 from sbmlutils.factory import (
     AlgebraicRule,
     AssignmentRule,
@@ -1465,6 +1465,15 @@ def _record_preservation_loss(
     )
 
 
+def _record_document_metadata(identifier: str = "") -> None:
+    """Report document metadata consistently for both parser backends."""
+    record_construction_diagnostic(
+        "document_metadata",
+        "Document-level metadata is not parsed.",
+        example=f"sbml({identifier})",
+    )
+
+
 def _scan_preservation_losses(doc: libsbml.SBMLDocument) -> None:
     """Inspect known unsupported constructs in one linear native traversal."""
     for native_element in chain((doc,), all_elements(doc)):
@@ -1488,9 +1497,7 @@ def _scan_preservation_losses(doc: libsbml.SBMLDocument) -> None:
             or element.isSetMetaId()
             or element.isSetSBOTerm()
         ):
-            _record_preservation_loss(
-                "document_metadata", "Document-level metadata is not parsed.", element
-            )
+            _record_document_metadata(element.getIdAttribute() or element.getMetaId())
         annotation = element.getAnnotation()
         if annotation is not None:
             for index in range(annotation.getNumChildren()):
@@ -1562,13 +1569,13 @@ def sbml_to_model(
         ValueError: if the document declares fbc version 1 and libsbml cannot
             convert it to fbc version 2
     """
-    if session := active.get():
+    if session := current_session():
         if validate or promote:
             session.fallbacks.append("read: validation or local parameter promotion")
         else:
             from sbmlutils._native.reader import try_read
 
-            parsed = try_read(session, source)
+            parsed = try_read(session, source, strict_preservation=strict_preservation)
             if parsed is not None:
                 return parsed
 

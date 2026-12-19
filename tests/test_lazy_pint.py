@@ -23,7 +23,13 @@ native = doc.getModel().getUnitDefinition("mmol")
 assert native.getUnit(0).getScale() == -3
 assert "pint" not in sys.modules
 
-factory.UnitDefinition("ms", "millisecond").create_sbml(doc.getModel())
+from sbmlutils.native import use_python
+from sbmlutils._native import current_core
+if current_core() is not None:
+    factory.UnitDefinition("ms_native", "millisecond").create_sbml(doc.getModel())
+    assert "pint" not in sys.modules
+with use_python():
+    factory.UnitDefinition("ms", "millisecond").create_sbml(doc.getModel())
 assert "pint" in sys.modules
 from sbmlutils.factory import Q_, ureg
 from sbmlutils.factory import units

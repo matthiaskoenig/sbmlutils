@@ -44,15 +44,27 @@ For an upstream implementation, build the rule-variable index once when a valida
 
 Compare ordered error IDs, severity, package, location and messages across builds. Include missing and inconsistent units, doubles and symbolic exponents, rules and initial assignments, model edits between calls, invalid duplicates and comp flattening. Check memory on small models where an index may cost more than a scan.
 
-## Using the Rust prototype
+## Using the Rust backend
 
-See [What still needs Python](rust-coverage.md) for the 0.2.0 development feature comparison and fallback behavior.
+See [What still needs Python](rust-coverage.md) for the capabilities and limits of [sbmlutils-core 0.2.0](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.2.0).
 
 The implementation for [issue 529](https://github.com/matthiaskoenig/sbmlutils/issues/529) has three layers. The `sbmlsim-utils` crate in sbmlsim-core owns Core authoring, decoding, definition merging, document inspection, batch editing and partial validation. The sbmlutils-core workspace provides the Rust facade, Python wheel, CLI and JavaScript/WebAssembly module. The sbmlutils package keeps the mutable Python definitions, formula handling, preservation diagnostics, package support, file I/O and libSBML validation.
 
+### Installation
+
+The standalone wheel is a GitHub release asset. In a checkout, `uv sync --locked --extra dev` installs the locked `rust` group on Linux x86-64 with CPython. The wheel requires glibc 2.34 or newer and a standard CPython 3.12 or newer build. Use `uv sync --locked --extra dev --no-group rust` to skip it on incompatible systems.
+
+Installing `sbmlutils` from PyPI alone does not install this GitHub asset. To add it to an existing compatible environment, run
+
+```bash
+python -m pip install "https://github.com/matthiaskoenig/sbmlsim-core/releases/download/sbmlutils-core-v0.2.0/sbmlutils_core-0.2.0-cp312-abi3-manylinux_2_34_x86_64.whl#sha256=a6610665d8955f54df3fe90ef3ca6a39e67a71cc47c80fd02688d05260c93ed1"
+```
+
+On other platforms you can use the [source distribution](https://github.com/matthiaskoenig/sbmlsim-core/releases/download/sbmlutils-core-v0.2.0/sbmlutils_core-0.2.0.tar.gz#sha256=7d2702b365570dfde08dbbaa6fae6d1b718386695d1dfcd3b4c7b78401f75817) with a Rust toolchain, or keep using the Python implementations. The optional module is discovered on first use. Restart a running interpreter after installation.
+
 ### Building locally
 
-Choose one native provider after syncing the sbmlutils environment. A build of sbmlsim-core with `sbmlsim_core.sbml` provides generation, editing and validation through the standard simulation dependency. The public 0.96.0 wheel predates that interface. With that wheel installed, add a standalone sbmlutils-core wheel. The document API and new expression parsers require the 0.2.0 build. When both providers support `sbmlutils/1`, the high-level API prefers the simulation wheel.
+The high-level API looks for the standalone 0.2 bindings first and then compatible `sbmlsim_core.sbml` bindings. The public sbmlsim-core 0.96.0 wheel predates that interface. Older `sbmlutils/1` providers still work with explicit `use_rust()` for their supported operations.
 
 To build the small wheel, run the following from the sbmlutils checkout with the matching sbmlsim-core sources alongside it. The portable workspace uses the shared Rust crates from that same checkout. No solver submodules are required.
 
@@ -102,14 +114,18 @@ xml = edit_sbml(
 )
 ```
 
-Outside the context the normal Python backend runs, even with the wheel installed. Each call chooses its backend independently. The Rust reader and writer support a subset of Level 3 Core Versions 1 and 2, including units, functions, assignments, rules, reactions, local parameters, events and constraints. The 0.2.0 writer uses the Rust Level 3 parser for newly authored expressions and the Rust unit parser for supported unit strings. The host keeps libSBML syntax trees from parsed formulas. The reaction parser also uses Rust when constructing an equation inside the context. Reads requesting validation or local parameter promotion, strict construction, external annotations and unsupported content use the existing paths. Document notes, including those added by the factory, can trigger read fallback. The prototype can omit Python authoring hints. Use strict construction when those diagnostics matter.
+With a compatible 0.2 provider installed, `sbml_to_model` and `create_model` automatically use Rust to read and rewrite supported Level 3 Core models. This includes units, functions, assignments, rules, reactions, local parameters, events, constraints and simple XHTML notes. The Python objects remain mutable. Parsed formulas retain their libSBML syntax trees. The Rust writer resolves new Level 3 formulas in model and reaction scope.
+
+When authoring a new model, the factory automatically tries Rust for reaction equations and common unit expressions, with Python and Pint handling unsupported inputs. New models use the full factory writer by default to retain authoring hints. Use `with use_rust() as backend:` to request the Rust writer for new models as well and inspect per-context counts and fallback reasons. Some authoring hints are unavailable in that mode. Use `with sbmlutils.native.use_python():` to disable automatic dispatch in the current context. Explicit native operations such as `edit_sbml` always require Rust.
+
+Reads with validation or local parameter promotion, strict construction, external annotations and unsupported content use the full parser or writer. Document-level notes still produce a preservation warning and strict preservation still rejects them. Final validation uses libSBML regardless of which writer produced the file.
 
 For a small change, `edit_sbml` applies all edits together and returns XML without overwriting the source. It can change parameter values, add global parameters, change compartment sizes, set species initial quantities, and change names or units. Setting units does not convert values. Unrelated XML, including package content, remains in place. The function validates with libSBML by default and disables external model resolution. Use the regular file workflow for relative references. `inspect_sbml` returns a projection for querying. Do not rebuild a document from it.
 
 ### Verification
 
 ```bash
-pytest -q -x --tb=short tests/test_native.py
+python -m pytest -q -x --tb=short tests/test_native*.py
 SBMLUTILS_TEST_RUST=1 pytest -q -x -n 4 --tb=short -m sbml_testsuite
 python scripts/profile_rust.py
 python scripts/profile_rust.py --validate
@@ -117,20 +133,22 @@ python scripts/profile_rust.py --validate
 
 The semantic workers record native reads, writes and fallback reasons in each case directory's `backend.json`. The benchmark warms both paths, then alternates their order for five repetitions. It starts with the same in-memory Galactose XML and changes two parameter values. Factory totals include writing a file. The separate batch edit returns a string without constructing a mutable Python model. The optional validation run includes full libSBML checks in the write or edit time.
 
-### Prototype measurements
+### Galactose measurements with sbmlutils-core 0.2.0
 
-On Linux x86-64 with Python 3.14.10, libSBML 5.22.0 and the release build of sbmlutils-core 0.1.0a1, the warm medians for the two edits were as follows. The OpenMP and OpenBLAS thread counts were both one. Each row has its own median.
+The table shows warm medians over five repetitions on Linux x86-64 with Python 3.14.10, libSBML 5.22.0 and the released standalone wheel. OpenMP and OpenBLAS each used one thread. The Python baseline uses `use_python()` to disable automatic dispatch. Each row has its own median.
 
-| Operation | Python | Rust backend |
-| --- | ---: | ---: |
-| Read into mutable factory objects | 258.79 ms | 178.80 ms |
-| Write to a file without validation | 163.87 ms | 57.52 ms |
-| Factory round trip without validation | 454.65 ms | 258.33 ms |
-| Factory round trip with validation | 3,520.81 ms | 3,321.03 ms |
+| Operation | Python | Rust backend | Speedup |
+| --- | ---: | ---: | ---: |
+| Read into mutable factory objects | 239.02 ms | 173.76 ms | 1.38x |
+| Write to a file without validation | 149.58 ms | 50.86 ms | 2.94x |
+| Factory round trip without validation | 389.29 ms | 223.80 ms | 1.74x |
+| Factory round trip with full libSBML validation | 3,506.10 ms | 3,323.27 ms | 1.06x |
 
-The factory round trip was 1.76 times as fast without validation and 1.06 times as fast with validation. The separate in-memory batch took 20.14 ms without validation and 3,123.24 ms with validation. Validate the final artifact after a batch. Keep full validation enabled for normal use.
+The separate in-memory batch took 17.86 ms without validation and 3,132.42 ms with validation. Full libSBML validation accounts for most of the elapsed time in the validated workflows. When editing interactively, batch changes and validate the final artifact.
 
-Of 1,586 comparable semantic test cases, 1,102 used Rust for both reading and writing, 286 used Rust only for writing and 198 used the original paths for both. All matched the original simulation. This count excludes models that could not be simulated before conversion. For the Galactose document, the wheel and WebAssembly module produced identical UTF-8 bytes for the same batch and also for a separate decode and rebuild. Both outputs passed libSBML validation without warnings.
+### Earlier prototype coverage
+
+The 0.1.0a1 sweep covered 1,586 comparable semantic test cases. Of these, 1,102 used Rust for both reading and writing, 286 used Rust only for writing and 198 used the original paths for both. All matched the original simulation. This count excludes models that could not be simulated before conversion. For the Galactose document, the wheel and WebAssembly module produced identical UTF-8 bytes for the same batch and also for a separate decode and rebuild. Both outputs passed libSBML validation without warnings.
 
 ### Rust validation against libSBML
 

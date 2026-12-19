@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import libsbml
 
+from sbmlutils._native import current_core
 from sbmlutils.factory._core import (
     KeyValuePair,
     OptionalAnnotationsType,
@@ -380,7 +381,7 @@ class UnitDefinition(Sbase):
         return obj
 
     def _units_from_definition(self) -> list[Unit]:
-        """Compile the pint definition string into explicit units.
+        """Compile a supported expression in Rust or use the full Pint registry.
 
         Returns:
             the units the pint expression of `definition` resolves to
@@ -391,6 +392,20 @@ class UnitDefinition(Sbase):
                 the magnitude has no finite, non-zero root under the exponent
                 of the first unit
         """
+        core = current_core()
+        if (
+            core is not None
+            and hasattr(core, "parse_unit")
+            and isinstance(self.definition, str)
+        ):
+            try:
+                factors = core.parse_unit(self.definition)
+            except ValueError:
+                # The full Pint registry also handles custom names and conversions.
+                pass
+            else:
+                return [Unit(**factor) for factor in factors]
+
         from pint import UndefinedUnitError
 
         from sbmlutils.factory._pint import Q_, ureg

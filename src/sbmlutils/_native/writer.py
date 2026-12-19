@@ -14,45 +14,46 @@ from sbmlutils.reaction_equation import EquationPart
 _unit = f.UnitDefinition.get_uid_for_unit
 
 
-def _named(obj: Any) -> dict[str, Any]:
-    """Decline any metadata that the portable writer cannot carry yet."""
-    if (
-        obj.notes is not None
-        or obj.annotations
-        or obj.keyValuePairs
-        or getattr(obj, "port", None)
-        or getattr(obj, "uncertainties", None)
-        or getattr(obj, "replacedBy", None)
-    ):
-        raise ValueError("metadata or package content")
-    row: dict[str, Any] = {}
-    if obj.sid is not None:
-        row["id"] = obj.sid
-    if obj.name is not None:
-        row["name"] = obj.name
-    if obj.metaId is not None:
-        row["meta_id"] = obj.metaId
-    if obj.sboTerm is not None:
-        term = _sbo_term(obj.sboTerm)
-        if (
-            not isinstance(term, str)
-            or not term.startswith("SBO:")
-            or not term[4:].isdecimal()
-        ):
-            raise ValueError("nonstandard SBO term")
-        row["sbo_term"] = int(term[4:])
-    return row
-
-
-def _ref(part: EquationPart, *, modifier: bool = False) -> dict[str, Any]:
-    row = _named(part)
-    row["species"] = part.species
-    if not modifier:
-        row.update(stoichiometry=part.stoichiometry, constant=part.constant)
-    return row
-
-
 def _encode(document: f.Document, *, expressions: bool) -> dict[str, Any]:
+    def _named(obj: Any) -> dict[str, Any]:
+        """Decline any metadata that the portable writer cannot carry yet."""
+        if (
+            obj.annotations
+            or obj.keyValuePairs
+            or getattr(obj, "port", None)
+            or getattr(obj, "uncertainties", None)
+            or getattr(obj, "replacedBy", None)
+        ):
+            raise ValueError("metadata or package content")
+        row: dict[str, Any] = {}
+        if obj.notes is not None:
+            if not expressions or not obj.notes.startswith(("<body", "<html")):
+                raise ValueError("unsupported notes")
+            row["extensions"] = {"notes": f"<notes>{obj.notes}</notes>"}
+        if obj.sid is not None:
+            row["id"] = obj.sid
+        if obj.name is not None:
+            row["name"] = obj.name
+        if obj.metaId is not None:
+            row["meta_id"] = obj.metaId
+        if obj.sboTerm is not None:
+            term = _sbo_term(obj.sboTerm)
+            if (
+                not isinstance(term, str)
+                or not term.startswith("SBO:")
+                or not term[4:].isdecimal()
+            ):
+                raise ValueError("nonstandard SBO term")
+            row["sbo_term"] = int(term[4:])
+        return row
+
+    def _ref(part: EquationPart, *, modifier: bool = False) -> dict[str, Any]:
+        row = _named(part)
+        row["species"] = part.species
+        if not modifier:
+            row.update(stoichiometry=part.stoichiometry, constant=part.constant)
+        return row
+
     m = document.model
     if type(m) is not f.Model or document.sbml_level != 3:
         raise ValueError("requires a Level 3 Core model")

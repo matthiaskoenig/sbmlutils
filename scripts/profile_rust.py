@@ -3,14 +3,13 @@
 import argparse
 import gc
 import tempfile
-from contextlib import nullcontext
 from pathlib import Path
 from statistics import median
 from time import perf_counter
 
 from sbmlutils.console import console, quiet
 from sbmlutils.factory import create_model
-from sbmlutils.native import edit_sbml, use_rust
+from sbmlutils.native import edit_sbml, use_python, use_rust
 from sbmlutils.parser import sbml_to_model
 from sbmlutils.resources import GALACTOSE_TISSUE_SBML
 
@@ -36,7 +35,7 @@ def main() -> None:
             for rust in order:
                 label = "Rust" if rust else "Python"
                 gc.collect()
-                with use_rust() if rust else nullcontext() as session:
+                with use_rust() if rust else use_python() as session:
                     start = perf_counter()
                     model = sbml_to_model(source)
                     parsed = perf_counter()

@@ -16,7 +16,7 @@ print(results.is_valid())
 
 ## Experimental Rust checks
 
-Use `validate_sbml_rust` for quick feedback during editing. It accepts a path or XML string and checks a subset of Level 3 Core Versions 1 and 2. The [local build instructions](performance.md#building-locally) describe the two wheels that provide this operation.
+Use `validate_sbml_rust` for quick feedback during editing. It accepts a path or XML string and checks a subset of Level 3 Core Versions 1 and 2. See [installation](performance.md#installation) for the optional Rust backend.
 
 ```python
 from sbmlutils.native import validate_sbml_rust

@@ -1,44 +1,30 @@
-"""Opt-in Rust backend for the regular factory and parser, plus batch XML edits."""
+"""Rust backend for the regular factory and parser, plus batch XML edits."""
 
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from importlib import import_module
 from pathlib import Path
-from types import ModuleType
 from typing import Any, Literal, NotRequired, TypedDict
 
-from sbmlutils._native import Session, active
+from sbmlutils._native import Session, _core, active
 from sbmlutils.io import files
 from sbmlutils.io.sbml import validate_sbml
 from sbmlutils.validation import SBMLValidationError, ValidationOptions
 
 
-def _core(*, extended: bool = False) -> ModuleType:
-    bundled = getattr(import_module("sbmlsim_core"), "sbml", None)
-    if (
-        isinstance(bundled, ModuleType)
-        and getattr(bundled, "CONTRACT", None) == "sbmlutils/1"
-        and (not extended or hasattr(bundled, "decode_document"))
-    ):
-        return bundled
+@contextmanager
+def use_python() -> Generator[None]:
+    """Disable automatic Rust dispatch in this context, including nested calls."""
+    token = active.set(None)
     try:
-        core = import_module("sbmlutils_core")
-    except ModuleNotFoundError as e:
-        if e.name != "sbmlutils_core":
-            raise
-        raise ImportError(
-            "Install sbmlutils-core or a build of sbmlsim-core with sbmlutils/1"
-        ) from e
-    if getattr(core, "CONTRACT", None) != "sbmlutils/1":
-        raise ImportError("The installed sbmlutils-core must support sbmlutils/1")
-    if extended and not hasattr(core, "decode_document"):
-        raise ImportError("Document operations require sbmlutils-core 0.2 or newer")
-    return core
+        yield
+    finally:
+        active.reset(token)
 
 
 @contextmanager
 def use_rust() -> Generator[Session]:
-    """Route supported calls to sbml_to_model and create_model through Rust.
+    """Require a Rust provider and track eligible parser and factory calls.
 
     The returned session records native reads, writes and fallback reasons.
     Validation uses libSBML, including for files written by Rust. Exiting the
@@ -173,10 +159,11 @@ def validate_sbml_rust(
     The Rust implementation is shared by the simulation and utilities wheels.
     """
     xml = _xml(source)
-    simulation = import_module("sbmlsim_core")
-    validate = getattr(simulation, "validate_sbml", None)
-    if validate is None:
+    try:
         validate = getattr(_core(), "validate", None)
+    except ImportError:
+        # Early simulation wheels exposed only the top-level validator.
+        validate = getattr(import_module("sbmlsim_core"), "validate_sbml", None)
     if validate is None:
         raise ImportError("Rebuild the Rust wheel with validation support")
     report: RustValidationReport
