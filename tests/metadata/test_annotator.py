@@ -592,3 +592,70 @@ def test_annotation_sheet_rejects_xml_entities(tmp_path: Path) -> None:
     with pytest.raises((EntitiesForbidden, ValueError)) as exc:
         ModelAnnotator.read_annotations_df(path)
     assert isinstance(exc.value.__cause__ or exc.value, EntitiesForbidden)
+
+
+def test_annotation_targets_are_scoped_by_type() -> None:
+    """The model, a parameter and its rule can all match the same pattern."""
+    doc = libsbml.SBMLDocument(3, 2)
+    model = doc.createModel()
+    model.setId("k")
+    parameter = model.createParameter()
+    parameter.setId("k")
+    parameter.setConstant(False)
+    rule = model.createAssignmentRule()
+    rule.setVariable("k")
+    rule.setMath(libsbml.parseL3Formula("1"))
+    rows = [
+        ExternalAnnotation(
+            {
+                "pattern": "^k$",
+                "sbml_type": kind,
+                "annotation_type": "rdf",
+                "qualifier": qualifier,
+                "resource": "pubmed/123",
+            }
+        )
+        for kind, qualifier in [("model", "BQM_IS_DESCRIBED_BY"), ("rule", "BQB_IS")]
+    ]
+    annotator.annotate_sbml_doc(doc, rows)
+    restored = libsbml.readSBMLFromString(libsbml.writeSBMLToString(doc))
+    result = restored.getModel()
+    assert result.getNumCVTerms() == 1
+    assert result.getRuleByVariable("k").getNumCVTerms() == 1
+    assert result.getParameter("k").getNumCVTerms() == 0
+
+
+def test_bulk_species_annotations_avoid_model_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Use the matched species directly for formula and charge updates."""
+    doc = libsbml.SBMLDocument(3, 2)
+    doc.enablePackage(libsbml.FbcExtension.getXmlnsL3V1V2(), "fbc", True)
+    model = doc.createModel()
+    for sid in ("S1", "S2", "other"):
+        model.createSpecies().setId(sid)
+    rows = [
+        ExternalAnnotation(
+            {
+                "pattern": "^S",
+                "sbml_type": "species",
+                "annotation_type": kind,
+                "resource": value,
+            }
+        )
+        for kind, value in [("formula", "H2O"), ("charge", "0")]
+    ]
+
+    def fail_lookup(*_args: object) -> None:
+        pytest.fail("A bulk annotation searched the model for a matching species")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(libsbml.Model, "getElementBySId", fail_lookup)
+        patch.setattr(libsbml.Model, "getSpecies", fail_lookup)
+        annotator.annotate_sbml_doc(doc, rows)
+    for sid in ("S1", "S2"):
+        plugin = model.getSpecies(sid).getPlugin("fbc")
+        assert plugin.getChemicalFormula() == "H2O"
+        assert plugin.isSetCharge()
+        assert plugin.getCharge() == 0
+    assert not model.getSpecies("other").getPlugin("fbc").isSetCharge()

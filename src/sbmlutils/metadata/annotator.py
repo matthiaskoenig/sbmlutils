@@ -1,21 +1,14 @@
-"""Annotation of SBML models.
+"""Apply annotations from a CSV or Excel table to an SBML model.
 
-Handle the XML annotations and notes in SBML.
-Annotate models from information in annotation csv files.
-Thereby a model can be fully annotated from information
-stored in a separate annotation store.
-
-Annotation is performed via searching for ontology terms which describe the model and
-model components.
-A standard workflow is looking up the components for instance in things like OLS
-ontology lookup service.
+Each row selects a type of element and a pattern for its identifier. Use
+`annotate_sbml` for files or `annotate_sbml_doc` for a libSBML document.
 """
 
 from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -295,31 +288,17 @@ def annotate_sbml(
 def annotate_sbml_doc(
     doc: libsbml.SBMLDocument, external_annotations: list[ExternalAnnotation]
 ) -> libsbml.SBMLDocument:
-    """Annotates given SBML document using the annotations file.
-
-    :param doc: SBMLDocument
-    :param external_annotations: ModelAnnotations
-    :return: annotated SBMLDocument
-    """
+    """Apply the rows in order and return the same document."""
     annotator = ModelAnnotator(doc, external_annotations)
     annotator.annotate_model()
     return doc
 
 
 class ExternalAnnotation:
-    """Class for handling SBML annotations defined in external source.
+    """One row in an annotation table.
 
-    This corresponds to a single entry in the external annotation file.
-    Allows to handle more complex annotation scenarios, e.g. patterns for
-    identifiers.
-
-    The columns are:
-        pattern
-        sbml_type
-        annotation_type
-        qualifier
-        resource
-        name
+    Use a regular expression in `pattern` to match several IDs at once.
+    For example, `^S[0-9]+$` matches `S1` and `S20`, but skips `ATP`.
     """
 
     # allowed SBML types for annotation
@@ -403,97 +382,83 @@ class ExternalAnnotation:
 
 
 class ModelAnnotator:
-    """Helper class for annotating SBML models."""
+    """Apply annotation rows to elements of a libSBML document."""
 
     def __init__(
         self, doc: libsbml.SBMLDocument, annotations: Iterable[ExternalAnnotation]
     ):
-        """Initialize ModelAnnotator.
+        """Select the document's model and the rows to apply.
 
-        :param doc: SBMLDocument
-        :param annotations: iterable of ModelAnnotation
-        :raises ValueError: if the document has no model, whose elements the
-            annotations are for
+        Raises:
+            ValueError: If the document has no model.
         """
         self.doc = doc
         model: libsbml.Model | None = doc.getModel()
         if model is None:
             raise ValueError("SBML without a model cannot be annotated.")
-        self.model: libsbml.Model = model
+        self.model = model
         self.annotations = annotations
 
-        # prepare dictionary for lookup of ids
-        self.id_dict = self._get_ids_from_model()
+    def _target_lists(self) -> dict[str, Collection[libsbml.SBase]]:
+        """Keep IDs scoped to the element type selected by a row."""
+        model = self.model
+        groups: dict[str, Collection[libsbml.SBase]] = {
+            "model": [model],
+            "unit": model.getListOfUnitDefinitions(),
+            "compartment": model.getListOfCompartments(),
+            "species": model.getListOfSpecies(),
+            "parameter": model.getListOfParameters(),
+            "reaction": model.getListOfReactions(),
+            "rule": model.getListOfRules(),
+            "event": model.getListOfEvents(),
+        }
+        fbc = model.getPlugin("fbc")
+        if fbc is not None:
+            groups["fbc:geneproduct"] = fbc.getListOfGeneProducts()
+        return groups
+
+    @staticmethod
+    def _target_id(element: libsbml.SBase) -> str:
+        """Match rules by the variable they set, including in Level 3 Version 2."""
+        if isinstance(element, libsbml.Rule):
+            return element.getVariable()
+        return element.getId()
+
+    @property
+    def id_dict(self) -> dict[str, list[str]]:
+        """List the target IDs in document order, grouped by element type."""
+        return {
+            kind: [self._target_id(element) for element in elements]
+            for kind, elements in self._target_lists().items()
+            if elements
+        }
 
     def annotate_model(self) -> None:
-        """Annotate the model with the given annotations.
+        """Apply each row to all matching elements, in table order.
 
-        This annotates a whole document, so a resource which cannot be
-        canonicalized is reported once for its collection rather than once
-        for every element it is written on, see `collect_resource_losses`.
+        A rule and the parameter it sets can share the same target ID. Index
+        each requested type separately and only for this pass, so a later
+        pass sees edits to the document.
         """
-        # writes all annotations
+        groups = self._target_lists()
+        indices: dict[str, dict[str, libsbml.SBase]] = {}
         with collect_resource_losses():
-            for a in self.annotations:
-                pattern = a.pattern
-                if a.sbml_type == "document":
-                    elements = [self.doc]
-                else:
-                    # lookup of allowed ids for given sbmlutils type
-                    ids = self.id_dict.get(a.sbml_type, None)
-                    elements = []
-                    if ids:
-                        # find the subset of ids matching the pattern
-                        pattern_ids = ModelAnnotator._get_matching_ids(ids, pattern)
-                        elements = ModelAnnotator._elements_from_ids(
-                            self.model, pattern_ids, sbml_type=a.sbml_type
-                        )
-
-                self._annotate_elements(elements, a)
-
-    def _get_ids_from_model(self) -> dict[str, list[str]]:
-        """Create dictionary of ids for given model for lookup.
-
-        :return:
-        """
-        id_dict = {}
-        id_dict["model"] = [self.model.getId()]
-
-        lof = self.model.getListOfUnitDefinitions()
-        if lof:
-            id_dict["unit"] = [item.getId() for item in lof]
-
-        lof = self.model.getListOfCompartments()
-        if lof:
-            id_dict["compartment"] = [item.getId() for item in lof]
-
-        lof = self.model.getListOfSpecies()
-        if lof:
-            id_dict["species"] = [item.getId() for item in lof]
-
-        lof = self.model.getListOfParameters()
-        if lof:
-            id_dict["parameter"] = [item.getId() for item in lof]
-
-        lof = self.model.getListOfReactions()
-        if lof:
-            id_dict["reaction"] = [item.getId() for item in lof]
-
-        lof = self.model.getListOfRules()
-        if lof:
-            id_dict["rule"] = [item.getVariable() for item in lof]
-
-        lof = self.model.getListOfEvents()
-        if lof:
-            id_dict["event"] = [item.getId() for item in lof]
-
-        fbc_model = self.model.getPlugin("fbc")
-        if fbc_model is not None:
-            lof = fbc_model.getListOfGeneProducts()
-            if lof:
-                id_dict["fbc:geneproduct"] = [item.getId() for item in lof]
-
-        return id_dict
+            for row in self.annotations:
+                kind = row.sbml_type
+                if kind == "document":
+                    self._annotate_elements([self.doc], row)
+                    continue
+                if kind not in indices:
+                    index: dict[str, libsbml.SBase] = {}
+                    for element in groups.get(kind, ()):
+                        sid = self._target_id(element)
+                        if sid or kind == "model":
+                            index.setdefault(sid, element)
+                    indices[kind] = index
+                targets = indices[kind]
+                if targets:
+                    matches = self._get_matching_ids(targets, row.pattern)
+                    self._annotate_elements((targets[sid] for sid in matches), row)
 
     @staticmethod
     def _get_matching_ids(ids: Iterable[str], pattern: str) -> list[str]:
@@ -506,45 +471,10 @@ class ModelAnnotator:
             )
         return matches
 
-    @staticmethod
-    def _elements_from_ids(
-        model: libsbml.Model, sbml_ids: Iterable[str], sbml_type: str | None = None
-    ) -> list[libsbml.SBase]:
-        """Get list of SBML elements from given ids.
-
-        :param model: SBML model
-        :param sbml_ids: SBML SIds
-        :param sbml_type: type of SBML objects
-        :return:
-        """
-        elements = []
-        for sid in sbml_ids:
-            if sbml_type == "rule":
-                e = model.getRuleByVariable(sid)
-            elif sbml_type == "unit":
-                e = model.getUnitDefinition(sid)
-            else:
-                # returns the first element with id
-                # FIXME: this is very slow in a loop, better solution required via
-                e = model.getElementBySId(sid)
-            if e is None:
-                if sid == model.getId():
-                    e = model
-                else:
-                    logger.warning("Element not found for sid: '%s'.", sid)
-                    continue
-            elements.append(e)
-        return elements
-
     def _annotate_elements(
         self, elements: Iterable[libsbml.SBase], ex_a: ExternalAnnotation
     ) -> None:
-        """Annotate given elements with annotation.
-
-        :param elements: SBase elements to annotate
-        :param ex_a: annotation
-        :return:
-        """
+        """Apply one row to its matching elements."""
         for e in elements:
             if ex_a.annotation_type == "rdf":
                 if ex_a.qualifier is None:
@@ -566,8 +496,7 @@ class ModelAnnotator:
                         "Chemical formula or Charge can only be set on species."
                     )
                 else:
-                    s = self.model.getSpecies(e.getId())
-                    splugin = s.getPlugin("fbc")
+                    splugin = e.getPlugin("fbc")
                     if splugin is None:
                         logger.error(
                             "FbcSpeciesPlugin does not exist, add "
