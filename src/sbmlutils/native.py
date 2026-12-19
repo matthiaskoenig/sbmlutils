@@ -104,6 +104,7 @@ class RustFinding(TypedDict):
     """A Core diagnostic with one-based source coordinates and a libSBML rule ID."""
 
     code: int
+    package: NotRequired[str]
     severity: Literal["error", "warning"]
     line: int
     column: int
@@ -145,7 +146,10 @@ class RustValidationReport(TypedDict):
 
 
 def validate_sbml_rust(
-    source: Path | str, *, sources: Mapping[str, str | Path] | None = None
+    source: Path | str,
+    *,
+    sources: Mapping[str, str | Path] | None = None,
+    validation_options: ValidationOptions | None = None,
 ) -> RustValidationReport:
     """Screen Level 3 Core XML with optional explicit comp dependencies.
 
@@ -158,9 +162,13 @@ def validate_sbml_rust(
     """
     from sbmlutils._native.validation import validate_xml
 
+    if validation_options is not None and not validation_options._rust_enabled():
+        raise ValueError("validate_sbml_rust requires the Rust backend")
     documents = (
         {name: _xml(doc) for name, doc in sources.items()}
         if sources is not None
         else None
     )
-    return validate_xml(_core(), _xml(source), sources=documents)
+    return validate_xml(
+        _core(), _xml(source), sources=documents, options=validation_options
+    )

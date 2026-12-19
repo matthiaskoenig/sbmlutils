@@ -271,7 +271,11 @@ class ValidationOptions:
     * `backend`: The default `rust` checks supported Level 3 Core inputs.
     The Rust profile is partial. Inspect `result.complete` or request
     `libsbml` for reference validation. `auto` is an alias for the default.
-    Unsupported inputs and customized check categories use libSBML.
+    Unsupported inputs and older wheels without configurable checks use libSBML
+    when the requested checks cannot run in Rust.
+
+    * `rust_packages`: Allow the Rust package checks in supported namespaces.
+    External or unresolved compositions still use the reference reader.
 
     * `general_consistency`: Check SBML language constructs (2xxxx).
     * `identifier_consistency`: Check identifiers and references (103xx).
@@ -314,6 +318,7 @@ class ValidationOptions:
     modeling_practice: bool = True
     comp_flat_model: bool = True
     backend: Literal["auto", "libsbml", "rust"] = "rust"
+    rust_packages: bool = False
 
     def for_final_output(self) -> ValidationOptions:
         """Require reference validation for a strict factory write."""
@@ -348,15 +353,34 @@ class ValidationOptions:
         )
 
     def _rust_enabled(self) -> bool:
-        """The Rust profile does not implement configurable check categories."""
+        """Validate backend selection before attempting native dispatch."""
         if self.backend not in ("auto", "libsbml", "rust"):
             raise ValueError(f"Unknown validation backend: {self.backend}")
-        return (
-            self.backend != "libsbml"
-            and self.internal_consistency
-            and self.comp_flat_model
-            and all(enabled for _, _, enabled in self._categories())
+        return self.backend != "libsbml"
+
+    def _rust_options(self) -> dict[str, bool]:
+        """Pass only overrides so a default check still works with older bindings."""
+        checks = (
+            "internal_consistency",
+            "general_consistency",
+            "identifier_consistency",
+            "mathml_consistency",
+            "units_consistency",
+            "sbo_consistency",
+            "overdetermined_model",
+            "modeling_practice",
+            "comp_flat_model",
         )
+        return {key: False for key in checks if not getattr(self, key)}
+
+    @classmethod
+    def full(cls, *, log_errors: bool = True) -> ValidationOptions:
+        """Enable every Rust check, including strict dimensional analysis.
+
+        This also opts in to supported packages. Inspect the report for scope.
+        Use backend="libsbml" for independent reference validation.
+        """
+        return cls(log_errors=log_errors, rust_packages=True)
 
     @classmethod
     def fast(cls, *, log_errors: bool = True) -> ValidationOptions:
@@ -942,9 +966,12 @@ def validate_doc(
         and doc.getLevel() == 3
         and doc.isSetModel()
         and not doc.getNumErrors()
-        and all(
-            doc.getPlugin(i).getPackageName() == "l3v2extendedmath"
-            for i in range(doc.getNumPlugins())
+        and (
+            options.rust_packages
+            or all(
+                doc.getPlugin(i).getPackageName() == "l3v2extendedmath"
+                for i in range(doc.getNumPlugins())
+            )
         )
     ):
         from sbmlutils._native import current_core
@@ -952,7 +979,11 @@ def validate_doc(
 
         if (core := current_core()) is not None:
             result = try_validate(
-                core, libsbml.writeSBMLToString(doc), options, title, doc.getVersion()
+                core,
+                libsbml.writeSBMLToString(doc),
+                options,
+                title,
+                None if options.rust_packages else doc.getVersion(),
             )
             if result is not None:
                 return result

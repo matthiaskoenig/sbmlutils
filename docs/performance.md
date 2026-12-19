@@ -179,6 +179,8 @@ The Galactose tissue model produced zero findings in each run on Linux x86-64 wi
 
 The previous default ran both engines and took 3,119.42 ms on the same input. The new default was about 129 times faster on this example. The profiles have different coverage. Request the reference backend for full validation.
 
+With a configurable native build, the same three-repeat benchmark measured 25.62 ms for `ValidationOptions.full()`, 23.63 ms for `ValidationOptions.fast()` and 3,170.84 ms for the libSBML reference. This model has no packages. The full preset includes all implemented Rust checks and has the same coverage as the default on this input.
+
 The Linux Python 3.14 CI job compares all vendored Level 3 Version 1 and Version 2 semantic documents. The default Rust API handled 2,992 of 3,303 inputs in this run. The comparison uses the direct Rust bindings for the remaining inputs, including hierarchical documents with explicit sources. It counts each diagnostic by document, rule ID and severity, including repeated findings. The `--check` option fails on a difference in errors or warnings, an unresolved composition or a truncated report.
 
 For the flattened comparisons, install sbmlsim-core 0.97.0 or later. This version removes empty lists after deletions in six Level 3 Version 1 cases. The script compares both validators on identical XML and separately flags differences between the embedded and installed flatteners. For the original measurements use the [0.1.0 tag](https://github.com/matthiaskoenig/sbmlsim-core/tree/sbmlutils-core-v0.1.0).

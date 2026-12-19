@@ -14,6 +14,8 @@ print(result.error_count, result.warning_count, result.all_count)
 if result.rust_report is not None:
     print(result.rust_report["skipped"])
 
+full = validate_sbml("model.xml", ValidationOptions.full())
+fast = validate_sbml("model.xml", ValidationOptions.fast())
 reference = validate_sbml("model.xml", ValidationOptions(backend="libsbml"))
 ```
 
@@ -23,7 +25,7 @@ reference = validate_sbml("model.xml", ValidationOptions(backend="libsbml"))
 
 On supported XML, `ValidationOptions(backend="rust")` is the default. The older `"auto"` setting follows the same policy. The returned errors and warnings come from Rust. `result.backend == "rust"` and `result.complete == False` identify a partial check. A true `is_valid()` means that the requested checks found no errors. The test suite compares the Rust findings with libSBML independently.
 
-`validate_doc` checks a serialized snapshot of a mutable Level 3 Core document. Source coordinates refer to that snapshot. Documents with reader diagnostics, package models, disabled check categories, inputs beyond the native limits, truncated reports and unavailable bindings use libSBML. In those cases `result.backend` is `"libsbml"`. The same reference path is available explicitly through `ValidationOptions(backend="libsbml")` or the `use_python()` context.
+`validate_doc` checks a serialized snapshot of a mutable Level 3 Core document. Source coordinates refer to that snapshot. Reader diagnostics, unsupported packages, external model references, failed flattening, inputs beyond native limits, truncated reports and unavailable bindings trigger libSBML fallback. In those cases `result.backend` is `"libsbml"`. The same reference path is available explicitly through `ValidationOptions(backend="libsbml")` or the `use_python()` context.
 
 For direct access to the partial Rust profile without the libSBML reader use `validate_sbml_rust`. It accepts a path or XML string and checks a subset of Level 3 Core Versions 1 and 2. See [installation](performance.md#installation) for the available bindings.
 
@@ -39,7 +41,7 @@ The report includes a `complete` flag that is always false, a list of skipped ch
 
 Rust checks Core element placement, list cardinality, required and unexpected attributes, numeric values and identifiers. It checks SBO terms against a snapshot of the libSBML 5.22.0 ontology, including obsolete and unrecognized terms and element-specific placement. The MathML pass checks operator arity, attributes, scopes, function calls and selected Version 1 number and Boolean types. It detects dependency cycles and distinguishes ordinary rate-rule feedback from circular derivative references through `rateOf`.
 
-Unit analysis covers Core unit kinds, scales and multipliers, fractional powers, piecewise values, delays and common built-in functions. It binds arguments in user-defined functions to infer return dimensions. The analysis bounds expansion of nested calls. It also checks selected FBC v1 through v3 flux bounds, objectives, strict stoichiometries and gene associations, comp v1 references and distrib v1 uncertainty types and numeric attributes.
+Unit analysis covers Core unit kinds, scales and multipliers, fractional powers, piecewise values, delays and common built-in functions. It binds arguments in user-defined functions to infer return dimensions. The analysis bounds expansion of nested calls. It checks operations within constraints, triggers, algebraic rules and event assignments, and infers the units of `rateOf`. Version 1 function results participate in Boolean and numeric type checks. It also checks selected FBC v1 through v3 flux bounds, objectives, strict stoichiometries and gene associations, comp v1 references and distrib v1 uncertainty types and numeric attributes.
 
 The 0.2.0 checks include constant conversion factors, species participation in kinetic laws, blank initial values and restrictions on Level 3 Version 2 `rateOf`. Internal model definitions receive independent FBC and distrib checks. A separate CLI comparison exercises the new checks against libSBML on 20 targeted cases.
 
@@ -76,13 +78,16 @@ Source findings include definition diagnostics and structural problems introduce
 
 ## Consistency checks
 
-Customize the reference checks with `ValidationOptions`.
+`ValidationOptions.full()` enables all implemented Rust passes and opts into native checks for comp v1, FBC v1 through v3 and distrib v1. The default uses the same checks for plain Core documents and sends package models to libSBML. Both presets keep the partial coverage marker on native results. The full preset describes the selected passes. It does not certify complete specification coverage.
+
+`ValidationOptions.fast()` skips dimensional analysis. Unit identifiers and MathML references remain checked. Customize either preset with `dataclasses.replace` or construct the options directly.
 
 ```python
 from sbmlutils.validation import ValidationOptions
 
 options = ValidationOptions(
-    backend="libsbml",
+    backend="rust",
+    rust_packages=True,  # opt into supported package checks
     general_consistency=True,  # the SBML language constructs
     identifier_consistency=True,  # the identifiers used in the model
     units_consistency=True,  # the units of every quantity and formula
@@ -97,9 +102,11 @@ options = ValidationOptions(
 )
 ```
 
-The reference backend enables every category by default. `ValidationOptions.fast()` disables only unit analysis and runs the remaining libSBML checks. This preset can take longer than the default Rust profile.
+The configurable validator requires a matching build of sbmlsim-core or sbmlutils-core. The released 0.97.0 and 0.2.0 wheels predate these switches. With those wheels, customized categories and package inputs use libSBML in the high-level API. The direct Rust API rejects unsupported category overrides.
 
-`modeling_practice` reports style recommendations (an unset unit, a parameter which is never used) rather than errors, so it is the first one to turn off when the report gets noisy.
+Pass `validation_options=ValidationOptions(comp_flat_model=False)` to `validate_sbml_rust` to check the source and internal definitions without instantiating the hierarchy. When enabled, flattened models inherit the same category settings. XML reader diagnostics remain active when consistency checks are disabled. The internal pass can report a persisted invalid field a second time.
+
+`modeling_practice` controls recommendations such as a missing initial parameter value. Missing units belong to unit consistency.
 
 libsbml validates a comp document by checking every model definition and then flattening a copy of the document and checking the flat model, which it reports as `CompFlatModelNotValid` followed by the errors of the flat model. A workflow which flattens the model with `flatten_sbml` and validates the flat model anyway skips the second check of it with `ValidationOptions(comp_flat_model=False)`, which takes about a sixth off the validation of a comp model with many model definitions.
 

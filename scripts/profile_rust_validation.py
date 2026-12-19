@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
@@ -14,7 +15,7 @@ from sbmlsim_core import flatten_comp
 from sbmlutils.console import console, quiet
 from sbmlutils.factory.comp import flatten_sbml_doc
 from sbmlutils.io import files, read_sbml, validate_sbml
-from sbmlutils.native import RustValidationReport, validate_sbml_rust
+from sbmlutils.native import RustValidationReport, _core, validate_sbml_rust
 from sbmlutils.resources import GALACTOSE_TISSUE_SBML, SBML_TESTSUITE_DIR
 from sbmlutils.validation import ValidationOptions, ValidationResult
 
@@ -31,23 +32,30 @@ def _findings(report: RustValidationReport | ValidationResult) -> Findings:
     return Counter((item["code"], item["severity"]) for item in report["findings"])
 
 
+def _validate(xml: str, options: ValidationOptions | None = None) -> ValidationResult:
+    with quiet():
+        return validate_sbml(xml, options, allow_external_models=False)
+
+
 def _reference(xml: str) -> ValidationResult:
-    with quiet():
-        return validate_sbml(
-            xml, ValidationOptions(backend="libsbml"), allow_external_models=False
-        )
+    return _validate(xml, ValidationOptions(backend="libsbml"))
 
 
-def _default(xml: str) -> ValidationResult:
-    with quiet():
-        return validate_sbml(xml, allow_external_models=False)
+def _full(xml: str) -> ValidationResult:
+    return _validate(xml, ValidationOptions.full())
+
+
+def _fast(xml: str) -> ValidationResult:
+    return _validate(xml, ValidationOptions.fast())
 
 
 def _benchmark(model: Path, repeat: int) -> None:
     xml = files.read_text(model)
     calls = [
         ("Rust partial", validate_sbml_rust),
-        ("API default", _default),
+        ("API default", _validate),
+        ("API full", _full),
+        ("API fast", _fast),
         ("libSBML full", _reference),
     ]
     engines: dict[str, str] = {}
@@ -66,8 +74,13 @@ def _benchmark(model: Path, repeat: int) -> None:
             if i:
                 times[label].append(1000 * elapsed)
         calls.reverse()
-    if baseline["API default"] != baseline["libSBML full"]:
-        raise RuntimeError("Default validation disagrees with libSBML")
+    for label in ("API default", "API full"):
+        if baseline[label] != baseline["libSBML full"]:
+            raise RuntimeError(f"{label} disagrees with libSBML")
+    if baseline["API fast"] != _findings(
+        _validate(xml, replace(ValidationOptions.fast(), backend="libsbml"))
+    ):
+        raise RuntimeError("Fast validation disagrees with the same libSBML checks")
     console.print(f"{model.name}  {repeat} measured repetitions after warm-up")
     for label, samples in times.items():
         console.print(
@@ -121,12 +134,16 @@ def _sweep(*, check: bool) -> None:
     incomplete: list[str] = []
     flat_differences: list[str] = []
     flattener_differences: list[str] = []
+    configurable = getattr(_core(), "VALIDATION_OPTIONS", False)
+    native_full = native_fast = 0
+    fast_reference = replace(ValidationOptions.fast(), backend="libsbml")
     flattened = external = native_defaults = 0
     for path in paths:
         xml = files.read_text(path)
         case = path.stem
         sources: dict[str, str] = {}
         reference_flat = None
+        default = None
         if "listOfSubmodels" in xml or "listOfModelDefinitions" in xml:
             sources = _fixture_sources(path, xml)
             reference, reference_flat = _composition_reference(xml, sources)
@@ -135,7 +152,7 @@ def _sweep(*, check: bool) -> None:
             rust = _findings(result)
         else:
             reference = _findings(_reference(xml))
-            default = _default(xml)
+            default = _validate(xml)
             if default.rust_report is None:
                 # A fallback must never compare libSBML against itself.
                 result = validate_sbml_rust(xml)
@@ -148,6 +165,22 @@ def _sweep(*, check: bool) -> None:
                     raise RuntimeError(
                         f"Lost Rust findings in the Python API for {case}"
                     )
+        if configurable and not sources:
+            full = _full(xml)
+            if full.backend != "rust":
+                incomplete.append(f"{case} (full preset fell back)")
+            else:
+                native_full += 1
+                if _findings(full) != reference:
+                    differences.append(f"{case} (full preset)")
+            if default is not None and default.backend == "rust":
+                fast = _fast(xml)
+                if fast.backend != "rust":
+                    incomplete.append(f"{case} (fast preset fell back)")
+                else:
+                    native_fast += 1
+                    if _findings(fast) != _findings(_validate(xml, fast_reference)):
+                        differences.append(f"{case} (fast preset)")
         if rust != reference:
             differences.append(case)
         matched.update(rust & reference)
@@ -183,6 +216,10 @@ def _sweep(*, check: bool) -> None:
         f"{len(differences)} with differing counts, {len(incomplete)} incomplete"
     )
     console.print(f"{native_defaults} documents validated through the default Rust API")
+    if configurable:
+        console.print(
+            f"Compared {native_full} full and {native_fast} fast Rust checks with libSBML"
+        )
     console.print(
         f"{matched.total()} matched by code and severity, "
         f"{missed.total()} libSBML only, {extra.total()} Rust only"

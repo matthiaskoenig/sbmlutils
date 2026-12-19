@@ -42,14 +42,14 @@ def _screening_result(report: RustValidationReport, version: int) -> ValidationR
             column=item["column"],
             message=item["message"],
             short_message=rule.getShortMessage() or item["message"],
-            package="core",
+            package=item.get("package", "core"),
         )
         (result.errors if error else result.warnings).append(finding)
     return result
 
 
-def _core_version(xml: str) -> int | None:
-    """Identify unextended Core documents without constructing a libSBML tree.
+def _core_version(xml: str, packages: tuple[str, ...] = ()) -> int | None:
+    """Identify supported Level 3 documents without constructing a libSBML tree.
 
     Only inspect the root. Unusual prologs, DTDs and package declarations
     go to the reader that understands document locations and package policy.
@@ -69,10 +69,14 @@ def _core_version(xml: str) -> int | None:
         if name.split(":")[-1] != "sbml" or attrs.get("level") != "3":
             return
         for key, value in attrs.items():
-            if key.endswith(":required") or (
+            if key.endswith(":required"):
+                if attrs.get("xmlns:" + key.split(":")[0]) not in packages:
+                    return
+            elif (
                 key.startswith("xmlns:")
                 and "/sbml/level3/" in value
                 and not value.endswith("/core")
+                and value not in packages
             ):
                 return
         if attrs.get("version") in ("1", "2"):
@@ -87,12 +91,26 @@ def _core_version(xml: str) -> int | None:
 
 
 def validate_xml(
-    core: ModuleType, xml: str, *, sources: dict[str, str] | None = None
+    core: ModuleType,
+    xml: str,
+    *,
+    sources: dict[str, str] | None = None,
+    options: ValidationOptions | None = None,
 ) -> RustValidationReport:
     """Call the shared engine and verify the report contract at the boundary."""
-    report: RustValidationReport = (
-        core.validate(xml) if sources is None else core.validate(xml, sources=sources)
-    )
+    settings = options._rust_options() if options else {}
+    if settings:
+        if not getattr(core, "VALIDATION_OPTIONS", False):
+            raise ValueError("This Rust wheel does not support validation options")
+        report: RustValidationReport = core.validate(
+            xml, sources=sources, options=settings
+        )
+    else:
+        report = (
+            core.validate(xml)
+            if sources is None
+            else core.validate(xml, sources=sources)
+        )
     if report.get("profile") != "sbml-core/1" or report.get("complete") is not False:
         raise ValueError("Unexpected Rust validation contract")
     return report
@@ -108,17 +126,33 @@ def try_validate(
     """Run one native check or defer unsupported inputs to the reference reader."""
     start = time.perf_counter()
     if version is None:
-        version = _core_version(xml)
+        packages = (
+            tuple(getattr(core, "VALIDATION_PACKAGES", ()))
+            if options.rust_packages
+            else ()
+        )
+        if packages and "externalModelDefinition" in xml:
+            return None
+        version = _core_version(xml, packages)
         if version is None:
             return None
     try:
-        report = validate_xml(core, xml)
+        report = validate_xml(core, xml, options=options)
     except ValueError:
         return None
-    if report["truncated"] or "hierarchy" in report:
+    hierarchy = report.get("hierarchy")
+    if report["truncated"] or (
+        hierarchy is not None
+        and (not options.rust_packages or hierarchy["status"] != "flattened")
+    ):
         return None
     result = _screening_result(report, version)
     _print_report(
-        title, _file_uri(title), result, options, False, time.perf_counter() - start
+        title,
+        _file_uri(title),
+        result,
+        options,
+        hierarchy is not None,
+        time.perf_counter() - start,
     )
     return result
