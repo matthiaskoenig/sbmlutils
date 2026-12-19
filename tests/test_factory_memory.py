@@ -9,6 +9,7 @@ import pytest
 from sbmlutils.factory import Model, Parameter, create_model
 from sbmlutils.factory import model as factory
 from sbmlutils.io import read_sbml, sbml
+from sbmlutils.native import use_python
 from sbmlutils.validation import ValidationOptions, ValidationResult
 
 
@@ -33,7 +34,11 @@ def test_release_document_before_validation(
 
     monkeypatch.setattr(factory, "write_sbml", write)
     monkeypatch.setattr(sbml, "validate_sbml", check)
-    result = create_model(Model("example"), path, validate=False, raise_on_error=True)
+    # Only the reference writer constructs a libSBML tree.
+    with use_python():
+        result = create_model(
+            Model("example"), path, validate=False, raise_on_error=True
+        )
     assert result.validation is not None
     assert result.validation.is_valid()
 

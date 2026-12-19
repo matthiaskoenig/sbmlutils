@@ -73,7 +73,11 @@ def build_document(
     xml: str = _core(extended=True).build(definition)
     if validate:
         result = validate_sbml(
-            xml, validation_options=validation_options, allow_external_models=False
+            xml,
+            validation_options=validation_options.for_final_output()
+            if validation_options
+            else None,
+            allow_external_models=False,
         )
         if not result.is_valid():
             raise SBMLValidationError(result, "Generated SBML failed validation")
@@ -95,7 +99,11 @@ def edit_sbml(
     xml: str = _core().edit(_xml(source), edits)
     if validate:
         result = validate_sbml(
-            xml, validation_options=validation_options, allow_external_models=False
+            xml,
+            validation_options=validation_options.for_final_output()
+            if validation_options
+            else None,
+            allow_external_models=False,
         )
         if not result.is_valid():
             raise SBMLValidationError(result, "Edited SBML failed validation")

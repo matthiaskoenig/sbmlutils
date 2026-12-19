@@ -6,6 +6,7 @@ from unittest.mock import patch
 import libsbml
 import pytest
 from structural import structural_diff
+from test_roundtrip import SEMANTIC_DIR, requires_testsuite
 
 from sbmlutils.factory import (
     AssignmentRule,
@@ -24,7 +25,6 @@ from sbmlutils.native import (
 )
 from sbmlutils.parser import sbml_to_model
 from sbmlutils.reaction_equation import ReactionEquation
-from sbmlutils.resources import SBML_TESTSUITE_DIR
 from sbmlutils.validation import PreservationError, SBMLValidationError
 
 try:
@@ -47,7 +47,8 @@ def test_automatic_roundtrip_and_python_override(tmp_path: Path) -> None:
         patch.object(core, "decode_document", wraps=core.decode_document) as decode,
     ):
         create_model(model, path, validate=False)
-        build.assert_not_called()
+        build.assert_called_once()
+        build.reset_mock()
         with use_python():
             reference = sbml_to_model(path)
             decode.assert_not_called()
@@ -201,11 +202,12 @@ def check_package(path: Path) -> None:
 
 
 @pytest.mark.sbml_testsuite
+@requires_testsuite
 def test_package_suite() -> None:
     """Exercise all semantic comp, distrib and FBC cases and local fixtures."""
     from scripts.package_report import fixtures, testsuite_cases
 
-    cases = testsuite_cases(SBML_TESTSUITE_DIR / "semantic")
+    cases = testsuite_cases(SEMANTIC_DIR)
     assert cases
     for _, path in cases + fixtures():
         check_package(path)

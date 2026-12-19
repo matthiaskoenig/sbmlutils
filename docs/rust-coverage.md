@@ -11,8 +11,8 @@ For a browser or native application, use the same Rust engine through WebAssembl
 | Display fields or counts | `native.inspect_sbml` | Returns a view of the document. Always keep the XML for subsequent edits. |
 | Change selected values or names | `native.edit_sbml` | Retains the XML outside the edited spans and validates the result with libSBML by default. |
 | Edit definitions including packages | `native.decode_document` and `native.build_document` | Returns editable dictionaries with nested package content, metadata and MathML. The build validates by default. Unsupported structures raise errors. |
-| Work with mutable factory classes | `parser.sbml_to_model` and `factory.create_model` | Eligible Core round trips, reaction equations and unit expressions use Rust automatically when installed. [Backend selection](performance.md#python-api) controls new model writing. Package objects and strict construction still use Python and libSBML. |
-| Screen a model during editing | `native.validate_sbml_rust` | Always returns `complete: false`. Use [libSBML](validation.md) for the final verdict. |
+| Work with mutable factory classes | `parser.sbml_to_model` and `factory.create_model` | Eligible Core reads, new model writes, reaction equations and unit expressions use [Rust by default](performance.md#python-api). Package objects and strict construction still use Python and libSBML. |
+| Screen a model during editing | `io.validate_sbml` with `ValidationOptions(backend="rust")` | Returns a partial result for supported Core inputs and falls back to full checks when needed. The default [validation](validation.md) keeps the reference verdict and Rust findings separate. |
 
 ## Editing a package document
 

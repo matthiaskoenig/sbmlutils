@@ -19,7 +19,7 @@ from sbmlutils.factory import (
     create_model,
 )
 from sbmlutils.io import files, read_sbml
-from sbmlutils.native import edit_sbml, inspect_sbml, use_rust
+from sbmlutils.native import _core, edit_sbml, inspect_sbml, use_rust
 from sbmlutils.parser import sbml_to_model
 from sbmlutils.resources import FBC_ECOLI_CORE_SBML
 from sbmlutils.validation import (
@@ -28,9 +28,10 @@ from sbmlutils.validation import (
     SBMLValidationError,
 )
 
-core = getattr(import_module("sbmlsim_core"), "sbml", None) or pytest.importorskip(
-    "sbmlutils_core"
-)
+try:
+    core = _core()
+except ImportError:
+    pytest.skip("Requires Rust bindings", allow_module_level=True)
 
 SOURCE = """<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
 <model id="m" timeUnits="second"><listOfParameters>
@@ -204,6 +205,7 @@ def test_integrated_authoring_without_standalone_wheel(
 
     if not hasattr(import_module("sbmlsim_core"), "sbml"):
         pytest.skip("Requires the integrated simulation wheel")
+    monkeypatch.setitem(sys.modules, "sbmlutils._rust", None)
     monkeypatch.setitem(sys.modules, "sbmlutils_core", None)
     with use_rust() as backend:
         edited = edit_sbml(SOURCE, [{"op": "set_parameter", "id": "k", "value": 7}])

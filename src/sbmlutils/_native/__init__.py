@@ -24,16 +24,16 @@ active: ContextVar[Session | Literal["auto"] | None] = ContextVar(
 
 
 def _core(*, extended: bool = False) -> ModuleType:
-    """Prefer the standalone engine, then the equivalent simulation bindings."""
+    """Prefer the bundled engine, then standalone or simulation bindings."""
     legacy = None
-    for name in ("sbmlutils_core", "sbmlsim_core"):
+    for name in ("sbmlutils._rust", "sbmlutils_core", "sbmlsim_core"):
         try:
             module = import_module(name)
         except ModuleNotFoundError as error:
             if error.name != name:
                 raise
             continue
-        core = module if name == "sbmlutils_core" else getattr(module, "sbml", None)
+        core = module if name != "sbmlsim_core" else getattr(module, "sbml", None)
         if (
             not isinstance(core, ModuleType)
             or getattr(core, "CONTRACT", None) != "sbmlutils/1"
@@ -58,13 +58,11 @@ def _automatic() -> ModuleType | None:
         return None
 
 
-def current_session(*, automatic: bool = True) -> Session | None:
+def current_session() -> Session | None:
     """Keep automatic fallback records local to a single call."""
     session = active.get()
     if session != "auto":
         return session
-    if not automatic:
-        return None
     core = _automatic()
     return Session(core) if core is not None else None
 

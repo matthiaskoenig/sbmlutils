@@ -16,7 +16,7 @@ from sbmlutils.factory.comp import flatten_sbml_doc
 from sbmlutils.io import files, read_sbml, validate_sbml
 from sbmlutils.native import RustValidationReport, validate_sbml_rust
 from sbmlutils.resources import GALACTOSE_TISSUE_SBML, SBML_TESTSUITE_DIR
-from sbmlutils.validation import ValidationResult
+from sbmlutils.validation import ValidationOptions, ValidationResult
 
 type Findings = Counter[tuple[int, str]]
 
@@ -33,29 +33,53 @@ def _findings(report: RustValidationReport | ValidationResult) -> Findings:
 
 def _reference(xml: str) -> ValidationResult:
     with quiet():
+        return validate_sbml(
+            xml, ValidationOptions(backend="libsbml"), allow_external_models=False
+        )
+
+
+def _screen(xml: str) -> ValidationResult:
+    with quiet():
+        return validate_sbml(
+            xml, ValidationOptions(backend="rust"), allow_external_models=False
+        )
+
+
+def _default(xml: str) -> ValidationResult:
+    with quiet():
         return validate_sbml(xml, allow_external_models=False)
 
 
 def _benchmark(model: Path, repeat: int) -> None:
     xml = files.read_text(model)
-    times: dict[str, list[float]] = {"Rust partial": [], "libSBML full": []}
-    calls = [("Rust partial", validate_sbml_rust), ("libSBML full", _reference)]
+    calls = [
+        ("Rust partial", validate_sbml_rust),
+        ("API screening", _screen),
+        ("API default", _default),
+        ("libSBML full", _reference),
+    ]
+    engines: dict[str, str] = {}
+    times: dict[str, list[float]] = {label: [] for label, _ in calls}
     baseline: dict[str, Findings] = {}
     for i in range(repeat + 1):
         for label, check in calls:
             start = perf_counter()
             result = check(xml)
             elapsed = perf_counter() - start
+            if isinstance(result, ValidationResult):
+                engines[label] = result.backend
             findings = _findings(result)
             if baseline.setdefault(label, findings) != findings:
                 raise RuntimeError(f"Inconsistent findings from {label}")
             if i:
                 times[label].append(1000 * elapsed)
         calls.reverse()
+    if baseline["API default"] != baseline["libSBML full"]:
+        raise RuntimeError("Default validation disagrees with libSBML")
     console.print(f"{model.name}  {repeat} measured repetitions after warm-up")
     for label, samples in times.items():
         console.print(
-            f"{label:16} {median(samples):9.2f} ms  {baseline[label].total()} findings"
+            f"{label:16} {median(samples):9.2f} ms  {baseline[label].total()} findings  {engines.get(label, 'rust')}"
         )
     console.print("The checks have different coverage. File I/O is excluded.")
 
@@ -89,7 +113,7 @@ def _composition_reference(xml: str, sources: dict[str, str]) -> tuple[Findings,
             (Path(folder) / name).write_text(text, encoding="utf-8")
         main = Path(folder) / "main.xml"
         main.write_text(xml, encoding="utf-8")
-        reference = _findings(validate_sbml(main))
+        reference = _findings(validate_sbml(main, ValidationOptions(backend="libsbml")))
         flat = flatten_sbml_doc(read_sbml(main), leave_ports=False)
         return reference, libsbml.writeSBMLToString(flat)
 

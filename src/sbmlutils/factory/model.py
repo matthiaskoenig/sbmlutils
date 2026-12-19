@@ -464,18 +464,23 @@ def _warn_never_changed(model: libsbml.Model) -> None:
             and sbase.getId() not in changed
             and not _has_comp_replacement(sbase)
         ]
-        if never_changed:
-            logger.warning(
-                "%s '%s' element(s) %s of the model '%s' are 'constant=False', "
-                "but none is ever changed by an assignment rule, a rate rule, "
-                "an algebraic rule, an event assignment or a user defined "
-                "constraint of fbc. Set 'constant=True' or add what changes "
-                "them.",
-                len(never_changed),
-                kind,
-                never_changed,
-                model.getId(),
-            )
+        _report_never_changed(model.getId(), kind, never_changed)
+
+
+def _report_never_changed(model_id: str, kind: str, never_changed: list[str]) -> None:
+    """Share the grouped authoring warning between both model writers."""
+    if never_changed:
+        logger.warning(
+            "%s '%s' element(s) %s of the model '%s' are 'constant=False', "
+            "but none is ever changed by an assignment rule, a rate rule, "
+            "an algebraic rule, an event assignment or a user defined "
+            "constraint of fbc. Set 'constant=True' or add what changes "
+            "them.",
+            len(never_changed),
+            kind,
+            never_changed,
+            model_id,
+        )
 
 
 class Model(Sbase, FrozenClass):
@@ -1759,8 +1764,7 @@ def create_model(
     ):
         definition = Document(model=m, sbml_level=sbml_level, sbml_version=sbml_version)
         written = False
-        # New models need the full factory authoring hints unless explicitly opted in.
-        if session := current_session(automatic=m.parsed):
+        if session := current_session():
             if strict or annotations is not None:
                 session.fallbacks.append(
                     "write: strict construction or external annotations"
@@ -1803,7 +1807,12 @@ def create_model(
     if validate or raise_on_error:
         from sbmlutils.io.sbml import validate_sbml
 
-        validation = validate_sbml(filepath, validation_options=validation_options)
+        validation = validate_sbml(
+            filepath,
+            validation_options=validation_options.for_final_output()
+            if raise_on_error
+            else validation_options,
+        )
         if raise_on_error and not validation.is_valid():
             raise SBMLValidationError(
                 validation,

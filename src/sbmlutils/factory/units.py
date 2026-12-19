@@ -86,6 +86,17 @@ class ModelUnits:
         self.volume = volume
 
     @staticmethod
+    def _report_missing_unit(key: str) -> None:
+        """Warn for strongly recommended units and log optional ones at debug."""
+        logger.log(
+            logging.WARNING
+            if key in ("time", "extent", "substance", "volume")
+            else logging.DEBUG,
+            "'%s' should be set in 'model_units'.",
+            key,
+        )
+
+    @staticmethod
     def set_model_units(model: libsbml.Model, model_units: ModelUnits) -> None:
         """Set the main units in model from dictionary.
 
@@ -119,17 +130,7 @@ class ModelUnits:
             for key in ("time", "extent", "substance", "length", "area", "volume"):
                 if getattr(model_units, key) is None:
                     if Sbase._authoring_hints.get():
-                        # strongly recommended fields warn, optional ones are
-                        # debug detail: logging is for problems, see
-                        # `sbmlutils.console`
-                        logger.log(
-                            logging.WARNING
-                            if key in ["time", "extent", "substance", "volume"]
-                            else logging.DEBUG,
-                            "'%s' should be set in 'model_units'.",
-                            key,
-                        )
-
+                        ModelUnits._report_missing_unit(key)
                     continue
 
                 unit: str | UnitDefinition = getattr(model_units, key)

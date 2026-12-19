@@ -224,7 +224,21 @@ jobs:
         test -n "$version" && test -f "release-notes/${version}.md"
     - name: Build the package
       # --no-sources: built the way a user builds it, without uv specific sources
-      run: uv build --no-sources
+      run: |
+        uv build --no-sources
+        SBMLUTILS_PURE_PYTHON=1 uv build --no-sources --wheel
+        test -f dist/*-py3-none-any.whl
+    - name: Check that pip selects the bundled Rust wheel
+      run: |
+        uv venv --seed --python 3.14 .wheel-test
+        .wheel-test/bin/python -m pip install --no-deps --no-index --find-links dist sbmlutils
+        .wheel-test/bin/python - <<'PY'
+        from sbmlutils._native import current_core
+
+        core = current_core()
+        assert core is not None and core.__name__ == "sbmlutils._rust"
+        assert core.validate(core.build({"id": "m"}))["findings"] == []
+        PY
     - name: Check the package
       run: uvx "twine@${TWINE_VERSION}" check --strict dist/*
     - name: Upload the distributions

@@ -79,7 +79,9 @@ The environment is resolved from `uv.lock`, which is committed, so local develop
 
 The `dev` extra includes pytest, ruff, ty, tox, tox-uv, pre-commit, zensical and bump-my-version. The Python version comes from `.python-version` (currently 3.14).
 
-The default `rust` group installs the [standalone release wheel](performance.md#installation) on Linux x86-64 CPython. Use `--no-group rust` with both `uv sync` and `uv run` to test without it. CI exercises the released wheel separately on Linux with Python 3.14. The tox matrix tests the regular package dependencies.
+The default `rust` group installs the [standalone release wheel](performance.md#installation) for editable development on Linux x86-64 CPython. To test without a standalone provider use `--no-group rust` with both `uv sync` and `uv run`. The `use_python()` context also disables automatic dispatch in an installed native wheel.
+
+The wheel build hook uses the compatible Rust artifact and hash recorded in `uv.lock`. This is a build dependency. The platform wheel includes the private extension and its license, leaving the public `sbmlutils_core` namespace to the standalone distribution. The release job also builds a universal wheel with `SBMLUTILS_PURE_PYTHON=1 uv build --no-sources --wheel`, then tests pip selection from both wheels without an index. The portable wheel can still use an installed provider.
 
 The tools are then run either with `uv run <command>`, which uses the environment without activating it, or from the activated environment:
 

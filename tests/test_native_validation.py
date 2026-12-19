@@ -10,20 +10,19 @@ import pytest
 
 from sbmlutils.console import quiet
 from sbmlutils.io import files, validate_sbml
-from sbmlutils.native import edit_sbml, use_rust, validate_sbml_rust
+from sbmlutils.native import _core, edit_sbml, use_python, use_rust, validate_sbml_rust
 from sbmlutils.resources import (
     COMP_ICG_LIVER,
     DISTRIB_UNCERTAINTIES_SBML,
     FBC_ECOLI_CORE_SBML,
 )
-from sbmlutils.validation import SBMLValidationError
+from sbmlutils.validation import SBMLValidationError, ValidationOptions
 
 simulation = import_module("sbmlsim_core")
-core = (
-    import_module("sbmlutils_core")
-    if find_spec("sbmlutils_core")
-    else getattr(simulation, "sbml", None)
-)
+try:
+    core = _core()
+except ImportError:
+    core = None
 if not (hasattr(simulation, "validate_sbml") or hasattr(core, "validate")):
     pytest.skip("Requires a wheel with Rust validation", allow_module_level=True)
 
@@ -108,7 +107,9 @@ def test_matches_reference(body: str, code: int) -> None:
     """The selected diagnostic must agree in both ID and severity."""
     xml = _model(body)
     with quiet():
-        reference = validate_sbml(xml, allow_external_models=False)
+        reference = validate_sbml(
+            xml, ValidationOptions(backend="libsbml"), allow_external_models=False
+        )
     expected = {
         (e.error_id, e.severity_string.lower())
         for e in reference.errors + reference.warnings
@@ -121,6 +122,72 @@ def test_matches_reference(body: str, code: int) -> None:
     assert pair in {(e["code"], e["severity"]) for e in report["findings"]}
     assert report["complete"] is False
     assert not report["truncated"]
+
+
+def test_default_and_partial_results(tmp_path: Path) -> None:
+    """Compare the same serialized defect through all public validation paths."""
+    if core is None or not hasattr(core, "decode_document"):
+        pytest.skip("Requires the 0.2 engine")
+    xml = _model(BASE.replace('units="second"', 'units="litre"', 1))
+    path = tmp_path / "model.xml.gz"
+    files.write_text(path, xml)
+    with quiet():
+        default = validate_sbml(path)
+        screen = validate_sbml(path, ValidationOptions(backend="rust"))
+        with use_python():
+            reference = validate_sbml(path)
+    assert default.backend == "hybrid"
+    assert default.complete
+    assert default.rust_report == screen.rust_report == validate_sbml_rust(xml)
+    assert default.errors == reference.errors
+    assert default.warnings == reference.warnings
+    assert reference.backend == "libsbml"
+    assert screen.backend == "rust"
+    assert not screen.complete
+    assert not screen.is_valid()
+    assert 10513 in {err.getErrorId() for err in screen.errors}
+    assert "Partial Rust screening" in str(screen.table().title)
+    with pytest.raises(files.InputSizeLimitError):
+        validate_sbml(path, ValidationOptions(backend="rust"), max_bytes=10)
+
+
+def test_partial_validation_never_certifies_an_edit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An incomplete clean screen cannot hide a full validation error."""
+    if core is None or not hasattr(core, "decode_document"):
+        pytest.skip("Requires the 0.2 engine")
+    xml = _model(BASE.replace('units="second"', 'units="litre"', 1))
+    clean = validate_sbml_rust(_model(BASE))
+    monkeypatch.setattr(core, "validate", lambda _source: clean)
+    options = ValidationOptions(backend="rust")
+    with quiet():
+        assert not validate_sbml(xml).is_valid()
+        with pytest.raises(SBMLValidationError):
+            edit_sbml(
+                xml,
+                [{"op": "set_name", "id": "k", "name": "rate"}],
+                validation_options=options,
+            )
+        monkeypatch.setattr(
+            core, "validate", lambda _source: {**clean, "truncated": True}
+        )
+        result = validate_sbml(xml, options)
+        assert result.complete
+        assert not result.is_valid()
+
+
+def test_reference_fallbacks() -> None:
+    """Malformed inputs, packages, disabled checks and external access retain safeguards."""
+    with quiet():
+        options = ValidationOptions(backend="rust")
+        assert not validate_sbml("<sbml>", options).is_valid()
+        assert (
+            validate_sbml(_model(BASE), ValidationOptions.fast()).backend == "libsbml"
+        )
+        assert validate_sbml(FBC_ECOLI_CORE_SBML, options).complete
+        with pytest.raises(ValueError, match="External comp"):
+            validate_sbml(_composition(""), options, allow_external_models=False)
 
 
 def test_compressed_input_and_fresh_checks(tmp_path: Path) -> None:
@@ -188,7 +255,9 @@ def test_package_reference(path: Path, attribute: str, code: int) -> None:
     assert count == 1
     assert code not in {f["code"] for f in validate_sbml_rust(original)["findings"]}
     with quiet():
-        reference = validate_sbml(xml, allow_external_models=False)
+        reference = validate_sbml(
+            xml, ValidationOptions(backend="libsbml"), allow_external_models=False
+        )
     assert code in {e.error_id for e in reference.errors}
     actual = validate_sbml_rust(xml)
     assert code in {e["code"] for e in actual["findings"] if e["severity"] == "error"}
@@ -244,7 +313,9 @@ def test_dependency_reference(
         }
     )
     with quiet():
-        reference = validate_sbml(xml, allow_external_models=False)
+        reference = validate_sbml(
+            xml, ValidationOptions(backend="libsbml"), allow_external_models=False
+        )
     assert code in {e.error_id for e in reference.errors}
     result = validate_sbml_rust(xml)
     assert code in {e["code"] for e in result["findings"] if e["severity"] == "error"}
@@ -304,7 +375,9 @@ def _composition(body: str, *, deletion: str = "", parent: str = "") -> str:
 def test_invalid_composition_matches_reference(xml: str, code: int) -> None:
     """Include repeated warnings, comp wrappers and structural failures."""
     with quiet():
-        reference = validate_sbml(xml, allow_external_models=False)
+        reference = validate_sbml(
+            xml, ValidationOptions(backend="libsbml"), allow_external_models=False
+        )
     expected = Counter(
         (e.error_id, e.severity_string.lower())
         for e in reference.errors + reference.warnings

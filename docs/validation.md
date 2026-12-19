@@ -16,7 +16,22 @@ print(results.is_valid())
 
 ## Experimental Rust checks
 
-Use `validate_sbml_rust` for quick feedback during editing. It accepts a path or XML string and checks a subset of Level 3 Core Versions 1 and 2. See [installation](performance.md#installation) for the optional Rust backend.
+The default `validate_sbml` runs the Rust profile on eligible Level 3 XML and returns libSBML's errors and warnings. Inspect `result.rust_report` for the separate Rust findings. They never increase the reference counts. The `backend` field identifies the engines used, with `hybrid` indicating that both ran. `ValidationOptions(backend="libsbml")` selects the reference implementation alone. Mutable libSBML documents passed to `validate_doc` always use that path.
+
+For interactive editing, request a Rust screen through the regular API.
+
+```python
+from sbmlutils.io import validate_sbml
+from sbmlutils.validation import ValidationOptions
+
+screen = validate_sbml("model.xml", ValidationOptions(backend="rust"))
+print(screen.backend, screen.complete, screen.error_count)
+final = validate_sbml("model.xml")
+```
+
+The reader checks XML syntax and external model restrictions first. For supported Core documents the screen skips libSBML's consistency passes and sets `complete=False`. In this mode `is_valid()` means only that the screen found no errors. Errors during reading, package documents, truncated reports, unsupported profiles, disabled check categories or missing bindings cause fallback to the reference validator. Files over 64 MiB use the reference reader by default. An explicit `max_bytes` still limits the input. `create_model(..., raise_on_error=True)`, validated batch edits and validated portable builds always run reference checks.
+
+For direct access to the partial Rust profile without the libSBML reader use `validate_sbml_rust`. It accepts a path or XML string and checks a subset of Level 3 Core Versions 1 and 2. See [installation](performance.md#installation) for the available bindings.
 
 ```python
 from sbmlutils.native import validate_sbml_rust

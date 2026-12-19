@@ -1100,6 +1100,13 @@ class Sbase:
             return None
         return str(Notes(notes, format=detect_format(notes)))
 
+    def _report_missing_fields(self) -> None:
+        """Collect name and SBO hints for a successfully translated element."""
+        if self.name is None and self._hint_name:
+            _record_authoring_hint("name", self)
+        if self.sboTerm is None and self._hint_sbo_term:
+            _record_authoring_hint("sboTerm", self)
+
     def _set_fields(self, sbase: Any, model: Any) -> None:
         """Set the fields of the created libsbml object.
 
@@ -1133,13 +1140,11 @@ class Sbase:
                 _check_attribute(sbase.setId(self.sid), sbase, "id", self.sid, self)
         if self.name is not None:
             _check_attribute(sbase.setName(self.name), sbase, "name", self.name, self)
-        elif Sbase._authoring_hints.get() and self._hint_name:
-            _record_authoring_hint("name", self)
         if self.sboTerm is not None:
             sbo = _sbo_term(self.sboTerm)
             _check_attribute(sbase.setSBOTerm(sbo), sbase, "sboTerm", sbo, self)
-        elif Sbase._authoring_hints.get() and self._hint_sbo_term:
-            _record_authoring_hint("sboTerm", self)
+        if Sbase._authoring_hints.get():
+            self._report_missing_fields()
         if self.metaId is not None:
             _check_attribute(
                 sbase.setMetaId(self.metaId), sbase, "metaid", self.metaId, self

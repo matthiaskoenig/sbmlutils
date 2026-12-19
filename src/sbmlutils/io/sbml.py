@@ -5,6 +5,7 @@ from pathlib import Path
 
 import libsbml
 
+from sbmlutils._native import current_core
 from sbmlutils.io import files
 from sbmlutils.validation import (
     ValidationOptions,
@@ -309,7 +310,9 @@ def validate_sbml(
     with the read errors.
 
     :param source: SBML path or string
-    :param validation_options: options for validation
+    :param validation_options: select checks and backend. By default Rust
+        screens eligible documents and libSBML supplies the final verdict.
+        With backend="rust", check result.complete before relying on a result.
     :param title: title for validation report, the absolute path of a file
         or `SBML string` by default
     :param max_bytes: optional limit on UTF-8 string or decompressed file bytes
@@ -321,24 +324,52 @@ def validate_sbml(
     :raises FileNotFoundError: if `source` is no SBML string and no existing file
     :raises ValueError: if an optional input restriction is exceeded
     """
-    if not files.is_xml_source(source):
+    is_xml = files.is_xml_source(source)
+    if not is_xml:
         if files.is_dir(source):
             raise IsADirectoryError(
                 f"SBML source is a directory, not an SBML file: '{source}'"
             )
         if not files.is_file(source):
             raise FileNotFoundError(f"SBML file does not exist: '{_shorten(source)}'")
-    doc, label = _read_document(source, max_bytes=max_bytes)
-    _check_external_models(doc, allow_external_models)
+    options = validation_options or ValidationOptions()
     if title is None:
-        # the report names what was validated, a file by its absolute path,
-        # which `validate_doc` turns into a link a terminal can open
-        title = label if files.is_xml_source(source) else str(Path(source).resolve())
-    return validate_doc(
-        doc=doc,
-        options=validation_options,
-        title=title,
-    )
+        title = "SBML string" if is_xml else str(Path(source).resolve())
+    core = current_core() if options._screening_enabled() else None
+    if core is not None and hasattr(core, "validate"):
+        from sbmlutils._native.validation import validate_source
+
+        # Give both engines the same snapshot. For files without a declaration
+        # keep the native file reader's original errors and line numbers.
+        xml: str | None = None
+        if is_xml:
+            xml = str(source)
+        elif max_bytes is None or max_bytes >= 0:
+            try:
+                content = files.read_text(
+                    Path(source),
+                    max_bytes=max_bytes if max_bytes is not None else 64 * 1024 * 1024,
+                )
+            except files.InputSizeLimitError:
+                if max_bytes is not None:
+                    raise
+                # Large files can still go directly through libSBML.
+            except (OSError, ValueError):
+                # Preserve the reference reader's error diagnostics.
+                pass
+            else:
+                if content.startswith("<?xml "):
+                    xml = content
+        if xml is not None:
+            doc, _ = _read_document(xml, max_bytes=max_bytes)
+            if not is_xml:
+                doc.setLocationURI(f"file:{Path(source).resolve()}")
+            _check_external_models(doc, allow_external_models)
+            return validate_source(core, xml, doc, options, title)
+
+    doc, _ = _read_document(source, max_bytes=max_bytes)
+    _check_external_models(doc, allow_external_models)
+    return validate_doc(doc=doc, options=options, title=title)
 
 
 def promote_local_variables(

@@ -8,13 +8,16 @@ import libsbml
 from sbmlutils import factory as f
 from sbmlutils._native import Session
 from sbmlutils.factory._core import _ParsedFormula, _sbo_term
+from sbmlutils.factory.model import _report_never_changed
 from sbmlutils.io import files
 from sbmlutils.reaction_equation import EquationPart
 
 _unit = f.UnitDefinition.get_uid_for_unit
 
 
-def _encode(document: f.Document, *, expressions: bool) -> dict[str, Any]:
+def _encode(
+    document: f.Document, *, expressions: bool, hints: list[f.Sbase] | None
+) -> dict[str, Any]:
     def _named(obj: Any) -> dict[str, Any]:
         """Decline any metadata that the portable writer cannot carry yet."""
         if (
@@ -25,6 +28,8 @@ def _encode(document: f.Document, *, expressions: bool) -> dict[str, Any]:
             or getattr(obj, "replacedBy", None)
         ):
             raise ValueError("metadata or package content")
+        if hints is not None and isinstance(obj, f.Sbase):
+            hints.append(obj)
         row: dict[str, Any] = {}
         if obj.notes is not None:
             if not expressions or not obj.notes.startswith(("<body", "<html")):
@@ -35,6 +40,8 @@ def _encode(document: f.Document, *, expressions: bool) -> dict[str, Any]:
         if obj.name is not None:
             row["name"] = obj.name
         if obj.metaId is not None:
+            if not libsbml.SyntaxChecker.isValidXMLID(obj.metaId):
+                raise ValueError("invalid XML metaid")
             row["meta_id"] = obj.metaId
         if obj.sboTerm is not None:
             term = _sbo_term(obj.sboTerm)
@@ -73,6 +80,9 @@ def _encode(document: f.Document, *, expressions: bool) -> dict[str, Any]:
         or m.layouts
     ):
         raise ValueError("package content or history")
+    if hints is not None and m.algebraic_rules:
+        # The full factory resolves the symbols targeted by algebraic rules.
+        raise ValueError("model-scoped algebraic authoring hints")
     m._check_fields()
     version = document.sbml_version
     ns = libsbml.SBMLNamespaces(3, version)
@@ -292,16 +302,50 @@ def _encode(document: f.Document, *, expressions: bool) -> dict[str, Any]:
     return data
 
 
+def _report_hints(model: f.Model, elements: list[f.Sbase]) -> None:
+    """Report only after a successful build, so fallback never doubles a hint."""
+    for element in elements:
+        element._report_missing_fields()
+    if model.model_units:
+        for key in ("time", "extent", "substance", "length", "area", "volume"):
+            if getattr(model.model_units, key) is None:
+                f.ModelUnits._report_missing_unit(key)
+    changed = {rule.variable for rule in (*model.rules, *model.rate_rules)}
+    changed.update(
+        action.variable for event in model.events for action in event.assignments
+    )
+    for kind, objects in (
+        ("Parameter", model.parameters),
+        ("Compartment", model.compartments),
+    ):
+        unused = [
+            obj.sid for obj in objects if not obj.constant and obj.sid not in changed
+        ]
+        _report_never_changed(model.sid, kind, unused)
+
+
 def try_write(session: Session, document: f.Document, path: Path) -> bool:
     """Finish translation before touching the destination, or defer to libSBML."""
+    hints: list[f.Sbase] | None = (
+        [] if not document.model.parsed and f.Sbase._authoring_hints.get() else None
+    )
     try:
         xml = session.core.build(
-            _encode(document, expressions=hasattr(session.core, "formula_mathml"))
+            _encode(
+                document,
+                expressions=hasattr(session.core, "formula_mathml"),
+                hints=hints,
+            )
         )
     except (TypeError, ValueError) as error:
         session.fallbacks.append(f"write: {error}")
         return False
-    path.parent.mkdir(parents=True, exist_ok=True)
-    files.write_text(path, xml)
+    if hints is not None:
+        _report_hints(document.model, hints)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        files.write_text(path, xml)
+    except OSError as err:
+        raise OSError(f"SBML could not be written to '{path}': {err}") from err
     session.writes += 1
     return True

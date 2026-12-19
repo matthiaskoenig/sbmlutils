@@ -93,9 +93,9 @@ print(model.species[0].sid)
 
 This is how an existing model is brought into a python definition which can be edited, composed or generated from.
 
-## Optional Rust backend
+## Rust backend
 
-With [sbmlutils-core 0.2.0 installed](performance.md#installation), supported `sbml_to_model` reads and `create_model` writes of parsed models use Rust automatically. For a new model the factory keeps its authoring hints and uses Rust for supported equations and units. See [backend selection](performance.md#python-api) for `use_rust()` and `use_python()`. For a small set of changes, `sbmlutils.native.edit_sbml` applies a batch directly to XML and validates the result with libSBML by default.
+With the [native wheel](performance.md#installation), `sbml_to_model` and `create_model` use Rust automatically for supported Core models, including newly authored definitions. The factory keeps its authoring hints. See [backend selection](performance.md#python-api) for `use_rust()` and `use_python()`. For a small set of changes, `sbmlutils.native.edit_sbml` applies a batch directly to XML and validates the result with libSBML by default.
 
 With the 0.2.0 build, [decode_document and build_document](rust-coverage.md#editing-a-package-document) expose native package definitions without converting through factory classes.
 
