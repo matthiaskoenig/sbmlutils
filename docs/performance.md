@@ -46,6 +46,8 @@ Compare ordered error IDs, severity, package, location and messages across build
 
 ## Using the Rust prototype
 
+See [What still needs Python](rust-coverage.md) for the 0.1.0 feature comparison, fallback behavior and migration priorities.
+
 The implementation for [issue 529](https://github.com/matthiaskoenig/sbmlutils/issues/529) has three layers. The `sbmlsim-utils` crate in sbmlsim-core owns Core authoring, decoding, definition merging, document inspection, batch editing and partial validation. The sbmlutils-core workspace provides the Rust facade, Python wheel, CLI and JavaScript/WebAssembly module. The sbmlutils package keeps the mutable Python definitions, formula handling, preservation diagnostics, package support, file I/O and libSBML validation.
 
 ### Building locally
