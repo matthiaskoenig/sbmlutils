@@ -1,4 +1,4 @@
-"""Small import boundary for the optional Rust backend."""
+"""Small import boundary for the Rust backend."""
 
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -24,9 +24,9 @@ active: ContextVar[Session | Literal["auto"] | None] = ContextVar(
 
 
 def _core(*, extended: bool = False) -> ModuleType:
-    """Prefer the bundled engine, then standalone or simulation bindings."""
+    """Use standalone bindings when installed, otherwise the simulation wheel."""
     legacy = None
-    for name in ("sbmlutils._rust", "sbmlutils_core", "sbmlsim_core"):
+    for name in ("sbmlutils_core", "sbmlsim_core"):
         try:
             module = import_module(name)
         except ModuleNotFoundError as error:
@@ -44,9 +44,7 @@ def _core(*, extended: bool = False) -> ModuleType:
         legacy = core
     if legacy is not None and not extended:
         return legacy
-    raise ImportError(
-        "Install sbmlutils-core 0.2 or newer or compatible sbmlsim-core bindings"
-    )
+    raise ImportError("Install sbmlsim-core>=0.97.0 or sbmlutils-core>=0.2.0")
 
 
 @cache

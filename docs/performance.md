@@ -52,19 +52,17 @@ The implementation for [issue 529](https://github.com/matthiaskoenig/sbmlutils/i
 
 ### Installation
 
-From a checkout, install the current code in one step.
+Install the high-level Python API and the Rust engine together.
 
 ```bash
-python -m pip install .
+python -m pip install sbmlutils
 ```
 
-The Linux x86-64 wheel bundles sbmlutils-core 0.2.0 for standard CPython 3.12 and later on glibc 2.34 or newer. The build obtains the matching wheel from its GitHub release through the build frontend and checks its SHA-256 from `uv.lock`. No Rust compiler is required. Once these distributions are released, `python -m pip install sbmlutils` selects the native wheel automatically. The 0.25.0 release on PyPI predates this integration.
-
-Other platforms use the portable wheel. It can use separately installed Rust bindings or run the Python and libSBML paths. For development, `uv sync --locked --extra dev` installs the standalone wheel in the editable environment on Linux x86-64 CPython. On incompatible Linux systems use `uv sync --locked --extra dev --no-group rust`.
+Starting with sbmlutils 0.26.0, pip installs the authoring engine through the existing sbmlsim-core dependency (0.97.0 or later). Its wheels include `sbmlsim_core.sbml` on Linux, macOS and Windows. No Rust compiler or separate GitHub download is needed. To install a local checkout use `python -m pip install .`.
 
 ### Building locally
 
-The high-level API checks for a bundled provider, a standalone sbmlutils-core installation and compatible `sbmlsim_core.sbml` bindings, in that order. The public sbmlsim-core 0.96.0 wheel predates that interface. Older `sbmlutils/1` providers still work with explicit `use_rust()` for their supported operations.
+For development use `uv sync --locked --extra dev`. If you install a standalone sbmlutils-core 0.2.0 wheel as well, the high-level API prefers it. Use `use_python()` to exercise the Python fallback.
 
 To build the small wheel, run the following from the sbmlutils checkout with the matching sbmlsim-core sources alongside it. The portable workspace uses the shared Rust crates from that same checkout. No solver submodules are required.
 
@@ -77,7 +75,7 @@ uv pip install --no-deps ../sbmlsim-core/sbmlutils-core/dist/*.whl
 For the combined wheel, build from the sbmlsim-core repository root following its instructions for SUNDIALS, the WASI SDK and Rust targets. Both builds expose the same functions. In standalone scripts use either `import sbmlutils_core as core` or `from sbmlsim_core import sbml as core`.
 
 ```python
-import sbmlutils_core as core
+from sbmlsim_core import sbml as core
 
 xml = core.build(
     {"id": "m", "parameters": [{"id": "k", "units": "second", "value": 2}]}
@@ -184,7 +182,7 @@ Use screening for rapid feedback during editing. Only the last two rows run full
 
 The comparison uses all vendored Level 3 Version 1 and Version 2 semantic documents. It counts each diagnostic by document, rule ID and severity, including repeated findings. The `--check` option fails on a difference in errors or warnings, an unresolved composition or a truncated report.
 
-For the flattened comparisons, build the simulator and utilities from the same commit. For the original measurements use the [0.1.0 tag](https://github.com/matthiaskoenig/sbmlsim-core/tree/sbmlutils-core-v0.1.0). The released sbmlsim-core 0.96.0 flattener leaves empty lists after deletions in six Level 3 Version 1 cases. On those files libSBML stops at the structural error, while Rust reports additional findings. The script compares both validators on identical XML and separately flags differences between the embedded and installed flatteners. This version mismatch does not affect the source document comparisons.
+For the flattened comparisons, install sbmlsim-core 0.97.0 or later. This version removes empty lists after deletions in six Level 3 Version 1 cases. The script compares both validators on identical XML and separately flags differences between the embedded and installed flatteners. For the original measurements use the [0.1.0 tag](https://github.com/matthiaskoenig/sbmlsim-core/tree/sbmlutils-core-v0.1.0).
 
 | Source documents | Version 1 | Version 2 | Total |
 | --- | ---: | ---: | ---: |

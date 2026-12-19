@@ -1,6 +1,6 @@
 # What still needs Python
 
-The [0.2.0 release](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.2.0) extends the portable `sbmlutils/1` interface with a package-aware decoder and expression parsers. See [installation](performance.md#installation) for the standalone wheel and compatible simulation bindings.
+The [0.2.0 release](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.2.0) extends the portable `sbmlutils/1` interface with a package-aware decoder and expression parsers. See [installation](performance.md#installation) for the shared bindings included with sbmlsim-core and the standalone wheel.
 
 ## Choosing an API
 

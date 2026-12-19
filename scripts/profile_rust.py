@@ -1,4 +1,4 @@
-"""Measure the optional Rust backend on the Galactose tissue model."""
+"""Measure the Rust backend on the Galactose tissue model."""
 
 import argparse
 import gc

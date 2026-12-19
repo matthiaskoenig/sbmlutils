@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.28", "packaging>=24"]
+requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
@@ -46,7 +46,7 @@ dependencies = [
 	"openpyxl>=3.1.5",
 	# Enable openpyxl's XML entity protection for XLSX input.
 	"defusedxml>=0.7.1",
-	"sbmlsim-core>=0.96.0",
+	"sbmlsim-core>=0.97.0",
 	"sbml4humans>=0.20.0",
 ]
 
@@ -77,18 +77,6 @@ dev = [
 ]
 
 
-[dependency-groups]
-# The 0.2 wheel is distributed on GitHub. Keep its URL out of PyPI metadata.
-rust = [
-	"sbmlutils-core>=0.2.0; sys_platform == 'linux' and platform_machine == 'x86_64' and implementation_name == 'cpython'",
-]
-
-[tool.uv]
-default-groups = ["rust"]
-
-[tool.uv.sources]
-sbmlutils-core = { url = "https://github.com/matthiaskoenig/sbmlsim-core/releases/download/sbmlutils-core-v0.2.0/sbmlutils_core-0.2.0-cp312-abi3-manylinux_2_34_x86_64.whl" }
-
 [project.urls]
 Homepage = "https://matthiaskoenig.github.io/sbmlutils"
 Documentation = "https://matthiaskoenig.github.io/sbmlutils"
@@ -116,8 +104,6 @@ only-include = [
 	"examples",
 	"scripts",
 	"conftest.py",
-	"hatch_build.py",
-	"uv.lock",
 	"tox.ini",
 	"README.md",
 	"LICENSE",
@@ -126,8 +112,6 @@ only-include = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/sbmlutils"]
-
-[tool.hatch.build.targets.wheel.hooks.custom]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

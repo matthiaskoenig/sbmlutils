@@ -60,7 +60,7 @@ The script is idempotent: it updates the rulesets which exist and creates the mi
 
 CI tests Python 3.12 through 3.15 on Linux and Python 3.14 on Windows and macOS. The `lowest` tox environment also tests Python 3.12 on Linux with the lowest compatible direct dependencies.
 
-Run `python scripts/performance_report.py --size 10000` from an installed checkout to measure imports, model parsing, full and fast validation, and HTML report creation in fresh processes. On Unix, peak RSS includes native allocations. Compare runs on the same machine with the same dependencies. See [Profiling and the Rust core](performance.md) for native libSBML measurements and instructions for testing the optional Rust backend.
+Run `python scripts/performance_report.py --size 10000` from an installed checkout to measure imports, model parsing, full and fast validation, and HTML report creation in fresh processes. On Unix, peak RSS includes native allocations. Compare runs on the same machine with the same dependencies. See [Profiling and the Rust core](performance.md) for native libSBML measurements and instructions for testing the Rust backend.
 
 Development needs [uv](https://docs.astral.sh/uv/) and a checkout of the repository:
 
@@ -79,9 +79,7 @@ The environment is resolved from `uv.lock`, which is committed, so local develop
 
 The `dev` extra includes pytest, ruff, ty, tox, tox-uv, pre-commit, zensical and bump-my-version. The Python version comes from `.python-version` (currently 3.14).
 
-The default `rust` group installs the [standalone release wheel](performance.md#installation) for editable development on Linux x86-64 CPython. To test without a standalone provider use `--no-group rust` with both `uv sync` and `uv run`. The `use_python()` context also disables automatic dispatch in an installed native wheel.
-
-The wheel build hook uses the compatible Rust artifact and hash recorded in `uv.lock`. This is a build dependency. The platform wheel includes the private extension and its license, leaving the public `sbmlutils_core` namespace to the standalone distribution. The release job also builds a universal wheel with `SBMLUTILS_PURE_PYTHON=1 uv build --no-sources --wheel`, then tests pip selection from both wheels without an index. The portable wheel can still use an installed provider.
+The [shared Rust bindings](performance.md#installation) come with sbmlsim-core. Test automatic dispatch with the standard environment and use `use_python()` to exercise the fallback. The release job installs the built wheel and its dependencies with pip, then builds and screens a model through the installed engine.
 
 The tools are then run either with `uv run <command>`, which uses the environment without activating it, or from the activated environment:
 

@@ -36,5 +36,6 @@ from sbmlutils.factory import units
 assert ureg is units.ureg
 assert Q_ is units.Q_ is ureg.Quantity
 assert Q_("1 item").dimensionless
+assert Q_("2 item").to_base_units() == Q_(2)
 '''
     subprocess.run([sys.executable, "-c", code], check=True)
