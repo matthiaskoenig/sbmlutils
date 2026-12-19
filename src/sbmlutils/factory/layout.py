@@ -1,8 +1,15 @@
 """Utilities for the creation and work with layout models."""
 
+from collections.abc import Iterator
+
 import libsbml
 
-from sbmlutils.factory._core import SBML_LEVEL, SBML_VERSION, Sbase
+from sbmlutils.factory._core import (
+    SBML_LEVEL,
+    SBML_VERSION,
+    OptionalAnnotationsType,
+    Sbase,
+)
 
 __all__ = [
     "LAYOUT_ROLE_ACTIVATOR",
@@ -31,6 +38,11 @@ LAYOUT_ROLE_ACTIVATOR = "activator"
 LAYOUT_ROLE_INHIBITOR = "inhibitor"
 LAYOUT_ROLE_UNDEFINED = "undefined"
 
+type _Point = tuple[float, float]
+_SUBSTRATES = {LAYOUT_ROLE_SUBSTRATE, LAYOUT_ROLE_SIDESUBSTRATE}
+_PRODUCTS = {LAYOUT_ROLE_PRODUCT, LAYOUT_ROLE_SIDEPRODUCT}
+_MODIFIERS = {LAYOUT_ROLE_MODIFIER, LAYOUT_ROLE_ACTIVATOR, LAYOUT_ROLE_INHIBITOR}
+
 
 class SpeciesGlyph(Sbase):
     """SpeciesGlyph."""
@@ -49,9 +61,19 @@ class SpeciesGlyph(Sbase):
         name: str | None = None,
         sboTerm: str | None = None,
         metaId: str | None = None,
+        *,
+        annotations: OptionalAnnotationsType = None,
+        notes: str | None = None,
     ):
         """Construct SpeciesGlyph."""
-        super().__init__(sid=sid, name=name, sboTerm=sboTerm, metaId=metaId)
+        super().__init__(
+            sid=sid,
+            name=name,
+            sboTerm=sboTerm,
+            metaId=metaId,
+            annotations=annotations,
+            notes=notes,
+        )
         self.species = species
         self.x = x
         self.y = y
@@ -111,9 +133,19 @@ class CompartmentGlyph(Sbase):
         name: str | None = None,
         sboTerm: str | None = None,
         metaId: str | None = None,
+        *,
+        annotations: OptionalAnnotationsType = None,
+        notes: str | None = None,
     ):
         """Construct CompartmentGlyph."""
-        super().__init__(sid=sid, name=name, sboTerm=sboTerm, metaId=metaId)
+        super().__init__(
+            sid=sid,
+            name=name,
+            sboTerm=sboTerm,
+            metaId=metaId,
+            annotations=annotations,
+            notes=notes,
+        )
         self.compartment = compartment
         self.x = x
         self.y = y
@@ -176,9 +208,19 @@ class ReactionGlyph(Sbase):
         name: str | None = None,
         sboTerm: str | None = None,
         metaId: str | None = None,
+        *,
+        annotations: OptionalAnnotationsType = None,
+        notes: str | None = None,
     ):
         """Construct ReactionGlyph."""
-        super().__init__(sid=sid, name=name, sboTerm=sboTerm, metaId=metaId)
+        super().__init__(
+            sid=sid,
+            name=name,
+            sboTerm=sboTerm,
+            metaId=metaId,
+            annotations=annotations,
+            notes=notes,
+        )
         self.reaction: str = reaction
         self.x: float = x
         self.y: float = y
@@ -193,7 +235,11 @@ class ReactionGlyph(Sbase):
         self.layout = None
 
     def _set_glyph_fields(
-        self, obj: libsbml.ReactionGlyph, layout: libsbml.Layout, model: libsbml.Model
+        self,
+        obj: libsbml.ReactionGlyph,
+        layout: libsbml.Layout,
+        model: libsbml.Model,
+        species: dict[str, SpeciesGlyph],
     ) -> None:
         super()._set_fields(obj, model)
         self.layout = layout
@@ -219,124 +265,69 @@ class ReactionGlyph(Sbase):
             )
             t_glyph.setBoundingBox(bb)
 
-        # get direction of reaction
-        eps = 1e-6
-        x_tot = 0
-        y_tot = 0
-        x_r = bb.getX()
-        y_r = bb.getY()
-        for sg_id, role in self.species_glyphs.items():
-            s_glyph: libsbml.SpeciesGlyph = layout.getSpeciesGlyph(sg_id)
-            s_bb: libsbml.BoundingBox = s_glyph.getBoundingBox()
-            x_s = s_bb.getX()
-            y_s = s_bb.getY()
-            if role in [LAYOUT_ROLE_SIDESUBSTRATE, LAYOUT_ROLE_SUBSTRATE]:
-                x_tot += x_r - x_s
-                y_tot += y_r - y_s
-            elif role in [LAYOUT_ROLE_PRODUCT, LAYOUT_ROLE_SIDEPRODUCT]:
-                x_tot += x_s - x_r
-                y_tot += y_s - y_r
-
-        if (abs(x_tot) < eps) and (abs(y_tot) < eps):
-            direction = "down"
-        else:
-            if abs(x_tot) >= abs(y_tot):
-                if x_tot >= 0:
-                    direction = "right"
-                elif x_tot < 0:
-                    direction = "left"
-            elif abs(x_tot) < abs(y_tot):
-                if y_tot >= 0:
-                    direction = "down"
-                elif y_tot < 0:
-                    direction = "up"
-
-        # create speciesReferenceGlyphs
-        for sg_id, role in self.species_glyphs.items():
+        for sg_id, role, start, end in self._segments(species):
             srg: libsbml.SpeciesReferenceGlyph = obj.createSpeciesReferenceGlyph()
             srg.setId(obj.getId() + "__" + sg_id)
             srg.setSpeciesGlyphId(sg_id)
             srg.setRole(role)
+            line = srg.createLineSegment()
+            line.setStart(*start, 0)
+            line.setEnd(*end, 0)
 
-            self._create_curve(layout, srg, obj.getId(), sg_id, role, direction)
+    def _segments(
+        self, species: dict[str, SpeciesGlyph]
+    ) -> Iterator[tuple[str, str, _Point, _Point]]:
+        """Compute the same edge-to-edge connections for both document writers."""
+        dx = dy = 0.0
+        for sid, role in self.species_glyphs.items():
+            if sid not in species:
+                raise ValueError(
+                    f"Unknown species glyph '{sid}' on reaction glyph '{self.sid}'"
+                )
+            glyph = species[sid]
+            if role in _SUBSTRATES:
+                dx += self.x - glyph.x
+                dy += self.y - glyph.y
+            elif role in _PRODUCTS:
+                dx += glyph.x - self.x
+                dy += glyph.y - self.y
 
-    def _create_curve(
-        self,
-        layout: libsbml.Layout,
-        srg: libsbml.SpeciesReferenceGlyph,
-        r_glyph_id: str,
-        s_glyph_id: str,
-        role: str,
-        direction: str,
-    ) -> None:
-        """Connect a species and reaction along their bounding box edges."""
-        r_glyph: libsbml.ReactionGlyph = layout.getReactionGlyph(r_glyph_id)
-        s_glyph: libsbml.SpeciesGlyph = layout.getSpeciesGlyph(s_glyph_id)
-
-        # create curve
-        line_segment: libsbml.LineSegment = srg.createLineSegment()
-
-        # calculate start and end points for line
-        s_bb: libsbml.BoundingBox = s_glyph.getBoundingBox()
-        r_bb: libsbml.BoundingBox = r_glyph.getBoundingBox()
-
-        x, y, h, w = r_bb.getX(), r_bb.getY(), r_bb.getHeight(), r_bb.getWidth()
-        xs, ys, hs, ws = s_bb.getX(), s_bb.getY(), s_bb.getHeight(), s_bb.getWidth()
-
-        if role in [LAYOUT_ROLE_ACTIVATOR, LAYOUT_ROLE_INHIBITOR, LAYOUT_ROLE_MODIFIER]:
-            # Modifiers connect from the species to the reaction on the
-            # facing edges perpendicular to the reaction direction.
-            species_x, species_y = xs + 0.5 * ws, ys + 0.5 * hs
-            reaction_x, reaction_y = x + 0.5 * w, y + 0.5 * h
-            if direction in ("right", "left"):
-                species_above = species_y <= reaction_y
-                species_y = ys + hs if species_above else ys
-                reaction_y = y if species_above else y + h
+        # A balanced or modifier-only reaction points down. Otherwise the
+        # dominant axis of the net substrate-to-product vector sets the flow.
+        if max(abs(dx), abs(dy)) < 1e-6:
+            flow = (0, 1)
+        elif abs(dx) >= abs(dy):
+            flow = (1 if dx >= 0 else -1, 0)
+        else:
+            flow = (0, 1 if dy >= 0 else -1)
+        for sid, role in self.species_glyphs.items():
+            glyph = species[sid]
+            if role in _MODIFIERS:
+                # A modifier points towards the reaction, perpendicular to flow.
+                if flow[0]:
+                    above = glyph.y + glyph.height / 2 <= self.y + self.height / 2
+                    nx, ny = 0, 1 if above else -1
+                else:
+                    left = glyph.x + glyph.width / 2 < self.x + self.width / 2
+                    nx, ny = 1 if left else -1, 0
+                start, end = _edge(glyph, nx, ny), _edge(self, -nx, -ny)
             else:
-                species_left = species_x < reaction_x
-                species_x = xs + ws if species_left else xs
-                reaction_x = x if species_left else x + w
-            line_segment.setStart(species_x, species_y, 0)
-            line_segment.setEnd(reaction_x, reaction_y, 0)
-            return
+                nx, ny = flow
+                if role in _SUBSTRATES or role == LAYOUT_ROLE_UNDEFINED:
+                    nx, ny = -nx, -ny
+                elif role not in _PRODUCTS:
+                    raise ValueError(
+                        f"Invalid layout role '{role}' on species glyph '{sid}'"
+                    )
+                start, end = _edge(self, nx, ny), _edge(glyph, -nx, -ny)
+            yield sid, role, start, end
 
-        if direction == "right":
-            s_point_substrate = (xs + ws, ys + 0.5 * hs)
-            s_point_product = (xs, ys + 0.5 * hs)
 
-            r_point_substrate = (x, y + 0.5 * h)
-            r_point_product = (x + w, y + 0.5 * h)
-        elif direction == "left":
-            s_point_substrate = (xs, ys + 0.5 * hs)
-            s_point_product = (xs + ws, ys + 0.5 * hs)
-
-            r_point_substrate = (x + w, y + 0.5 * h)
-            r_point_product = (x, y + 0.5 * h)
-        elif direction == "down":
-            s_point_substrate = (xs + 0.5 * ws, ys + hs)
-            s_point_product = (xs + 0.5 * ws, ys)
-
-            r_point_substrate = (x + 0.5 * w, y)
-            r_point_product = (x + 0.5 * w, y + h)
-        elif direction == "up":
-            s_point_substrate = (xs + 0.5 * ws, ys)
-            s_point_product = (xs + 0.5 * ws, ys + hs)
-
-            r_point_substrate = (x + 0.5 * w, y + h)
-            r_point_product = (x + 0.5 * w, y)
-
-        if role in [
-            LAYOUT_ROLE_SUBSTRATE,
-            LAYOUT_ROLE_SIDESUBSTRATE,
-            LAYOUT_ROLE_UNDEFINED,
-        ]:
-            # segment from reaction -> species
-            line_segment.setEnd(s_point_substrate[0], s_point_substrate[1], 0)
-            line_segment.setStart(r_point_substrate[0], r_point_substrate[1], 0)
-        elif role in [LAYOUT_ROLE_PRODUCT, LAYOUT_ROLE_SIDEPRODUCT]:
-            # segment from reaction -> species
-            line_segment.setEnd(s_point_product[0], s_point_product[1], 0)
-            line_segment.setStart(r_point_product[0], r_point_product[1], 0)
+def _edge(glyph: SpeciesGlyph | ReactionGlyph, nx: int, ny: int) -> _Point:
+    """Get the midpoint of the rectangle edge facing the given unit vector."""
+    return glyph.x + glyph.width * ((1 + nx) / 2), glyph.y + glyph.height * (
+        (1 + ny) / 2
+    )
 
 
 class Layout(Sbase):
@@ -354,9 +345,19 @@ class Layout(Sbase):
         name: str | None = None,
         sboTerm: str | None = None,
         metaId: str | None = None,
+        *,
+        annotations: OptionalAnnotationsType = None,
+        notes: str | None = None,
     ):
         """Create a layout."""
-        super().__init__(sid=sid, name=name, sboTerm=sboTerm, metaId=metaId)
+        super().__init__(
+            sid=sid,
+            name=name,
+            sboTerm=sboTerm,
+            metaId=metaId,
+            annotations=annotations,
+            notes=notes,
+        )
         self.width = float(width)
         self.height = float(height)
         self.depth = float(depth)
@@ -402,9 +403,10 @@ class Layout(Sbase):
             s_glyph: libsbml.SpeciesGlyph = sbase.createSpeciesGlyph()
             s_item._set_glyph_fields(s_glyph, sbase, model)
 
+        species = {glyph.sid: glyph for glyph in self.species_glyphs if glyph.sid}
         for r_item in self.reaction_glyphs:
             r_glyph: libsbml.ReactionGlyph = sbase.createReactionGlyph()
-            r_item._set_glyph_fields(r_glyph, sbase, model)
+            r_item._set_glyph_fields(r_glyph, sbase, model, species)
 
 
 def _create_bounding_box(

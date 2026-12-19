@@ -8,6 +8,7 @@ import libsbml
 import pytest
 
 from sbmlutils.factory import Document, Package, create_model
+from sbmlutils.native import use_python, use_rust
 from sbmlutils.parser import sbml_to_model
 from sbmlutils.validation import ConstructionError
 
@@ -67,7 +68,14 @@ def test_reuse_only_unchanged_math(
 
     model.rules[0].value = "y * 4"
     path = tmp_path / "edited.xml"
-    create_model(model, path, strict=True, validate=False)
+    with use_rust() as session:
+        create_model(model, path, strict=True, validate=False)
+    assert session.writes == 1
+    assert not parsed
+    native = libsbml.readSBMLFromFile(str(path))
+    assert native.getModel().getRule(0).getMath().getType() == libsbml.AST_TIMES
+    with use_python():
+        create_model(model, path, strict=True, validate=False)
     assert parsed == ["y * 4"]
     reloaded = libsbml.readSBMLFromFile(str(path))
     assert reloaded.getModel().getRule(0).getMath().getType() == libsbml.AST_TIMES

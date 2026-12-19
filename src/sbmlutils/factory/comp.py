@@ -819,6 +819,9 @@ def flatten_sbml(
 ) -> libsbml.SBMLDocument:
     """Flatten given SBML file.
 
+    For in-memory conversion to Core XML with explicitly supplied external
+    documents and no retained ports, see `sbmlutils.native.flatten_sbml_rust`.
+
     A relative path is relative to the working directory, which is never
     changed. libsbml resolves the `comp:source` of an external model definition
     against the location of the document which names it, i.e. relative to the

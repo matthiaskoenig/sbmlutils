@@ -22,6 +22,7 @@ CASES = (
     "import_factory",
     "import_parser",
     "parse_model",
+    "validate_default",
     "validate_full",
     "validate_fast",
     "report_html",
@@ -73,11 +74,12 @@ def measure(case: str, size: int) -> dict[str, object]:
     before = peak_memory_mib()
     started = time.perf_counter()
     if case.startswith("validate_"):
-        options = (
-            ValidationOptions.fast(log_errors=False)
-            if case == "validate_fast"
-            else ValidationOptions(log_errors=False)
-        )
+        if case == "validate_fast":
+            options = ValidationOptions.fast(log_errors=False)
+        elif case == "validate_full":
+            options = ValidationOptions(backend="libsbml", log_errors=False)
+        else:
+            options = ValidationOptions(log_errors=False)
         result = validate_doc(doc, options)
         if not result.is_valid():
             raise RuntimeError("The benchmark model did not validate")

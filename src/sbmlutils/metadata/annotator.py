@@ -445,12 +445,6 @@ class ModelAnnotator:
                     if ids:
                         # find the subset of ids matching the pattern
                         pattern_ids = ModelAnnotator._get_matching_ids(ids, pattern)
-                        if not pattern_ids:
-                            logger.warning(
-                                "No SBML objects found matching SId annotation "
-                                "pattern: '%s'",
-                                pattern,
-                            )
                         elements = ModelAnnotator._elements_from_ids(
                             self.model, pattern_ids, sbml_type=a.sbml_type
                         )
@@ -504,7 +498,13 @@ class ModelAnnotator:
     @staticmethod
     def _get_matching_ids(ids: Iterable[str], pattern: str) -> list[str]:
         """Ids matching the regular expression."""
-        return [s for s in ids if re.match(pattern, s)]
+        expression = re.compile(pattern)
+        matches = [s for s in ids if expression.match(s)]
+        if not matches:
+            logger.warning(
+                "No SBML objects found matching SId annotation pattern: '%s'", pattern
+            )
+        return matches
 
     @staticmethod
     def _elements_from_ids(

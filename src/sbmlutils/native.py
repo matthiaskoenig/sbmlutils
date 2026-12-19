@@ -1,15 +1,18 @@
 """Rust backend for the regular factory and parser, plus batch XML edits."""
 
+from __future__ import annotations
+
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-from importlib import import_module
 from pathlib import Path
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 
 from sbmlutils._native import Session, _core, active
+from sbmlutils._native.merge import merge_documents as merge_documents
 from sbmlutils.io import files
-from sbmlutils.io.sbml import validate_sbml
-from sbmlutils.validation import SBMLValidationError, ValidationOptions
+
+if TYPE_CHECKING:
+    from sbmlutils.validation import ValidationOptions
 
 
 @contextmanager
@@ -27,8 +30,8 @@ def use_rust() -> Generator[Session]:
     """Require a Rust provider and track eligible parser and factory calls.
 
     The returned session records native reads, writes and fallback reasons.
-    Validation uses libSBML, including for files written by Rust. Exiting the
-    context restores the previous backend, even if an operation raised.
+    Exiting the context restores the previous backend, even if an operation
+    raised. Use ValidationOptions to request libSBML validation.
     """
     session = Session(_core())
     token = active.set(session)
@@ -56,7 +59,21 @@ def decode_document(source: Path | str) -> dict[str, Any]:
     Use this dictionary with build_document. Unlike sbml_to_model this operation
     does not create Python factory objects or fall back on unsupported input.
     """
-    return _core(extended=True).decode_document(_xml(source))
+    return _core().decode_document(_xml(source))
+
+
+def _checked_xml(
+    xml: str, validate: bool, options: ValidationOptions | None, operation: str
+) -> str:
+    """Check generated XML without allowing external model resolution."""
+    if validate:
+        from sbmlutils.io.sbml import validate_sbml
+        from sbmlutils.validation import SBMLValidationError
+
+        result = validate_sbml(xml, options, allow_external_models=False)
+        if not result.is_valid():
+            raise SBMLValidationError(result, f"{operation} SBML failed validation")
+    return xml
 
 
 def build_document(
@@ -65,23 +82,13 @@ def build_document(
     validate: bool = True,
     validation_options: ValidationOptions | None = None,
 ) -> str:
-    """Build portable SBML and by default check the result with libSBML.
+    """Build portable SBML and check the result with the selected validator.
 
     External models are never loaded from in-memory definitions. For a hierarchy
     with external dependencies, validate the files in their intended location.
     """
-    xml: str = _core(extended=True).build(definition)
-    if validate:
-        result = validate_sbml(
-            xml,
-            validation_options=validation_options.for_final_output()
-            if validation_options
-            else None,
-            allow_external_models=False,
-        )
-        if not result.is_valid():
-            raise SBMLValidationError(result, "Generated SBML failed validation")
-    return xml
+    xml: str = _core().build(definition)
+    return _checked_xml(xml, validate, validation_options, "Generated")
 
 
 def edit_sbml(
@@ -93,27 +100,18 @@ def edit_sbml(
 ) -> str:
     """Apply one batch of edits to Level 3 XML and return the resulting text.
 
-    The input is never overwritten. Full libSBML validation is on by default.
+    The input is never overwritten. Rust checks supported Core documents.
     External model resolution is disabled for this in-memory operation.
     """
     xml: str = _core().edit(_xml(source), edits)
-    if validate:
-        result = validate_sbml(
-            xml,
-            validation_options=validation_options.for_final_output()
-            if validation_options
-            else None,
-            allow_external_models=False,
-        )
-        if not result.is_valid():
-            raise SBMLValidationError(result, "Edited SBML failed validation")
-    return xml
+    return _checked_xml(xml, validate, validation_options, "Edited")
 
 
 class RustFinding(TypedDict):
     """A Core diagnostic with one-based source coordinates and a libSBML rule ID."""
 
     code: int
+    package: NotRequired[str]
     severity: Literal["error", "warning"]
     line: int
     column: int
@@ -126,7 +124,7 @@ class FlattenedModel(TypedDict):
     """Diagnostics for the generated XML, with its own source coordinates."""
 
     status: Literal["flattened"]
-    report: "RustValidationReport"
+    report: RustValidationReport
 
 
 class MissingSource(TypedDict):
@@ -146,7 +144,7 @@ class FlatteningFailure(TypedDict):
 class RustValidationReport(TypedDict):
     """A partial screening report. An empty list cannot certify validity."""
 
-    profile: Literal["sbml-core/1"]
+    profile: Literal["sbml-core/1", "sbml-specification/1"]
     complete: Literal[False]
     findings: list[RustFinding]
     skipped: list[str]
@@ -155,32 +153,52 @@ class RustValidationReport(TypedDict):
 
 
 def validate_sbml_rust(
-    source: Path | str, *, sources: Mapping[str, str | Path] | None = None
+    source: Path | str,
+    *,
+    sources: Mapping[str, str | Path] | None = None,
+    validation_options: ValidationOptions | None = None,
 ) -> RustValidationReport:
     """Screen Level 3 Core XML with optional explicit comp dependencies.
 
     Map source names to XML strings or trusted paths. Nested names are relative
     to the referring document. XML references never trigger file or URL access.
 
-    Use this for feedback while editing. Run sbmlutils.io.validate_sbml on the
-    final artifact. Malformed XML and unsupported inputs raise ValueError.
+    Use ValidationOptions.specification() for additional Level 3 checks.
+    For full reference checks use validate_sbml with backend="libsbml".
+    Malformed XML and unsupported inputs raise ValueError.
     The Rust implementation is shared by the simulation and utilities wheels.
     """
-    xml = _xml(source)
-    try:
-        validate = getattr(_core(), "validate", None)
-    except ImportError:
-        # Early simulation wheels exposed only the top-level validator.
-        validate = getattr(import_module("sbmlsim_core"), "validate_sbml", None)
-    if validate is None:
-        raise ImportError("Rebuild the Rust wheel with validation support")
-    report: RustValidationReport
-    if sources is None:
-        report = validate(xml)
-    else:
-        report = validate(
-            xml, sources={name: _xml(doc) for name, doc in sources.items()}
+    from sbmlutils._native.validation import validate_xml
+
+    if validation_options is not None and not validation_options._rust_enabled():
+        raise ValueError("validate_sbml_rust requires the Rust backend")
+    documents = (
+        {name: _xml(doc) for name, doc in sources.items()}
+        if sources is not None
+        else None
+    )
+    return validate_xml(
+        _core(), _xml(source), sources=documents, options=validation_options
+    )
+
+
+def flatten_sbml_rust(xml: str, *, sources: Mapping[str, str] | None = None) -> str:
+    """Flatten Level 3 comp XML to Core XML in memory, removing all ports.
+
+    Supply external documents as XML strings keyed by source name. Nested
+    relative names resolve against the referring document's location in
+    the mapping. A reference never causes file or network access.
+
+    This operation does not validate the model. Use factory.comp.flatten_sbml
+    for the libSBML file workflow, or flatten_sbml_doc for in-place conversion.
+
+    Raises:
+        ImportError: The installed Rust provider lacks bounded flattening.
+        ValueError: Invalid XML, unresolved references, or a flattening limit.
+    """
+    flatten = getattr(_core(), "flatten", None)
+    if flatten is None:
+        raise ImportError(
+            "Install a newer sbmlutils-core or sbmlsim-core with bounded flattening."
         )
-    if report["profile"] != "sbml-core/1" or report["complete"] is not False:
-        raise ValueError("Unexpected Rust validation contract")
-    return report
+    return flatten(xml, sources=dict(sources) if sources is not None else None)

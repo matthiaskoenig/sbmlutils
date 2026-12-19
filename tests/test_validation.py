@@ -291,7 +291,7 @@ def test_validate_doc_prints_one_line_for_a_perfect_model(
     assert result.is_perfect()
     lines = capsys.readouterr().out.strip().splitlines()
     assert len(lines) == 1
-    assert lines[0].startswith("valid ")
+    assert lines[0].startswith("Partial Rust screening ")
     assert caplog.records == []
 
 
@@ -423,7 +423,7 @@ def test_validation_prints_and_does_not_log(
     doc = _repeated_finding_doc(2)
     with caplog.at_level(logging.DEBUG, logger="sbmlutils"):
         validate_doc(doc)
-    assert "Validate SBML" in capsys.readouterr().out
+    assert "Partial Rust screening" in capsys.readouterr().out
     assert caplog.records == []
 
 

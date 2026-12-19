@@ -23,9 +23,8 @@ active: ContextVar[Session | Literal["auto"] | None] = ContextVar(
 )
 
 
-def _core(*, extended: bool = False) -> ModuleType:
+def _core() -> ModuleType:
     """Use standalone bindings when installed, otherwise the simulation wheel."""
-    legacy = None
     for name in ("sbmlutils_core", "sbmlsim_core"):
         try:
             module = import_module(name)
@@ -35,23 +34,19 @@ def _core(*, extended: bool = False) -> ModuleType:
             continue
         core = module if name != "sbmlsim_core" else getattr(module, "sbml", None)
         if (
-            not isinstance(core, ModuleType)
-            or getattr(core, "CONTRACT", None) != "sbmlutils/1"
+            isinstance(core, ModuleType)
+            and getattr(core, "CONTRACT", None) == "sbmlutils/1"
+            and hasattr(core, "decode_document")
         ):
-            continue
-        if hasattr(core, "decode_document"):
             return core
-        legacy = core
-    if legacy is not None and not extended:
-        return legacy
-    raise ImportError("Install sbmlsim-core>=0.97.0 or sbmlutils-core>=0.2.0")
+    raise ImportError("Install sbmlsim-core>=0.98.0 or sbmlutils-core>=0.3.0")
 
 
 @cache
 def _automatic() -> ModuleType | None:
     """Discover the provider once, without retaining models or diagnostics."""
     try:
-        return _core(extended=True)
+        return _core()
     except (ImportError, OSError):
         return None
 

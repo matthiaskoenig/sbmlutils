@@ -44,7 +44,7 @@ Examples of valid equations with variable stoichiometries are:
 
 from __future__ import annotations
 
-import logging
+import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -55,8 +55,6 @@ from rich.text import Text
 
 from sbmlutils._native import current_core
 from sbmlutils.console import console
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -88,6 +86,11 @@ class EquationPart:
     annotations: list | None = field(default=None, repr=False)
     notes: str | None = field(default=None, repr=False)
     keyValuePairs: list[Any] | None = field(default=None, repr=False)
+
+    @property
+    def _annotation_extra(self) -> str | None:
+        """Pass opaque XML through the species-reference adapter."""
+        return getattr(self.annotations, "extra", None)
 
 
 REVERSIBILITY_PATTERN: Final = r"<[-=]>"
@@ -132,136 +135,43 @@ class ReactionEquation:
 
     @staticmethod
     def from_str(equation_str: str) -> ReactionEquation:
-        """Parse components of equation string."""
+        """Parse a factory equation, deferring identifier checks to the model."""
         core = current_core()
-        if (
-            core is not None
-            and hasattr(core, "parse_equation")
-            and isinstance(equation_str, str)
-        ):
-            try:
+        factory_parser = getattr(core, "parse_factory_equation", None)
+        if not equation_str:
+            return ReactionEquation()
+        if core is None:
+            return _legacy_equation(equation_str)
+        try:
+            if factory_parser is not None:
+                parsed = factory_parser(equation_str)
+            else:
+                # The older bindings only accept strict SBML identifiers.
                 parsed = core.parse_equation(equation_str)
-            except ValueError:
-                # The factory also accepts permissive input and supplies its
-                # own diagnostics for invalid separators and modifiers.
-                pass
-            else:
+        except ValueError as exc:
+            if factory_parser is None:
+                return _legacy_equation(equation_str)
+            detail = str(exc).removeprefix("invalid request: ")
+            raise ReactionEquation.EquationException(
+                f"{detail} {ReactionEquation.help()}"
+            ) from exc
 
-                def parts(key: str) -> list[EquationPart]:
-                    return [
-                        EquationPart(
-                            species=part["species"],
-                            stoichiometry=part["stoichiometry"],
-                            constant=part["constant"],
-                            sid=part["id"],
-                        )
-                        for part in parsed[key]
-                    ]
-
-                return ReactionEquation(
-                    parts("reactants"),
-                    parts("products"),
-                    [m["species"] for m in parsed["modifiers"]],
-                    parsed["reversible"],
+        def parts(key: str) -> list[EquationPart]:
+            return [
+                EquationPart(
+                    species=part["species"],
+                    stoichiometry=part["stoichiometry"],
+                    constant=part["constant"],
+                    sid=part["id"],
                 )
-        equation = ReactionEquation()
-        equation._parse_equation(equation_str)
-        return equation
+                for part in parsed[key]
+            ]
 
-    def _parse_equation(self, equation_str: str) -> None:
-        # handle empty equation (for dummy reations in comp)
-        if not equation_str or len(equation_str) == 0:
-            return
-
-        # get the modifiers, a single list which closes the equation
-        full_str = equation_str
-        match = re.search(MODIFIER_PATTERN, equation_str)
-        if match:
-            self._parse_modifiers(match.group(1))
-            equation_str = equation_str[: match.start()]
-        if "[" in equation_str or "]" in equation_str:
-            raise self.EquationException(
-                f"Invalid equation: {full_str}. "
-                f"Modifier list could not be parsed, use a single list "
-                f"'[M1, M2]' at the end of the equation. "
-                f"{ReactionEquation.help()}"
-            )
-
-        # now parse the equation without modifiers
-        separators = re.findall(SEPARATOR_PATTERN, equation_str)
-        if len(separators) != 1:
-            raise self.EquationException(
-                f"Invalid equation: {full_str}. "
-                f"Equation could not be split into left and right side, "
-                f"use a single '<=>' or '=>' as separator. "
-                f"{ReactionEquation.help()}"
-            )
-        self.reversible = re.fullmatch(REVERSIBILITY_PATTERN, separators[0]) is not None
-        left, right = (o.strip() for o in re.split(SEPARATOR_PATTERN, equation_str))
-        if len(left) > 0:
-            self.reactants = self._parse_half_equation(left)
-        if len(right) > 0:
-            self.products = self._parse_half_equation(right)
-
-    def _parse_modifiers(self, s: str) -> None:
-        """Parse the content of the modifier list, without its brackets."""
-        tokens = re.split("[,;]", s.strip())
-        modifiers = [t.strip() for t in tokens]
-        self.modifiers = [
-            EquationPart(species=modifier)
-            for modifier in modifiers
-            if len(modifier) > 0
-        ]
-
-    def _parse_half_equation(self, string: str) -> list[EquationPart]:
-        """Parse half-equation.
-
-        The parts are separated by '+', negative stoichiometries are not
-        supported.
-        """
-        if re.search(r"(?<![0-9.][eE])-", string):
-            raise self.EquationException(
-                f"Invalid equation side: '{string}'. "
-                f"Parts are separated by '+', a '-' and negative "
-                f"stoichiometries are not supported. {ReactionEquation.help()}"
-            )
-        items = [item.strip() for item in re.split(PART_SEPARATOR_PATTERN, string)]
-        if any(not item for item in items):
-            raise self.EquationException(
-                f"Invalid equation side: '{string}'. "
-                f"A '+' must separate two species. {ReactionEquation.help()}"
-            )
-        return [self._parse_reactant(item) for item in items]
-
-    @staticmethod
-    def _parse_reactant(item: str) -> EquationPart:
-        """Parse stoichiometry, species, sid information."""
-        tokens = item.split()
-        if len(tokens) == 1:
-            stoichiometry = 1.0
-            species = tokens[0]
-            constant = True
-            sid = None
-        else:
-            try:
-                stoichiometry = float(tokens[0])
-                constant = True
-                sid = None
-            except ValueError:
-                stoichiometry = None
-                constant = False
-                sid = tokens[0]
-
-            if tokens[1] == "*":
-                species = " ".join(tokens[2:]).strip()
-            else:
-                species = " ".join(tokens[1:])
-
-        return EquationPart(
-            stoichiometry=stoichiometry,
-            species=species,
-            constant=constant,
-            sid=sid,
+        return ReactionEquation(
+            parts("reactants"),
+            parts("products"),
+            [m["species"] for m in parsed["modifiers"]],
+            parsed["reversible"],
         )
 
     @staticmethod
@@ -324,6 +234,83 @@ class ReactionEquation:
             from sbmlutils import reaction_equation
             help(reaction_equation)
         """
+
+
+def _legacy_equation(text: str) -> ReactionEquation:
+    """Compatibility parser for use_python(), missing and pre-factory bindings."""
+
+    def invalid(message: str) -> ReactionEquation.EquationException:
+        return ReactionEquation.EquationException(
+            f"{message} {ReactionEquation.help()}"
+        )
+
+    if len(text.encode("utf-8")) > 65_536:
+        raise invalid("input limit exceeded: reaction equation exceeds 64 KiB")
+    match = re.search(MODIFIER_PATTERN, text)
+    body = text[: match.start()] if match else text
+    if "[" in body or "]" in body:
+        raise invalid(
+            f"Invalid equation: {text}. Modifier list could not be parsed, "
+            "use a single list '[M1, M2]' at the end of the equation."
+        )
+    sides = re.split(f"({SEPARATOR_PATTERN})", body)
+    if len(sides) != 3:
+        raise invalid(
+            f"Invalid equation: {text}. Equation could not be split into left and "
+            "right side, use a single '<=>' or '=>' as separator."
+        )
+
+    def side(value: str) -> list[EquationPart]:
+        value = value.strip()
+        if not value:
+            return []
+        parts = []
+        start = 0
+        for sign in re.finditer(r"[+-]|$", value):
+            item = value[start : sign.start()].strip()
+            if (
+                sign.end() < len(value)
+                and value[sign.end()].isdigit()
+                and re.fullmatch(r"[0-9._]+[eE]", item)
+            ):
+                continue
+            if sign.group() == "-":
+                raise invalid(
+                    f"Invalid equation side: '{value}'. Parts are separated by '+', "
+                    "a '-' and negative stoichiometries are not supported."
+                )
+            start = sign.end()
+            if not item:
+                raise invalid(
+                    f"Invalid equation side: '{value}'. A '+' must separate two species."
+                )
+            tokens = re.split(r"\s*\*\s*|\s+", item, maxsplit=1)
+            if len(tokens) == 1:
+                parts.append(EquationPart(item, 1.0))
+                continue
+            coefficient, label = tokens
+            species = " ".join(label.split())
+            try:
+                number = float(coefficient)
+            except ValueError:
+                parts.append(EquationPart(species, sid=coefficient, constant=False))
+            else:
+                if not math.isfinite(number):
+                    raise invalid("Expected finite nonnegative stoichiometry.")
+                parts.append(EquationPart(species, number))
+        return parts
+
+    left, arrow, right = sides
+    return ReactionEquation(
+        side(left),
+        side(right),
+        [
+            token.strip()
+            for token in re.split("[,;]", match.group(1) if match else "")
+            if token.strip()
+        ],
+        arrow.startswith("<"),
+    )
 
 
 # -----------------------------------------------------------------------------

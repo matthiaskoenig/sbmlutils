@@ -143,3 +143,32 @@ def test_unit_multiplier_latex(
         unit.setScale(scale)
         unit.setExponent(exponent)
     assert udef_to_string(unit_def, model=model, format="latex") == expected
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [("mM", "mmol/l"), ("inch", "25.4 mm"), ("µmol/min", "μmol/min"), ("kHz", "kHz")],
+)
+def test_unit_format_compatibility(expression: str, expected: str) -> None:
+    """The native wheel and the Pint fallback give equivalent labels."""
+    from sbmlutils.native import use_python
+
+    doc = libsbml.SBMLDocument(3, 2)
+    model = doc.createModel()
+    native = UnitDefinition("native", expression).create_sbml(model)
+    assert udef_to_string(native, format="str") == expected
+    with use_python():
+        fallback = UnitDefinition("fallback", expression).create_sbml(model)
+        assert udef_to_string(fallback, format="str") == expected
+
+
+def test_micro_prefix_in_latex() -> None:
+    """Keep the micro prefix stable across Pint versions and native formatting."""
+    from sbmlutils.native import use_python, use_rust
+
+    doc = libsbml.SBMLDocument(3, 2)
+    model = doc.createModel()
+    unit = UnitDefinition("rate", "micromole/minute").create_sbml(model)
+    for backend in (use_python, use_rust):
+        with backend():
+            assert udef_to_string(unit, format="latex") == r"\frac{μmol}{min}"

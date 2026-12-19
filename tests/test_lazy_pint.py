@@ -28,6 +28,16 @@ from sbmlutils._native import current_core
 if current_core() is not None:
     factory.UnitDefinition("ms_native", "millisecond").create_sbml(doc.getModel())
     assert "pint" not in sys.modules
+if hasattr(current_core(), "format_unit"):
+    assert factory.udef_to_string(native, format="str") == "mmol"
+    for sid, expression, expected in [
+        ("width", "inch", "25.4 mm"),
+        ("concentration", "mM", "mmol/l"),
+        ("field", "mT", "mT"),
+    ]:
+        unit = factory.UnitDefinition(sid, expression).create_sbml(doc.getModel())
+        assert factory.udef_to_string(unit, format="str") == expected
+    assert "pint" not in sys.modules
 with use_python():
     factory.UnitDefinition("ms", "millisecond").create_sbml(doc.getModel())
 assert "pint" in sys.modules
@@ -37,5 +47,8 @@ assert ureg is units.ureg
 assert Q_ is units.Q_ is ureg.Quantity
 assert Q_("1 item").dimensionless
 assert Q_("2 item").to_base_units() == Q_(2)
+ureg.define("customstride = 1.25 * meter")
+custom = factory.UnitDefinition("stride", "customstride").create_sbml(doc.getModel())
+assert custom.getUnit(0).getMultiplier() == 1.25
 '''
     subprocess.run([sys.executable, "-c", code], check=True)
