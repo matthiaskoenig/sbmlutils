@@ -45,7 +45,9 @@ def test_mixed_history_and_annotations(tmp_path: Path, version: int) -> None:
     )
     with use_python():
         f.create_model(model, path, validate=False, sbml_version=version)
-    source = path.read_text().replace("</annotation>", CUSTOM + "</annotation>")
+    source = path.read_text(encoding="utf-8").replace(
+        "</annotation>", CUSTOM + "</annotation>"
+    )
     with use_rust() as backend:
         parsed = deepcopy(sbml_to_model(source))
         assert parsed.creators == model.creators
@@ -65,7 +67,7 @@ def test_mixed_history_and_annotations(tmp_path: Path, version: int) -> None:
         parsed.metaId = "renamed"
         f.create_model(parsed, path, validate=False, sbml_version=version)
     assert (backend.reads, backend.writes, backend.fallbacks) == (1, 1, [])
-    xml = path.read_text()
+    xml = path.read_text(encoding="utf-8")
     assert xml.count(CUSTOM) == 2
     assert 'rdf:about="#renamed"' in xml
     assert "#original" not in xml
@@ -75,6 +77,7 @@ def test_mixed_history_and_annotations(tmp_path: Path, version: int) -> None:
     assert native.getNumCVTerms() == 2
     h = native.getModelHistory()
     assert h.getNumCreators() == 2
+    assert h.getCreator(0).getFamilyName() == "Müller"
     assert h.getCreator(0).getOrganization() == "A & B"
     assert h.getCreatedDate().getDateAsString() == parsed.created
     assert [
@@ -100,7 +103,7 @@ def test_document_and_element_annotations(tmp_path: Path) -> None:
             model, path, validate=False, strict_preservation=True, sbml_version=2
         )
     assert (backend.reads, backend.writes, backend.fallbacks) == (1, 1, [])
-    assert path.read_text().count(CUSTOM) == 3
+    assert path.read_text(encoding="utf-8").count(CUSTOM) == 3
     for doc in (read_sbml(path), f.Document(model, sbml_version=2).create_sbml()):
         assert doc.getMetaId() == "root"
         assert doc.getSBOTerm() == 624
