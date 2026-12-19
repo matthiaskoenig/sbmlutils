@@ -107,7 +107,7 @@ See [How it works](architecture.md) for the model lifecycle and [References](ref
 
 If you use `sbmlutils` please cite the archived software on [Zenodo](https://doi.org/10.5281/zenodo.597149):
 
-> König, M. (2026). *sbmlutils: Python utilities for SBML* (Version 0.25.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25338571
+> König, M. (2026). *sbmlutils: Python utilities for SBML* (Version 0.26.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25426085
 
 ```bibtex
 @software{konig_sbmlutils,
@@ -115,10 +115,10 @@ If you use `sbmlutils` please cite the archived software on [Zenodo](https://doi
   title     = {sbmlutils: Python utilities for SBML},
   year      = {2026},
   month     = dec,
-  version   = {0.25.0},
+  version   = {0.26.0},
   publisher = {Zenodo},
-  doi       = {10.5281/zenodo.25338571},
-  url       = {https://doi.org/10.5281/zenodo.25338571},
+  doi       = {10.5281/zenodo.25426085},
+  url       = {https://doi.org/10.5281/zenodo.25426085},
 }
 ```
 
