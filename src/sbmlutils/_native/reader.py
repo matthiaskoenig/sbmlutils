@@ -6,7 +6,8 @@ from typing import Any
 import libsbml
 
 from sbmlutils import factory as f
-from sbmlutils._native import Session
+from sbmlutils._native import Session, current_core, packages
+from sbmlutils._native.metadata import read_terms
 from sbmlutils.factory._core import _ParsedFormula
 from sbmlutils.native import _xml
 from sbmlutils.parser import _record_document_metadata
@@ -17,14 +18,22 @@ from sbmlutils.validation import ValidationOptions, collect_construction_diagnos
 def _notes(row: dict[str, Any]) -> str | None:
     """Accept only XHTML that the factory can carry on this object."""
     ext = row.get("extensions")
-    if not ext:
+    if not ext or "notes" not in ext:
         return None
-    if ext.keys() != {"notes"} or not ext["notes"].startswith("<notes>"):
+    if not ext["notes"].startswith("<notes>"):
         raise ValueError("unsupported metadata or package content")
     return ext["notes"]
 
 
 def _metadata(row: dict[str, Any], *, uncertainties: bool = True) -> dict[str, Any]:
+    pairs = packages.read_pairs(row)
+    if row.get("extensions", {}).keys() - {
+        "notes",
+        "attributes",
+        "children",
+        "annotation",
+    }:
+        raise ValueError("unsupported metadata or package content")
     sbo = row.get("sbo_term")
     return {
         "sid": row.get("id"),
@@ -32,8 +41,8 @@ def _metadata(row: dict[str, Any], *, uncertainties: bool = True) -> dict[str, A
         "metaId": row.get("meta_id"),
         "sboTerm": f"SBO:{sbo:07d}" if sbo is not None else None,
         "notes": _notes(row),
-        "annotations": [],
-        "keyValuePairs": [],
+        "annotations": read_terms(row),
+        "keyValuePairs": pairs,
         **({"uncertainties": []} if uncertainties else {}),
     }
 
@@ -41,10 +50,17 @@ def _metadata(row: dict[str, Any], *, uncertainties: bool = True) -> dict[str, A
 def _math(xml: str | None) -> str:
     if xml is None:
         raise ValueError("unset math")
+    core = current_core()
+    if core is not None and hasattr(core, "mathml_formula"):
+        return _ParsedFormula.from_mathml(xml, core.mathml_formula(xml))
     ast = libsbml.readMathMLFromString(xml)
     if ast is None or not ast.isWellFormedASTNode():
         raise ValueError("unrecognized MathML")
     return _ParsedFormula(ast)
+
+
+def _optional_math(xml: str | None) -> str | None:
+    return None if xml is None else _math(xml)
 
 
 def _reaction(row: dict[str, Any]) -> f.Reaction:
@@ -60,10 +76,16 @@ def _reaction(row: dict[str, Any]) -> f.Reaction:
         ]
 
     law = None
-    if "math" in row:
+    if "math" in row or row.get("empty_kinetic_law"):
+        metadata = row.get("kinetic_law_metadata", {})
+        # libSBML leaves an empty list after promotion in L3V2. Factory
+        # objects model both an absent list and an empty one as [].
+        ext = metadata.get("extensions", {})
+        if ext.get("lists") == {"listOfLocalParameters": {}}:
+            del ext["lists"]
         law = f.KineticLaw(
-            **_metadata(row.get("kinetic_law_metadata", {})),
-            math=_math(row["math"]),
+            **_metadata(metadata),
+            math=_optional_math(row.get("math")),
             local_parameters=[
                 f.LocalParameter(
                     value=_number(p.get("value")), unit=p.get("units"), **_metadata(p)
@@ -76,6 +98,7 @@ def _reaction(row: dict[str, Any]) -> f.Reaction:
             refs("reactants"), refs("products"), [*refs("modifiers")], row["reversible"]
         ),
         formula=law,
+        fast=row.get("fast", False),
         reversible=row["reversible"],
         compartment=row.get("compartment"),
         **_metadata(row),
@@ -83,25 +106,33 @@ def _reaction(row: dict[str, Any]) -> f.Reaction:
 
 
 def _event(row: dict[str, Any]) -> f.Event:
+    empty = row.get("empty_math", ())
     return f.Event(
         trigger=f.Trigger(
             **_metadata(row.get("trigger_metadata", {})),
-            math=_math(row["trigger"]),
+            math=_optional_math(row.get("trigger")),
             persistent=row["persistent"],
             initialValue=row["initial_value"],
-        ),
-        delay=f.Delay(_math(row["delay"]), **_metadata(row.get("delay_metadata", {})))
-        if "delay" in row
+        )
+        if "trigger" in row or "trigger" in empty
+        else None,
+        delay=f.Delay(
+            _optional_math(row.get("delay")), **_metadata(row.get("delay_metadata", {}))
+        )
+        if "delay" in row or "delay" in empty
         else None,
         priority=f.Priority(
-            _math(row["priority"]), **_metadata(row.get("priority_metadata", {}))
+            _optional_math(row.get("priority")),
+            **_metadata(row.get("priority_metadata", {})),
         )
-        if "priority" in row
+        if "priority" in row or "priority" in empty
         else None,
         useValuesFromTriggerTime=row["use_values_from_trigger_time"],
         assignments=[
             f.EventAssignment(
-                variable=a["variable"], value=_math(a.get("math")), **_metadata(a)
+                variable=a["variable"],
+                value=_optional_math(a.get("math")),
+                **_metadata(a),
             )
             for a in row["assignments"]
         ],
@@ -112,7 +143,9 @@ def _event(row: dict[str, Any]) -> f.Event:
 def _number(value: float | str | None) -> float | None:
     # The extended JSON schema encodes non-finite numbers as strings.
     if isinstance(value, str):
-        raise ValueError("non-finite numeric attribute")
+        if value not in {"INF", "-INF", "NaN"}:
+            raise ValueError("unsupported numeric attribute")
+        return float(value)
     return value
 
 
@@ -171,15 +204,17 @@ def _model(data: dict[str, Any]) -> f.Model:
             )
         )
     for fn in data["functions"]:
-        model.functions.append(f.Function(value=_math(fn["math"]), **_metadata(fn)))
+        model.functions.append(
+            f.Function(value=_optional_math(fn.get("math")), **_metadata(fn))
+        )
     for a in data["assignments"]:
         model.assignments.append(
             f.InitialAssignment(
-                symbol=a["symbol"], value=_math(a.get("math")), **_metadata(a)
+                symbol=a["symbol"], value=_optional_math(a.get("math")), **_metadata(a)
             )
         )
     for r in data["rules"]:
-        value = _math(r.get("math"))
+        value = _optional_math(r.get("math"))
         if r["kind"] == "assignment":
             model.rules.append(
                 f.AssignmentRule(variable=r["variable"], value=value, **_metadata(r))
@@ -193,11 +228,17 @@ def _model(data: dict[str, Any]) -> f.Model:
     for constraint in data["constraints"]:
         model.constraints.append(
             f.Constraint(
-                math=_math(constraint["math"]), message=None, **_metadata(constraint)
+                math=_optional_math(constraint.get("math")),
+                message=None,
+                **_metadata(constraint),
             )
         )
     model.reactions.extend(_reaction(r) for r in data["reactions"])
     model.events.extend(_event(e) for e in data["events"])
+    if data.get("packages"):
+        packages.decode(
+            model, data, metadata=_metadata, math=_math, model_reader=_model
+        )
     return model
 
 
@@ -205,35 +246,41 @@ def try_read(
     session: Session,
     source: Path | str,
     *,
+    promote: bool = False,
     strict_preservation: bool,
     validation_options: ValidationOptions | None,
 ) -> f.Model | None:
     """Delegate incompatible inputs to the full parser before returning a model."""
     try:
         xml = _xml(source)
-        # The strict projection rejects all notes. For a factory file, use
-        # the extended decoder and check metadata before returning any objects.
-        if not strict_preservation and "<notes" in xml:
-            data = session.core.decode_document(xml)
-            if "packages" in data or "id" not in data:
-                raise ValueError("package document or anonymous model")
-        else:
-            data = session.core.decode(xml)
+        if promote:
+            if not hasattr(session.core, "promote_local_variables"):
+                raise ValueError("local parameter promotion")
+            xml = session.core.promote_local_variables(xml)
+        data = session.core.decode_document(xml)
+        if "id" not in data or (strict_preservation and data.get("packages")):
+            raise ValueError("strict package preservation or anonymous model")
         with f.Sbase.no_authoring_hints():
             model = _model(data)
+        if validation_options is not None and model.external_model_definitions:
+            raise ValueError("validate external references relative to the source file")
         if document := data.get("document"):
-            if document.keys() != {"extensions"} or not _notes(document):
+            ext = document.get("extensions", {})
+            if document.keys() != {"extensions"} or ext.keys() - {"children", "notes"}:
                 raise ValueError("document metadata")
-            with collect_construction_diagnostics() as preservation:
-                _record_document_metadata()
-            model._preservation_diagnostics = preservation.diagnostics
+            if "notes" in ext and (strict_preservation or not _notes(document)):
+                raise ValueError("document metadata")
+            if "notes" in ext:
+                with collect_construction_diagnostics() as preservation:
+                    _record_document_metadata()
+                model._preservation_diagnostics = preservation.diagnostics
     except (OSError, ValueError) as error:
         session.fallbacks.append(f"read: {error}")
         return None
     if validation_options is not None:
         from sbmlutils.io import files, validate_sbml
 
-        # Validate the same decoded snapshot. Package inputs have already
+        # Validate the same decoded snapshot. External models have already
         # fallen back to the file reader for relative model resolution.
         title = (
             "SBML string"

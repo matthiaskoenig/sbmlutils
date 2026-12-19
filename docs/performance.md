@@ -112,11 +112,11 @@ xml = edit_sbml(
 )
 ```
 
-With a compatible provider, `sbml_to_model` and `create_model` use Rust by default for supported Level 3 Core models, including new definitions. The factory still provides mutable Python objects, grouped authoring hints, model unit recommendations and warnings for variables that never change. The Rust writer resolves new Level 3 formulas in model and reaction scope. Parsed formulas retain their libSBML syntax trees.
+With a compatible provider, `sbml_to_model` and `create_model` use Rust by default for supported Level 3 Core models, including new definitions. The factory still provides mutable Python objects, grouped authoring hints, model unit recommendations and warnings for variables that never change. The Rust writer resolves new Level 3 formulas in model and reaction scope. With a matching development wheel, parsed formulas retain their original MathML and Rust provides the editable text. A libSBML syntax tree is constructed on demand for a compatibility write.
 
 Reaction equations and common unit expressions use Rust, with Python and Pint handling unsupported inputs. Use `with use_rust() as backend:` to require a provider and inspect per-context counts and fallback reasons. Use `with sbmlutils.native.use_python():` to disable automatic dispatch in the current context. Explicit native operations such as `edit_sbml` always require Rust.
 
-Reads with local parameter promotion, strict construction, external annotations, new models with algebraic rules requiring authoring hints and unsupported content use the full parser or writer. Document-level notes still produce a preservation warning and strict preservation still rejects them. [Validation](validation.md#rust-validation) uses Rust for eligible inputs. Pass `ValidationOptions(backend="libsbml")` to request the reference checks.
+The development wheel also supports eligible comp, FBC and distrib objects, simple RDF annotations and scoped local parameter promotion. Strict construction, complex annotations, new models with algebraic rules requiring authoring hints and unsupported content use the full parser or writer. Document-level notes still produce a preservation warning and strict preservation still rejects them. [Validation](validation.md#rust-validation) uses Rust for eligible inputs. Pass `ValidationOptions(backend="libsbml")` to request the reference checks.
 
 For a small change, `edit_sbml` applies all edits together and returns XML without overwriting the source. It can change parameter values, add global parameters, change compartment sizes, set species initial quantities, and change names or units. Setting units does not convert values. Unrelated XML, including package content, remains in place. The function checks supported Core edits with Rust and disables external model resolution. Use the regular file workflow for relative references. `inspect_sbml` returns a projection for querying. Do not rebuild a document from it.
 
@@ -130,6 +130,16 @@ python scripts/profile_rust.py --validate
 ```
 
 The semantic workers record native reads, writes and fallback reasons in each case directory's `backend.json`. The benchmark warms both paths, then alternates their order for five repetitions. It starts with the same in-memory Galactose XML and changes two parameter values. Factory totals include writing a file. The separate batch edit returns a string without constructing a mutable Python model. The optional validation run includes full libSBML checks in the write or edit time.
+
+### Galactose measurements with the development wheel
+
+Running `python scripts/profile_rust.py --repeat 5` with the optimized development build on Linux x86-64, Python 3.14.10 and libSBML 5.22.0 gave the following warm medians without validation. Each factory run reads the same model, changes two parameters and writes a file. The in-memory batch edit took 17.79 ms and returns XML.
+
+| Operation | Python | Rust backend | Speedup |
+| --- | ---: | ---: | ---: |
+| Read into mutable factory objects | 242.14 ms | 81.20 ms | 2.98x |
+| Write to a file | 154.60 ms | 56.06 ms | 2.76x |
+| Factory round trip | 397.29 ms | 137.36 ms | 2.89x |
 
 ### Galactose measurements with sbmlutils-core 0.2.0
 

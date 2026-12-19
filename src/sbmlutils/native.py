@@ -1,14 +1,18 @@
 """Rust backend for the regular factory and parser, plus batch XML edits."""
 
+from __future__ import annotations
+
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 
 from sbmlutils._native import Session, _core, active
+from sbmlutils._native.merge import merge_documents as merge_documents
 from sbmlutils.io import files
-from sbmlutils.io.sbml import validate_sbml
-from sbmlutils.validation import SBMLValidationError, ValidationOptions
+
+if TYPE_CHECKING:
+    from sbmlutils.validation import ValidationOptions
 
 
 @contextmanager
@@ -63,6 +67,9 @@ def _checked_xml(
 ) -> str:
     """Check generated XML without allowing external model resolution."""
     if validate:
+        from sbmlutils.io.sbml import validate_sbml
+        from sbmlutils.validation import SBMLValidationError
+
         result = validate_sbml(xml, options, allow_external_models=False)
         if not result.is_valid():
             raise SBMLValidationError(result, f"{operation} SBML failed validation")
@@ -117,7 +124,7 @@ class FlattenedModel(TypedDict):
     """Diagnostics for the generated XML, with its own source coordinates."""
 
     status: Literal["flattened"]
-    report: "RustValidationReport"
+    report: RustValidationReport
 
 
 class MissingSource(TypedDict):
@@ -173,3 +180,25 @@ def validate_sbml_rust(
     return validate_xml(
         _core(), _xml(source), sources=documents, options=validation_options
     )
+
+
+def flatten_sbml_rust(xml: str, *, sources: Mapping[str, str] | None = None) -> str:
+    """Flatten Level 3 comp XML to Core XML in memory, removing all ports.
+
+    Supply external documents as XML strings keyed by source name. Nested
+    relative names resolve against the referring document's location in
+    the mapping. A reference never causes file or network access.
+
+    This operation does not validate the model. Use factory.comp.flatten_sbml
+    for the libSBML file workflow, or flatten_sbml_doc for in-place conversion.
+
+    Raises:
+        ImportError: The installed Rust provider lacks bounded flattening.
+        ValueError: Invalid XML, unresolved references, or a flattening limit.
+    """
+    flatten = getattr(_core(), "flatten", None)
+    if flatten is None:
+        raise ImportError(
+            "Install a newer sbmlutils-core or sbmlsim-core with bounded flattening."
+        )
+    return flatten(xml, sources=dict(sources) if sources is not None else None)

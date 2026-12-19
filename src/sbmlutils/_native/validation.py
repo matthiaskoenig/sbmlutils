@@ -5,24 +5,19 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
-import libsbml
-
-from sbmlutils.validation import (
-    SBMLErrorInfo,
-    ValidationOptions,
-    ValidationResult,
-    _file_uri,
-    _print_report,
-)
-
 if TYPE_CHECKING:
     from types import ModuleType
 
     from sbmlutils.native import RustValidationReport
+    from sbmlutils.validation import ValidationOptions, ValidationResult
 
 
 def _screening_result(report: RustValidationReport, version: int) -> ValidationResult:
     """Expose the same diagnostic getters for the partial Core profile."""
+    import libsbml
+
+    from sbmlutils.validation import SBMLErrorInfo, ValidationResult
+
     result = ValidationResult()
     result.complete = False
     result.rust_report = report
@@ -129,6 +124,8 @@ def try_validate(
     version: int | None = None,
 ) -> ValidationResult | None:
     """Run one native check or defer unsupported inputs to the reference reader."""
+    from sbmlutils.validation import _file_uri, _print_report
+
     start = time.perf_counter()
     if version is None:
         packages = (

@@ -11,8 +11,7 @@ import contextlib
 import inspect
 import logging
 import math
-from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 import libsbml
 
@@ -222,6 +221,14 @@ class Unit:
         return unit
 
 
+def _pint_kind(name: str) -> str | None:
+    """Map Pint spellings to canonical SBML kinds using libSBML's catalog."""
+    kind = {"meter": "metre", "liter": "litre", "degree_Celsius": "Celsius"}.get(
+        name, name
+    )
+    return None if libsbml.UnitKind_forName(kind) == libsbml.UNIT_KIND_INVALID else kind
+
+
 class UnitDefinition(Sbase):
     """Unit.
 
@@ -233,59 +240,6 @@ class UnitDefinition(Sbase):
     #: the unit definitions of a model live in a namespace of their own, which
     #: comp names by `comp:unitRef`, see `Sbase._port_reference`
     _port_reference: ClassVar[Literal["idRef", "unitRef", "metaIdRef"]] = "unitRef"
-
-    _pint2sbml: ClassVar[dict[str, int]] = {
-        "dimensionless": libsbml.UNIT_KIND_DIMENSIONLESS,
-        "ampere": libsbml.UNIT_KIND_AMPERE,
-        # None: libsbml.UNIT_KIND_BECQUEREL,
-        # "becquerel": libsbml.UNIT_KIND_BECQUEREL,
-        "candela": libsbml.UNIT_KIND_CANDELA,
-        "degree_Celsius": libsbml.UNIT_KIND_CELSIUS,
-        "coulomb": libsbml.UNIT_KIND_COULOMB,
-        "farad": libsbml.UNIT_KIND_FARAD,
-        "gram": libsbml.UNIT_KIND_GRAM,
-        "gray": libsbml.UNIT_KIND_GRAY,
-        "henry": libsbml.UNIT_KIND_HENRY,
-        "hertz": libsbml.UNIT_KIND_HERTZ,
-        "item": libsbml.UNIT_KIND_ITEM,
-        "joule": libsbml.UNIT_KIND_JOULE,
-        "kelvin": libsbml.UNIT_KIND_KELVIN,
-        "kilogram": libsbml.UNIT_KIND_KILOGRAM,
-        "liter": libsbml.UNIT_KIND_LITRE,
-        "meter": libsbml.UNIT_KIND_METRE,
-        "mole": libsbml.UNIT_KIND_MOLE,
-        "newton": libsbml.UNIT_KIND_NEWTON,
-        "ohm": libsbml.UNIT_KIND_OHM,
-        "pascal": libsbml.UNIT_KIND_PASCAL,
-        "second": libsbml.UNIT_KIND_SECOND,
-        "siemens": libsbml.UNIT_KIND_SIEMENS,
-        "sievert": libsbml.UNIT_KIND_SIEVERT,
-        "volt": libsbml.UNIT_KIND_VOLT,
-        "watt": libsbml.UNIT_KIND_WATT,
-    }
-    # see https://github.com/hgrecco/pint/blob/master/pint/default_en.txt
-    _prefixes: ClassVar[dict[str, float]] = {
-        "yocto": 1e-24,
-        "zepto": 1e-21,
-        "atto": 1e-18,
-        "femto": 1e-15,
-        "pico": 1e-12,
-        "nano": 1e-9,
-        "micro": 1e-6,
-        "milli": 1e-3,
-        "centi": 1e-2,
-        "deci": 1e-1,
-        "deca": 1e1,
-        "hecto": 1e2,
-        "kilo": 1e3,
-        "mega": 1e6,
-        "giga": 1e9,
-        "tera": 1e12,
-        "peta": 1e15,
-        "exa": 1e18,
-        "zetta": 1e21,
-        "yotta": 1e24,
-    }
 
     def __init__(
         self,
@@ -417,78 +371,53 @@ class UnitDefinition(Sbase):
             )
             raise
 
-        magnitude, units_tuple = quantity.to_tuple()
-        # pint types the units as a fixed length tuple, it is empty for a number
-        units: list[Sequence[Any]] = list(units_tuple)
-
-        sbml_units: list[Unit] = []
-        if units:
-            for k, item in enumerate(units):
-                prefix, unit_name, _suffix = ureg.parse_unit_name(item[0])[0]
-                exponent = float(item[1])
-                # An SBML unit is (multiplier * 10^scale * kind)^exponent, so
-                # the factors of the unit itself (prefix, conversion to the
-                # kind) go into the multiplier as they are, and the magnitude
-                # of the expression, which the first unit carries, is rooted
-                # by the signed exponent to come out of the power unchanged.
-                multiplier = 1.0
-                if k == 0:
-                    try:
-                        multiplier = math.pow(magnitude, 1.0 / exponent)
-                    except (ValueError, OverflowError, ZeroDivisionError):
-                        multiplier = math.nan
-                    if not math.isfinite(multiplier) or multiplier == 0.0:
-                        msg = (
-                            f"The magnitude '{magnitude}' of unit definition "
-                            f"'{self.definition}' cannot be carried by the "
-                            f"unit '{item[0]}' with exponent '{exponent}'."
-                        )
-                        logger.error(msg)
-                        raise ValueError(msg)
-
-                if prefix:
-                    multiplier = multiplier * self.__class__._prefixes[prefix]
-
-                # the pint path cannot resolve a scale, it is part of the
-                # multiplier; only a parsed unit definition carries a scale
-                scale = 0
-                # resolve the kind (this is already a unit known by libsbml)
-                kind = self.__class__._pint2sbml.get(unit_name, None)
-                if kind is None:
-                    # we have to bring the unit to base units, the conversion
-                    # factor belongs to one unit and is not rooted either
-                    uq = Q_(unit_name).to_base_units()
-                    multiplier = multiplier * uq.magnitude
-                    kind = self.__class__._pint2sbml.get(str(uq.units), None)
-                    if kind is None:
-                        msg = (
-                            f"Unit '{uq.units}' in definition "
-                            f"'{self.definition}' could not be converted to SBML."
-                        )
-                        logger.error(msg)
-                        raise ValueError(msg)
-
-                sbml_units.append(
+        magnitude, terms = quantity.to_tuple()
+        units: list[Unit] = []
+        for name, power in terms:
+            _, base, _ = ureg.parse_unit_name(name)[0]
+            exponent = float(cast(float, power))
+            kind = _pint_kind(base)
+            source = Q_(1, name)
+            if kind is not None:
+                # Pint owns prefix resolution, including user-defined prefixes.
+                multiplier = float(source.to(base).magnitude)
+            elif base == "molar":
+                # Older native wheels do not expand molar concentrations.
+                units.append(
                     Unit(
-                        kind=libsbml.UnitKind_toString(kind),
-                        exponent=exponent,
-                        scale=scale,
-                        multiplier=float(multiplier),
+                        "mole", exponent, multiplier=float(source.to("molar").magnitude)
                     )
                 )
-        else:
-            # only magnitude (units canceled)
-            kind = self.__class__._pint2sbml["dimensionless"]
-            sbml_units.append(
-                Unit(
-                    kind=libsbml.UnitKind_toString(kind),
-                    exponent=1.0,
-                    scale=0,
-                    multiplier=float(magnitude),
-                )
-            )
+                units.append(Unit("litre", -exponent))
+                continue
+            else:
+                converted = source.to_base_units()
+                kind = _pint_kind(str(converted.units))
+                if kind is None:
+                    raise ValueError(
+                        f"Unit '{converted.units}' in definition "
+                        f"'{self.definition}' could not be converted to SBML."
+                    )
+                multiplier = float(converted.magnitude)
+            units.append(Unit(kind, exponent, multiplier=multiplier))
 
-        return sbml_units
+        if not units:
+            return [Unit("dimensionless", multiplier=float(magnitude))]
+
+        # SBML raises each multiplier to its signed exponent. Only the
+        # expression's overall magnitude needs the corresponding root.
+        first = units[0]
+        try:
+            first.multiplier *= math.pow(magnitude, 1.0 / first.exponent)
+        except (ValueError, OverflowError, ZeroDivisionError):
+            first.multiplier = math.nan
+        if not math.isfinite(first.multiplier) or first.multiplier == 0:
+            raise ValueError(
+                f"The magnitude '{magnitude}' of unit definition "
+                f"'{self.definition}' cannot be carried by the "
+                f"unit '{terms[0][0]}' with exponent '{first.exponent}'."
+            )
+        return units
 
     @staticmethod
     def get_uid_for_unit(unit: UnitDefinition | str | None) -> str | None:
@@ -740,7 +669,7 @@ def udef_to_string(
         (multiplier * 10^scale *ukind)^exponent
         (m * 10^s *k)^e
 
-    Returns None if udef is None or no units in UnitDefinition.
+    Returns None for a missing input and "-" for an empty unit definition.
 
     :param udef: unit definition which is to be converted to string
     """
@@ -760,66 +689,48 @@ def udef_to_string(
     else:
         ud = udef
 
-    # collect the terms of the nominator and the denominator
-    noms: list[str] = []
-    denoms: list[str] = []
-    if ud:
-        for u in ud.getListOfUnits():
-            m = u.getMultiplier()
-            s: int = u.getScale()
-            # a Level 3 exponent is a double, e.g. s^0.5
-            e = u.getExponentAsDouble()
-            k = libsbml.UnitKind_toString(u.getKind())
-
-            # (m * 10^s * k)^e
-            us = _unit_term_to_string(factor=float(m) * 10**s, kind=k)
-            if not us or e == 0.0:
-                continue
-            if abs(e) != 1.0:
-                exponent = f"{abs(e):g}"
-                # the exponent applies to the magnitude as well: (2.1 g)^2
-                us = f"({us})^{exponent}" if " " in us else f"{us}^{exponent}"
-
-            (noms if e > 0.0 else denoms).append(us)
-
     if not ud:
-        ustr = "-"
-    elif format == "str":
-        # a term with a magnitude is one term, mmol/(160 s) or 1/(160 s)
-        if len(noms) > 1 or denoms:
-            noms = [_group(t, "(", ")") for t in noms]
-            denoms = [_group(t, "(", ")") for t in denoms]
-        nom = "*".join(noms)
-        denom = "/".join(denoms)
-        if nom and denom:
-            ustr = f"{nom}/{denom}"
-        elif nom:
-            ustr = nom
-        elif denom:
-            ustr = f"1/{denom}"
-        else:
-            ustr = "-"
+        return "-"
 
-    elif format == "latex":
-        # the fraction groups nominator and denominator, a product does not
-        if len(noms) > 1:
-            noms = [_group(t, "\\left(", "\\right)") for t in noms]
-        if len(denoms) > 1:
-            denoms = [_group(t, "\\left(", "\\right)") for t in denoms]
-        nom = " \\cdot ".join(noms)
-        denom = " \\cdot ".join(denoms)
-        if nom and denom:
-            ustr = f"\\frac{{{nom}}}{{{denom}}}"
-        elif nom:
-            ustr = nom
-        elif denom:
-            ustr = f"\\frac{{1}}{{{denom}}}"
-        else:
-            ustr = "-"
-    else:
+    formatter = getattr(current_core(), "format_unit", None)
+    if formatter is not None:
+        factors = [
+            {
+                "kind": libsbml.UnitKind_toString(u.getKind()),
+                "multiplier": u.getMultiplier(),
+                "scale": u.getScale(),
+                "exponent": u.getExponentAsDouble(),
+            }
+            for u in ud.getListOfUnits()
+        ]
+        return formatter(factors, format)
+
+    # Compatibility with older wheels and explicitly selected Python mode.
+    if format not in ("str", "latex"):
         raise ValueError
-
-    if ustr == "1":
-        ustr = "-"
-
-    return ustr
+    latex = format == "latex"
+    numerator: list[str] = []
+    denominator: list[str] = []
+    for unit in ud.getListOfUnits():
+        exponent = unit.getExponentAsDouble()
+        if exponent == 0:
+            continue
+        term = _unit_term_to_string(
+            unit.getMultiplier() * 10 ** unit.getScale(),
+            libsbml.UnitKind_toString(unit.getKind()),
+        )
+        if not term:
+            continue
+        if abs(exponent) != 1:
+            term = f"{_group(term, '(', ')')}^{abs(exponent):g}"
+        (numerator if exponent > 0 else denominator).append(term)
+    product = " \\cdot " if latex else "*"
+    brackets = ("\\left(", "\\right)") if latex else ("(", ")")
+    for group in (numerator, denominator):
+        if len(group) > 1 or (not latex and denominator):
+            group[:] = [_group(term, *brackets) for term in group]
+    top = product.join(numerator) or "1"
+    if not denominator:
+        return "-" if top == "1" else top
+    bottom = (product if latex else "/").join(denominator)
+    return f"\\frac{{{top}}}{{{bottom}}}" if latex else f"{top}/{bottom}"

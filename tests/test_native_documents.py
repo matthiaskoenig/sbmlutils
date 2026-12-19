@@ -75,8 +75,13 @@ def test_automatic_roundtrip_and_python_override(tmp_path: Path) -> None:
 
 def test_automatic_expressions_and_fallback() -> None:
     """The same factory API accepts both native expressions and Pint aliases."""
+    parser = (
+        "parse_factory_equation"
+        if hasattr(core, "parse_factory_equation")
+        else "parse_equation"
+    )
     with (
-        patch.object(core, "parse_equation", wraps=core.parse_equation) as equation,
+        patch.object(core, parser, wraps=getattr(core, parser)) as equation,
         patch.object(core, "parse_unit", wraps=core.parse_unit) as unit,
     ):
         doc = libsbml.SBMLDocument(3, 2)
@@ -97,7 +102,7 @@ def test_automatic_expressions_and_fallback() -> None:
         ).getMultiplier() == pytest.approx(0.0254)
 
 
-def test_notes_do_not_hide_annotation_fallback() -> None:
+def test_notes_do_not_hide_annotations() -> None:
     """A portable annotation must still produce a Python CV term."""
     xml = build_document(
         {
@@ -116,8 +121,8 @@ def test_notes_do_not_hide_annotation_fallback() -> None:
     )
     with use_rust() as session:
         parsed = sbml_to_model(xml)
-    assert session.reads == 0
-    assert session.fallbacks
+    assert session.reads == int(hasattr(core, "annotation_terms"))
+    assert bool(session.fallbacks) == (session.reads == 0)
     assert parsed.annotations
     assert parsed.notes
     assert "Text" in parsed.notes
@@ -206,3 +211,148 @@ def test_package_suite() -> None:
     assert cases
     for _, path in cases + fixtures():
         check_package(path)
+
+
+@pytest.mark.sbml_testsuite
+@requires_testsuite
+@pytest.mark.skipif(
+    not hasattr(core, "mathml_formula"), reason="requires extended core"
+)
+def test_level_three_definitions() -> None:
+    """Every available Level 3 semantic case must preserve its portable tree."""
+    cases = sorted(SEMANTIC_DIR.glob("*/*-sbml-l3v[12].xml"))
+    assert cases
+    for path in cases:
+        definition = decode_document(path)
+        assert (
+            decode_document(build_document(definition, validate=False)) == definition
+        ), path
+
+
+def test_standalone_xml_does_not_import_libsbml() -> None:
+    """Raw native operations are usable without the reference library."""
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+sys.modules["libsbml"] = None
+from sbmlutils.native import build_document, decode_document, merge_documents, validate_sbml_rust
+xml = build_document({"id": "m"}, validate=False)
+merged = merge_documents([xml], validate=False)
+assert decode_document(merged)["id"] == "m"
+assert validate_sbml_rust(merged)["profile"] == "sbml-core/1"
+""",
+        ],
+        check=True,
+    )
+
+
+@pytest.mark.skipif(
+    not hasattr(core, "promote_local_variables"), reason="requires promotion"
+)
+@pytest.mark.parametrize("version", [1, 2])
+def test_native_promotion_and_lazy_math(tmp_path: Path, version: int) -> None:
+    """Match the reference converter and retain symbol identity without AST copies."""
+    source = core.build(
+        {
+            "id": "m",
+            "version": version,
+            "parameters": [{"id": "k", "value": 1}],
+            "reactions": [
+                {"id": "R", "math": "k", "local_parameters": [{"id": "k", "value": 2}]}
+            ],
+        }
+    )
+    path = tmp_path / "promoted.xml"
+    with use_python():
+        reference = sbml_to_model(source, promote=True)
+    with (
+        use_rust() as session,
+        patch.object(libsbml, "readMathMLFromString", side_effect=AssertionError),
+        patch.object(
+            libsbml, "writeMathMLWithNamespaceToString", side_effect=AssertionError
+        ),
+    ):
+        parsed = sbml_to_model(source, promote=True)
+        create_model(parsed, path, sbml_version=version, validate=False)
+    assert (session.reads, session.writes, session.fallbacks) == (1, 1, [])
+    assert parsed.sid == reference.sid == "m_promoted"
+    assert (
+        [(p.sid, p.value) for p in parsed.parameters]
+        == [(p.sid, p.value) for p in reference.parameters]
+        == [("k", 1), ("R_k", 2)]
+    )
+    doc = read_sbml(path)
+    law = doc.getModel().getReaction(0).getKineticLaw()
+    assert law.getNumLocalParameters() == 0
+    assert law.getMath().getName() == "R_k"
+
+
+@pytest.mark.skipif(
+    not hasattr(core, "mathml_formula"), reason="requires extended core"
+)
+def test_empty_math_and_special_values(tmp_path: Path) -> None:
+    """Round-trip absent vs empty elements and the three nonfinite scalar values."""
+    source = core.build(
+        {
+            "id": "m",
+            "version": 2,
+            "parameters": [
+                {"id": key, "value": value}
+                for key, value in zip(
+                    ("x", "y", "z"), ("INF", "-INF", "NaN"), strict=True
+                )
+            ],
+            "functions": [{"id": "f"}],
+            "constraints": [{}],
+            "events": [
+                {"id": "e1"},
+                {"id": "e2", "empty_math": ["trigger", "delay", "priority"]},
+            ],
+            "reactions": [{"id": "R", "empty_kinetic_law": True}],
+        }
+    )
+    path = tmp_path / "empty.xml"
+    with use_rust() as session:
+        parsed = sbml_to_model(source)
+        create_model(parsed, path, sbml_version=2, validate=False)
+    assert (session.reads, session.writes, session.fallbacks) == (1, 1, [])
+    expected = decode_document(source)
+    result = decode_document(path)
+    for key in ("parameters", "functions", "constraints", "events", "reactions"):
+        assert result[key] == expected[key]
+
+
+@pytest.mark.skipif(
+    not hasattr(core, "annotation_terms"), reason="requires RDF support"
+)
+def test_annotation_targets_and_mixed_rdf(tmp_path: Path) -> None:
+    """Retain model and biological qualifiers and refuse an ambiguous RDF target."""
+    from sbmlutils.metadata import BQB, BQM
+
+    path = tmp_path / "annotated.xml"
+    model = Model(
+        "m",
+        annotations=[
+            (BQB.IS, "https://identifiers.org/chebi:15377"),
+            (BQM.IS_DESCRIBED_BY, "https://identifiers.org/pubmed:123"),
+        ],
+    )
+    with use_rust() as session:
+        create_model(model, path, validate=False)
+        parsed = sbml_to_model(path)
+    assert (session.reads, session.writes, session.fallbacks) == (1, 1, [])
+    assert parsed.metaId == "meta_m"
+    assert parsed.annotations == model.annotations
+    xml = path.read_text().replace(
+        "</annotation>", '<extra xmlns="urn:custom"/></annotation>'
+    )
+    with use_rust() as session:
+        sbml_to_model(xml)
+    assert not session.reads
+    assert session.fallbacks

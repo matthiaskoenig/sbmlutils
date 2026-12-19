@@ -1570,21 +1570,19 @@ def sbml_to_model(
             convert it to fbc version 2
     """
     if session := current_session():
-        if promote:
-            session.fallbacks.append("read: local parameter promotion")
-        else:
-            from sbmlutils._native.reader import try_read
+        from sbmlutils._native.reader import try_read
 
-            parsed = try_read(
-                session,
-                source,
-                strict_preservation=strict_preservation,
-                validation_options=(validation_options or ValidationOptions())
-                if validate
-                else None,
-            )
-            if parsed is not None:
-                return parsed
+        parsed = try_read(
+            session,
+            source,
+            promote=promote,
+            strict_preservation=strict_preservation,
+            validation_options=(validation_options or ValidationOptions())
+            if validate
+            else None,
+        )
+        if parsed is not None:
+            return parsed
 
     doc: libsbml.SBMLDocument = read_sbml(
         source=source,

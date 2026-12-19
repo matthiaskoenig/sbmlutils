@@ -688,18 +688,39 @@ def _set_variable_type(sbase: Any, variable_type: Any, element: Any) -> None:
 
 
 class _ParsedFormula(str):
-    """Editable formula text with an owned AST for lossless, repeated writes.
+    """Editable formula text with owned MathML or an AST for lossless, repeated writes.
 
     A string operation produces an ordinary string, so edits always go through
     the target model's formula parser. libSBML copies the tree on setMath.
     """
 
-    __slots__ = ("_ast",)
+    __slots__ = ("_tree", "_xml")
+    _tree: libsbml.ASTNode | None
+    _xml: str | None
+
+    @classmethod
+    def from_mathml(cls, xml: str, text: str) -> _ParsedFormula:
+        """Retain the original tree without allocating a libSBML AST."""
+        obj = str.__new__(cls, text)
+        obj._tree = None
+        obj._xml = xml
+        return obj
+
+    @property
+    def _ast(self) -> libsbml.ASTNode:
+        if self._tree is None:
+            if self._xml is None:
+                raise ValueError("Missing parsed MathML")
+            self._tree = libsbml.readMathMLFromString(self._xml)
+            if self._tree is None:
+                raise ValueError("Cannot convert MathML to a libSBML AST")
+        return self._tree
 
     def __new__(cls, ast: libsbml.ASTNode) -> _ParsedFormula:
         text = libsbml.formulaToL3String(ast)
         obj = super().__new__(cls, text)
-        obj._ast = ast.deepCopy()
+        obj._tree = ast.deepCopy()
+        obj._xml = None
         # deepCopy retains a borrowed pointer to the source SBase. The source
         # document can be destroyed as soon as sbml_to_model returns.
         if obj._ast.unsetParentSBMLObject() != libsbml.LIBSBML_OPERATION_SUCCESS:
@@ -712,7 +733,9 @@ class _ParsedFormula(str):
 
     def __reduce__(self) -> tuple[Any, tuple[str]]:
         """Serialize MathML instead of a native pointer."""
-        return _formula_from_mathml, (libsbml.writeMathMLToString(self._ast),)
+        return _formula_from_mathml, (
+            self._xml or libsbml.writeMathMLToString(self._ast),
+        )
 
 
 def _formula_from_mathml(xml: str) -> _ParsedFormula:

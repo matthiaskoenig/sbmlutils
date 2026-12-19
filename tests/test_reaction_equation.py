@@ -1,7 +1,12 @@
 """Test equations."""
 
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import pytest
 
+from sbmlutils import reaction_equation
+from sbmlutils.native import use_python
 from sbmlutils.reaction_equation import (
     IRREVERSIBILITY_SEPARATOR,
     REVERSIBILITY_SEPARATOR,
@@ -195,3 +200,76 @@ def test_info_prints_instead_of_logging(
     assert "reactants" in out
     assert "A => B [C]" in out
     assert caplog.text == ""
+
+
+def test_permissive_factory_labels_and_compact_coefficients() -> None:
+    """Defer SBML identifier checks until the model is constructed."""
+    text = "2*A + 1e-3 2B + nu? * a  label <=> 3C [M 1; M?]"
+    eq = ReactionEquation.from_str(text)
+    with use_python():
+        fallback = ReactionEquation.from_str(text)
+    for result in (eq, fallback):
+        assert result.reversible
+        assert result.reactants == [
+            EquationPart("A", 2.0),
+            EquationPart("2B", 0.001),
+            EquationPart("a label", sid="nu?", constant=False),
+        ]
+        assert result.products == [EquationPart("3C", 1.0)]
+        assert result.modifiers == [EquationPart("M 1"), EquationPart("M?")]
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("A => B [X] [Y]", "Modifier list"),
+        ("A -> B => C", "left and right side"),
+        ("A => B +", "must separate two species"),
+        ("A => -1 B", "negative stoichiometries"),
+        ("NaN A => B", "finite nonnegative"),
+        ("INF*A => B", "finite nonnegative"),
+        ("1e999 A => B", "finite nonnegative"),
+        ("A" * 65_537, "64 KiB"),
+    ],
+    ids=[
+        "modifiers",
+        "arrows",
+        "empty-term",
+        "negative",
+        "nan",
+        "inf",
+        "overflow",
+        "size",
+    ],
+)
+def test_factory_diagnostics(text: str, message: str) -> None:
+    """Authoring errors retain their Python exception type and help text."""
+    with pytest.raises(ReactionEquation.EquationException, match=message) as error:
+        ReactionEquation.from_str(text)
+    with use_python(), pytest.raises(ReactionEquation.EquationException) as legacy:
+        ReactionEquation.from_str(text)
+    assert str(error.value) == str(legacy.value)
+    assert str(error.value).endswith(ReactionEquation.help())
+
+
+def test_native_rejection_is_final(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No strict parser retry or Python reparse after native factory rejection."""
+    parser = Mock(side_effect=ValueError("invalid request: rejected by native parser"))
+    core = SimpleNamespace(parse_factory_equation=parser)
+    monkeypatch.setattr(reaction_equation, "current_core", lambda: core)
+    with pytest.raises(
+        ReactionEquation.EquationException, match=r"^rejected by native"
+    ):
+        ReactionEquation.from_str("A => B")
+    parser.assert_called_once_with("A => B")
+
+
+def test_old_provider_uses_compatibility_parser(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Wheels without a factory parser may reject otherwise valid authoring labels."""
+    parser = Mock(side_effect=ValueError("invalid equation identifier"))
+    core = SimpleNamespace(parse_equation=parser)
+    monkeypatch.setattr(reaction_equation, "current_core", lambda: core)
+    assert ReactionEquation.from_str("A => 2B").products == [EquationPart("2B", 1.0)]
+    parser.assert_called_once_with("A => 2B")
