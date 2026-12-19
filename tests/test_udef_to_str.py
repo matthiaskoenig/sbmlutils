@@ -160,3 +160,15 @@ def test_unit_format_compatibility(expression: str, expected: str) -> None:
     with use_python():
         fallback = UnitDefinition("fallback", expression).create_sbml(model)
         assert udef_to_string(fallback, format="str") == expected
+
+
+def test_micro_prefix_in_latex() -> None:
+    """Keep the micro prefix stable across Pint versions and native formatting."""
+    from sbmlutils.native import use_python, use_rust
+
+    doc = libsbml.SBMLDocument(3, 2)
+    model = doc.createModel()
+    unit = UnitDefinition("rate", "micromole/minute").create_sbml(model)
+    for backend in (use_python, use_rust):
+        with backend():
+            assert udef_to_string(unit, format="latex") == r"\frac{μmol}{min}"

@@ -632,7 +632,8 @@ def _unit_term_to_string(factor: float, kind: str) -> str:
     with contextlib.suppress(KeyError):
         term = term.to_compact()
 
-    unit = f"{term.units:~}"
+    # Pint 0.25 uses the micro sign where newer Pint and Rust use Greek mu.
+    unit = f"{term.units:~}".replace("\N{MICRO SIGN}", "\N{GREEK SMALL LETTER MU}")
     magnitude = float(term.magnitude)
     if math.isclose(magnitude, 1.0, rel_tol=1e-5):
         return unit
