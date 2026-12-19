@@ -35,6 +35,8 @@ Rust checks Core element placement, list cardinality, required and unexpected at
 
 Unit analysis covers Core unit kinds, scales and multipliers, fractional powers, piecewise values, delays and common built-in functions. It binds arguments in user-defined functions to infer return dimensions. The analysis bounds expansion of nested calls. It also checks selected FBC v1 through v3 flux bounds, objectives, strict stoichiometries and gene associations, comp v1 references and distrib v1 uncertainty types and numeric attributes.
 
+The 0.2.0 checks include constant conversion factors, species participation in kinetic laws, blank initial values and restrictions on Level 3 Version 2 `rateOf`. Internal model definitions receive independent FBC and distrib checks. A separate CLI comparison exercises the new checks against libSBML on 20 targeted cases.
+
 For algebraic rules the validator builds a bipartite graph of equations and variables. Rule 10601 indicates that the equations cannot be matched to distinct variables. This checks structure, without solving the equations. For example, three algebraic equations involving only x and y remain structurally overdetermined when the model also declares an unrelated z. Rust flags this case even when libSBML accepts it.
 
 An empty list cannot certify validity. Complete XML and package schemas, general MathML type inference, external model digests and unrestricted unit conversion remain outside the profile. Extreme unit scales and secondary diagnostics on malformed input can differ from libSBML. See the [differential checks](performance.md#rust-validation-against-libsbml).

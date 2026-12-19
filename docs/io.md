@@ -97,6 +97,8 @@ This is how an existing model is brought into a python definition which can be e
 
 The [Rust prototype](performance.md#using-the-rust-prototype) can accelerate supported `sbml_to_model` and `create_model` calls inside `use_rust()`. For a small set of changes, `sbmlutils.native.edit_sbml` applies a batch directly to XML and validates the result with libSBML by default.
 
+With the 0.2.0 build, [decode_document and build_document](rust-coverage.md#editing-a-package-document) expose native package definitions without converting through factory classes.
+
 ## Round tripping
 
 `sbml_to_model` and `create_model` compose: a round trip `SBML -> sbml_to_model -> create_model -> SBML` preserves SBML core. A model read from a file can be changed in python and written back without losing what the file had:

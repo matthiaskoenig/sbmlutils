@@ -48,13 +48,11 @@ def _ref(part: EquationPart, *, modifier: bool = False) -> dict[str, Any]:
     row = _named(part)
     row["species"] = part.species
     if not modifier:
-        if part.stoichiometry is None:
-            raise ValueError("unset stoichiometry")
         row.update(stoichiometry=part.stoichiometry, constant=part.constant)
     return row
 
 
-def _encode(document: f.Document) -> dict[str, Any]:
+def _encode(document: f.Document, *, expressions: bool) -> dict[str, Any]:
     m = document.model
     if type(m) is not f.Model or document.sbml_level != 3:
         raise ValueError("requires a Level 3 Core model")
@@ -83,6 +81,8 @@ def _encode(document: f.Document) -> dict[str, Any]:
         document_notes=document.notes,
         conversion_factor=m.conversionFactor,
     )
+    if expressions:
+        data["level3_formulas"] = True
     if m.model_units:
         for key in ("time", "extent", "substance", "volume", "length", "area"):
             data[f"{key}_units"] = _unit(getattr(m.model_units, key))
@@ -90,6 +90,9 @@ def _encode(document: f.Document) -> dict[str, Any]:
     units = []
     for u in m.units:
         if u.units is None and isinstance(u.definition, int):
+            continue
+        if expressions and u.units is None and isinstance(u.definition, str):
+            units.append(dict(**_named(u), expression=u.definition))
             continue
         factors = u.units if u.units is not None else u._units_from_definition()
         units.append(dict(**_named(u), factors=[vars(factor) for factor in factors]))
@@ -176,6 +179,8 @@ def _encode(document: f.Document) -> dict[str, Any]:
             raise ValueError("unset math")
         if isinstance(value, _ParsedFormula):
             node = value._ast
+        elif expressions:
+            return str(value)
         elif shadowed:
             raise ValueError("formula needs model-scoped resolution")
         else:
@@ -289,7 +294,9 @@ def _encode(document: f.Document) -> dict[str, Any]:
 def try_write(session: Session, document: f.Document, path: Path) -> bool:
     """Finish translation before touching the destination, or defer to libSBML."""
     try:
-        xml = session.core.build(_encode(document))
+        xml = session.core.build(
+            _encode(document, expressions=hasattr(session.core, "formula_mathml"))
+        )
     except (TypeError, ValueError) as error:
         session.fallbacks.append(f"write: {error}")
         return False

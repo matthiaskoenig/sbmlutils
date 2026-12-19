@@ -1,37 +1,46 @@
 # What still needs Python
 
-The [sbmlutils-core 0.1.0 release](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.1.0) provides the same SBML operations through Rust, Python, the command line and JavaScript with WebAssembly. This comparison covers the portable `sbmlutils/1` interface and the high-level `sbmlutils` API on the [issue 529](https://github.com/matthiaskoenig/sbmlutils/issues/529) branch. Some workflows use native libraries such as libSBML and libAntimony through Python.
+The [0.1.0 release](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.1.0) introduced the portable `sbmlutils/1` interface. This page describes the **0.2.0 development version**. Build the matching standalone or simulation wheel using the [local build instructions](performance.md#building-locally). The release of 0.1.0 lacks the extended decoder and expression parsers.
 
 ## Choosing an API
 
-Use the portable core for model summaries, inspection, building and decoding supported Level 3 Core Version 1 or 2 definitions, merging definitions of the same version, targeted edits and preliminary validation. For example, a viewer can change a parameter while retaining the surrounding XML. Pass the original XML to `edit`. An inspection result does not contain everything needed to reconstruct a document.
+For a browser or native application, use the same Rust engine through WebAssembly or the Rust library. For Python callers, the following operations have different preservation guarantees.
 
-Use Python for the workflows below. For final validation use libSBML, either through Python or directly in the host application.
-
-## Workflows available through sbmlutils
-
-| Workflow | Python entry point and remaining work | What the portable core can do |
+| Goal | API | Behavior |
 | --- | --- | --- |
-| Author or reconstruct packages | [Factory](api/factory.md) and [parser](io.md#the-packages) handle comp definitions, replacements, deletions and ports, FBC bounds, objectives and gene associations, and distrib uncertainties. Python also converts FBC v1. | Inspect package data, check selected rules and retain untouched XML during edits. Package-aware decoding and generation are missing. |
-| Draw a layout | `factory.layout` creates layouts, glyphs, bounding boxes and curves. The Python parser also has [round-trip limits](io.md#what-is-not-preserved) for layout and render. | Preserve existing layout XML outside edited spans. |
-| Annotate a model | [Annotation tools](annotations.md) import tables, apply CVTerms, normalize identifiers.org resources and check registry entries. The factory manages model history, creators and key-value pairs. | Read raw annotation XML and set basic identifiers, names, meta IDs and SBO terms when building. |
-| Write human-readable definitions | [ReactionEquation](api/reaction_equation.md) parses and formats equations. The factory expands unit strings with Pint, handles nested definitions and creates implicit targets. [Notes](api/notes.md) converts Markdown and XHTML. | Accept structured participants, explicit unit factors and targets, document XHTML and plain-text constraint messages. |
-| Work with files and documents | [I/O](io.md) handles compressed input and output, paths, mutable libSBML objects and promotion of local parameters. [BioModels](api/biomodels.md) handles downloads and OMEX extraction. [Antimony conversion](io.md#antimony) uses libAntimony. | Operate on XML and structured data supplied by the caller. |
-| Combine files into a hierarchy | [merge_sbml_files](api/manipulation.merge.md) converts levels and versions, writes component files, creates a comp model and optionally flattens it. | Merge Core definitions in memory. Hierarchical validation can flatten existing models with caller-supplied dependencies. |
-| Diagnose loss and validate output | [Validation](validation.md) separates parser preservation findings, construction diagnostics and libSBML consistency checks. Strict workflows can stop before overwriting an output file. | Reject unsupported definitions and report selected structural, mathematical, unit, SBO and package findings. The [Rust report](validation.md#experimental-rust-checks) always has `complete: false`, even with no findings. |
+| Display fields or counts | `native.inspect_sbml` | Returns a view of the document. Always keep the XML for subsequent edits. |
+| Change selected values or names | `native.edit_sbml` | Retains the XML outside the edited spans and validates the result with libSBML by default. |
+| Edit definitions including packages | `native.decode_document` and `native.build_document` | Returns editable dictionaries with nested package content, metadata and MathML. The build validates by default. Unsupported structures raise errors. |
+| Work with mutable factory classes | `parser.sbml_to_model` and `factory.create_model` | Inside [use_rust()](performance.md#python-api) eligible Core operations use Rust. The factory uses its Python and libSBML implementations for package objects, strict construction and unsupported content. |
+| Screen a model during editing | `native.validate_sbml_rust` | Always returns `complete: false`. Use [libSBML](validation.md) for the final verdict. |
 
-## Where Rust already does part of the work
+## Editing a package document
 
-The [optional adapter](performance.md#python-api) routes eligible `sbml_to_model` and `create_model` calls through Rust inside `use_rust()`. Inspect the session's `reads`, `writes` and `fallbacks` for each workload. Installing the standalone wheel alone does not change dispatch. Direct calls to `Document.create_sbml` and `Model.create_sbml` continue to use libSBML.
+```python
+from sbmlutils.native import build_document, decode_document
 
-- **Math and model construction.** Rust writes functions, rules, constraints, reactions with local parameters, events and assignments. It accepts standalone MathML and a limited infix grammar. Python handles libSBML syntax trees and model-scoped formula resolution. `Model.merge_definitions` also runs in Python before dispatch.
-- **Reading and editing.** The Rust decoder declines documents with extension namespaces, annotations, notes or comments. The high-level reader falls back to Python for unsupported input. Requests for validation or parameter promotion on read, strict construction and external annotations on write use the original paths. Direct Rust calls have no implicit Python fallback.
-- **Simulation and reporting.** The separate simulation package already provides Rust composition flattening and the ODE system used by `io.export_ode`. Python coordinates export destinations and calls SBML4Humans for `io.create_report`.
+model = decode_document("network.xml")
+reaction = next(r for r in model["reactions"] if r["id"] == "uptake")
+reaction["extensions"]["attributes"]["fbc:upperFluxBound"] = "new_bound"
+xml = build_document(model)
+```
 
-## Suggested migration order
+This example assumes an FBC model with an existing parameter called `new_bound`. The source stays untouched. For external comp references, build with `validate=False` and validate the files in their intended location. The in-memory API does not retrieve external files.
 
-1. Extend decoding and writing to preserve metadata and package content. Compare reconstructed documents with the [structural package tests](io.md#the-packages). Simulation alone misses lost annotations, bounds and uncertainty data.
-2. Move reaction strings, unit conversion and model-scoped formulas behind the shared interface. Test ambiguous identifiers and units against the existing Python round trips.
-3. Expand validation using [differential tests against libSBML](performance.md#rust-validation-against-libsbml). Track disagreements on equation matching, malformed MathML and repeated SBO warnings separately. Keep libSBML as the reference.
+The `packages` map records versions. Package elements have a qualified `tag`, string `attributes` and ordered `children`. Model definitions are under `document.extensions.children`. Submodels belong to the main model's `extensions.children`. Keep raw `notes` and `annotation` fragments to preserve XHTML, creators, history, RDF and application XML. New CV terms take a `meta_id` and `extensions.cv_terms` with qualifier and resource lists. If you change a meta ID, update references to that ID as well. Rebuilding can change whitespace, prefixes and numeric spellings.
 
-File downloads, output paths and application-specific reports can stay in the host. This keeps the same in-memory operations usable in a browser and in a native tool.
+The portable wheel uses `decode_document` and `build` directly. Its original `decode` method still rejects package or annotation content, protecting older Core-only consumers from silent loss. JavaScript exposes the extended decoder as `decodeDocument`.
+
+## Remaining differences
+
+| Workflow | Available in Rust | Python and host responsibilities |
+| --- | --- | --- |
+| Package models | Structured comp definitions, ports, replacements and deletions, FBC bounds, objectives and gene associations, distrib uncertainties and groups | [Factory objects](api/factory.md), conversion between FBC versions, file-based [hierarchy merging](api/manipulation.merge.md), layout glyphs and curves |
+| Metadata | Names, meta IDs, SBO terms, CV term generation, preservation of notes and annotations on elements, lists and unit factors | [Annotation tables](annotations.md), identifiers.org normalization and registry checks, creator and history helpers, Markdown conversion |
+| Expressions | `parse_equation`, `parse_unit` and `formula_mathml`, with model and reaction scope in the builder | Full Pint registry, custom conversions, reaction string formatting, implicit parameters and rules, libSBML syntax trees for parsed formulas |
+| Validation | Partial structural, mathematical, unit, SBO and package checks, including hierarchical documents with supplied dependencies | [Construction diagnostics](validation.md#while-the-model-is-created), [preservation checks](io.md#checking-round-trip-preservation) and full libSBML consistency checks |
+| I/O and exports | In-memory documents, typed Rust operations, CLI and WebAssembly. The simulator also supplies composition flattening and the ODE system. | [Compressed files](io.md), mutable libSBML documents, local parameter promotion, [BioModels and OMEX](api/biomodels.md), [Antimony](io.md#antimony), output paths and SBML4Humans reports |
+
+## Reproducing the package checks
+
+With the 0.2 wheel installed, run `pytest -q -x --tb=short tests/test_native_documents.py`. The structural sweep compares libSBML's view of each source and rebuilt document as well as both portable definitions. All 157 Level 3 Version 2 package cases and 101 project fixtures passed. This checks the [package attributes covered by the structural comparison](io.md#the-packages). It does not certify complete schema support or byte-for-byte reconstruction.

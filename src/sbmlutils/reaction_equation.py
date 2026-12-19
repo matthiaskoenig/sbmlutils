@@ -53,6 +53,7 @@ from typing import Any, Final
 from rich.table import Table
 from rich.text import Text
 
+from sbmlutils._native import active
 from sbmlutils.console import console
 
 logger = logging.getLogger(__name__)
@@ -132,6 +133,33 @@ class ReactionEquation:
     @staticmethod
     def from_str(equation_str: str) -> ReactionEquation:
         """Parse components of equation string."""
+        session = active.get()
+        if session is not None and hasattr(session.core, "parse_equation"):
+            try:
+                parsed = session.core.parse_equation(equation_str)
+            except ValueError:
+                # The factory also accepts permissive input and supplies its
+                # own diagnostics for invalid separators and modifiers.
+                pass
+            else:
+
+                def parts(key: str) -> list[EquationPart]:
+                    return [
+                        EquationPart(
+                            species=part["species"],
+                            stoichiometry=part["stoichiometry"],
+                            constant=part["constant"],
+                            sid=part["id"],
+                        )
+                        for part in parsed[key]
+                    ]
+
+                return ReactionEquation(
+                    parts("reactants"),
+                    parts("products"),
+                    [m["species"] for m in parsed["modifiers"]],
+                    parsed["reversible"],
+                )
         equation = ReactionEquation()
         equation._parse_equation(equation_str)
         return equation

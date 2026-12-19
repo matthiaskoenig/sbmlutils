@@ -46,13 +46,13 @@ Compare ordered error IDs, severity, package, location and messages across build
 
 ## Using the Rust prototype
 
-See [What still needs Python](rust-coverage.md) for the 0.1.0 feature comparison, fallback behavior and migration priorities.
+See [What still needs Python](rust-coverage.md) for the 0.2.0 development feature comparison and fallback behavior.
 
 The implementation for [issue 529](https://github.com/matthiaskoenig/sbmlutils/issues/529) has three layers. The `sbmlsim-utils` crate in sbmlsim-core owns Core authoring, decoding, definition merging, document inspection, batch editing and partial validation. The sbmlutils-core workspace provides the Rust facade, Python wheel, CLI and JavaScript/WebAssembly module. The sbmlutils package keeps the mutable Python definitions, formula handling, preservation diagnostics, package support, file I/O and libSBML validation.
 
 ### Building locally
 
-Choose one native provider after syncing the sbmlutils environment. A build of sbmlsim-core with `sbmlsim_core.sbml` provides generation, editing and validation through the standard simulation dependency. The public 0.96.0 wheel predates that interface. With that wheel installed, add the standalone sbmlutils-core 0.1.0 wheel to enable the operations. When both providers support `sbmlutils/1`, the high-level API prefers the simulation wheel.
+Choose one native provider after syncing the sbmlutils environment. A build of sbmlsim-core with `sbmlsim_core.sbml` provides generation, editing and validation through the standard simulation dependency. The public 0.96.0 wheel predates that interface. With that wheel installed, add a standalone sbmlutils-core wheel. The document API and new expression parsers require the 0.2.0 build. When both providers support `sbmlutils/1`, the high-level API prefers the simulation wheel.
 
 To build the small wheel, run the following from the sbmlutils checkout with the matching sbmlsim-core sources alongside it. The portable workspace uses the shared Rust crates from that same checkout. No solver submodules are required.
 
@@ -102,7 +102,7 @@ xml = edit_sbml(
 )
 ```
 
-Outside the context the normal Python backend runs, even with the wheel installed. Each call chooses its backend independently. The Rust reader and writer support a subset of Level 3 Core Versions 1 and 2, including units, functions, assignments, rules, reactions, local parameters, events and constraints. The host converts MathML to and from libSBML syntax trees. Reads requesting validation or local parameter promotion, strict construction, external annotations and unsupported content use the existing paths. Document notes, including those added by the factory, can trigger read fallback. The prototype can omit Python authoring hints. Use strict construction when those diagnostics matter.
+Outside the context the normal Python backend runs, even with the wheel installed. Each call chooses its backend independently. The Rust reader and writer support a subset of Level 3 Core Versions 1 and 2, including units, functions, assignments, rules, reactions, local parameters, events and constraints. The 0.2.0 writer uses the Rust Level 3 parser for newly authored expressions and the Rust unit parser for supported unit strings. The host keeps libSBML syntax trees from parsed formulas. The reaction parser also uses Rust when constructing an equation inside the context. Reads requesting validation or local parameter promotion, strict construction, external annotations and unsupported content use the existing paths. Document notes, including those added by the factory, can trigger read fallback. The prototype can omit Python authoring hints. Use strict construction when those diagnostics matter.
 
 For a small change, `edit_sbml` applies all edits together and returns XML without overwriting the source. It can change parameter values, add global parameters, change compartment sizes, set species initial quantities, and change names or units. Setting units does not convert values. Unrelated XML, including package content, remains in place. The function validates with libSBML by default and disables external model resolution. Use the regular file workflow for relative references. `inspect_sbml` returns a projection for querying. Do not rebuild a document from it.
 
@@ -157,7 +157,7 @@ On Linux x86-64 with Python 3.14.10 and libSBML 5.22.0, the median for Galactose
 
 The comparison uses all vendored Level 3 Version 1 and Version 2 semantic documents. It counts each diagnostic by document, rule ID and severity, including repeated findings. The `--check` option fails on a difference in errors or warnings, an unresolved composition or a truncated report.
 
-For the flattened comparisons, build the simulator from the [same source tag as sbmlutils-core 0.1.0](https://github.com/matthiaskoenig/sbmlsim-core/tree/sbmlutils-core-v0.1.0). The released sbmlsim-core 0.96.0 flattener leaves empty lists after deletions in six Level 3 Version 1 cases. On those files libSBML stops at the structural error, while Rust reports additional findings. The script compares both validators on identical XML and separately flags differences between the embedded and installed flatteners. This version mismatch does not affect the source document comparisons.
+For the flattened comparisons, build the simulator and utilities from the same commit. For the original measurements use the [0.1.0 tag](https://github.com/matthiaskoenig/sbmlsim-core/tree/sbmlutils-core-v0.1.0). The released sbmlsim-core 0.96.0 flattener leaves empty lists after deletions in six Level 3 Version 1 cases. On those files libSBML stops at the structural error, while Rust reports additional findings. The script compares both validators on identical XML and separately flags differences between the embedded and installed flatteners. This version mismatch does not affect the source document comparisons.
 
 | Source documents | Version 1 | Version 2 | Total |
 | --- | ---: | ---: | ---: |
@@ -174,7 +174,9 @@ For each external case the script supplies an explicit source map to Rust and st
 
 For 246 hierarchies, the comparison runs both validators on XML flattened by Rust and again on XML flattened by libSBML. Counts agreed on all 492 generated documents. This tests validation independently of the choice of flattener. In cases 01147 and 01148 in both versions, libSBML creates auxiliary parameters and initial assignments for products of conversion factors. Rust applies the factors directly in the formulas. The resulting XML and object counts differ. The two Python wheels, CLI and WebAssembly returned identical Rust reports on all 3,303 semantic inputs, Galactose, three package fixtures and eight additional ontology and equation cases.
 
-Matching counts cannot establish agreement on the affected elements or coverage beyond this corpus. Additional probes found three limitations. In 793 generated systems of equations, 103 had different results. Rust can identify an insufficient set of variables for a subset of equations even when enough variables exist across the whole model. In 440 ontology checks, 21 root element cases differed only in the number of copies of warning 10719. Of 823 malformed MathML probes, six differed in the set of targeted codes for invalid Version 1 reactions and duplicate otherwise branches. Keep libSBML for final validation.
+Matching counts cannot establish agreement on the affected elements or coverage beyond this corpus. Additional probes of 0.1.0 found three limitations. In 793 generated systems of equations, 103 had different results. Rust can identify an insufficient set of variables for a subset of equations even when enough variables exist across the whole model. In 440 ontology checks, 21 root element cases differed only in the number of copies of warning 10719. Of 823 malformed MathML probes, six differed in the set of targeted codes for invalid Version 1 reactions and duplicate otherwise branches. The 0.2.0 parser now checks duplicate otherwise branches. Keep libSBML for final validation.
+
+The 0.2.0 candidate matched the same 38,044 source findings by rule, severity and count, and all 492 flattened comparisons. Both Python wheels returned identical validation reports. On the 258 package cases, the Python wheels and WebAssembly produced identical reconstructed XML, and the CLI returned the same structured definitions as the standalone wheel. See the [package check instructions](rust-coverage.md#reproducing-the-package-checks).
 
 ### Downstream integrations
 

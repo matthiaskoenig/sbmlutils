@@ -13,11 +13,12 @@ from sbmlutils.io.sbml import validate_sbml
 from sbmlutils.validation import SBMLValidationError, ValidationOptions
 
 
-def _core() -> ModuleType:
+def _core(*, extended: bool = False) -> ModuleType:
     bundled = getattr(import_module("sbmlsim_core"), "sbml", None)
     if (
         isinstance(bundled, ModuleType)
         and getattr(bundled, "CONTRACT", None) == "sbmlutils/1"
+        and (not extended or hasattr(bundled, "decode_document"))
     ):
         return bundled
     try:
@@ -30,6 +31,8 @@ def _core() -> ModuleType:
         ) from e
     if getattr(core, "CONTRACT", None) != "sbmlutils/1":
         raise ImportError("The installed sbmlutils-core must support sbmlutils/1")
+    if extended and not hasattr(core, "decode_document"):
+        raise ImportError("Document operations require sbmlutils-core 0.2 or newer")
     return core
 
 
@@ -59,6 +62,36 @@ def inspect_sbml(source: Path | str, *, summary: bool = False) -> dict[str, Any]
     """Read model fields or counts without resolving any external models."""
     core = _core()
     return (core.summary if summary else core.inspect)(_xml(source))
+
+
+def decode_document(source: Path | str) -> dict[str, Any]:
+    """Decode a portable definition including supported packages and metadata.
+
+    Use this dictionary with build_document. Unlike sbml_to_model this operation
+    does not create Python factory objects or fall back on unsupported input.
+    """
+    return _core(extended=True).decode_document(_xml(source))
+
+
+def build_document(
+    definition: dict[str, Any],
+    *,
+    validate: bool = True,
+    validation_options: ValidationOptions | None = None,
+) -> str:
+    """Build portable SBML and by default check the result with libSBML.
+
+    External models are never loaded from in-memory definitions. For a hierarchy
+    with external dependencies, validate the files in their intended location.
+    """
+    xml: str = _core(extended=True).build(definition)
+    if validate:
+        result = validate_sbml(
+            xml, validation_options=validation_options, allow_external_models=False
+        )
+        if not result.is_valid():
+            raise SBMLValidationError(result, "Generated SBML failed validation")
+    return xml
 
 
 def edit_sbml(
