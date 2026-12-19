@@ -116,6 +116,7 @@ def test_modifiers_keep_sbase_fields() -> None:
         modifiers=[EquationPart(species="M1", metaId="mod1", sboTerm="SBO:0000019")],
     )
     assert equation.modifiers[0].metaId == "mod1"
+    assert equation.to_string(modifiers=True) == "S1 <=> S2 [M1]"
 
 
 def test_scientific_stoichiometry() -> None:
@@ -273,3 +274,19 @@ def test_old_provider_uses_compatibility_parser(
     monkeypatch.setattr(reaction_equation, "current_core", lambda: core)
     assert ReactionEquation.from_str("A => 2B").products == [EquationPart("2B", 1.0)]
     parser.assert_called_once_with("A => 2B")
+
+
+def test_species_reference_alias_and_parsers() -> None:
+    """Both parsers and the factory share the original equation part type."""
+    from sbmlutils.factory import SpeciesReference
+    from sbmlutils.native import use_rust
+
+    assert SpeciesReference is EquationPart
+    for backend in (use_rust, use_python):
+        with backend():
+            reaction = ReactionEquation.from_str("nu * A => 2 B [E]")
+            assert reaction.reactants == [
+                SpeciesReference("A", sid="nu", constant=False)
+            ]
+            assert reaction.products == [SpeciesReference("B", 2)]
+            assert reaction.modifiers == [SpeciesReference("E")]

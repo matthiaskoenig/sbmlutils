@@ -6,6 +6,7 @@ import typing
 from pathlib import Path
 from types import ModuleType
 
+import libsbml
 import pytest
 
 from sbmlutils import factory
@@ -13,6 +14,24 @@ from sbmlutils import factory
 #: the names of `__all__`, which a star import gives a model definition
 STAR_NAMES: frozenset[str] = frozenset(
     {
+        "DISTRIB_UNCERTTYPE_COEFFICIENTOFVARIATION",
+        "DISTRIB_UNCERTTYPE_COEFFIENTOFVARIATION",
+        "DISTRIB_UNCERTTYPE_CONFIDENCEINTERVAL",
+        "DISTRIB_UNCERTTYPE_CREDIBLEINTERVAL",
+        "DISTRIB_UNCERTTYPE_DISTRIBUTION",
+        "DISTRIB_UNCERTTYPE_EXTERNALPARAMETER",
+        "DISTRIB_UNCERTTYPE_INTERQUARTILERANGE",
+        "DISTRIB_UNCERTTYPE_INVALID",
+        "DISTRIB_UNCERTTYPE_KURTOSIS",
+        "DISTRIB_UNCERTTYPE_MEAN",
+        "DISTRIB_UNCERTTYPE_MEDIAN",
+        "DISTRIB_UNCERTTYPE_MODE",
+        "DISTRIB_UNCERTTYPE_RANGE",
+        "DISTRIB_UNCERTTYPE_SAMPLESIZE",
+        "DISTRIB_UNCERTTYPE_SKEWNESS",
+        "DISTRIB_UNCERTTYPE_STANDARDDEVIATION",
+        "DISTRIB_UNCERTTYPE_STANDARDERROR",
+        "DISTRIB_UNCERTTYPE_VARIANCE",
         "PORT_SUFFIX",
         "PORT_UNIT_SUFFIX",
         "SBML_LEVEL",
@@ -53,6 +72,7 @@ STAR_NAMES: frozenset[str] = frozenset(
         "RateRule",
         "Reaction",
         "ReactionEquation",
+        "SpeciesReference",
         "ReactionGlyph",
         "ReplacedBy",
         "ReplacedElement",
@@ -122,6 +142,13 @@ def test_star_import_gives_the_names_of_all() -> None:
         assert value is getattr(factory, name)
 
 
+def test_distrib_constants() -> None:
+    """Expose the enum values used to construct uncertainties."""
+    for name in STAR_NAMES:
+        if name.startswith("DISTRIB_UNCERTTYPE_"):
+            assert getattr(factory, name) == getattr(libsbml, name)
+
+
 def test_package_has_the_public_names_of_the_module() -> None:
     """Test that the public names of the package are the pinned names.
 
@@ -153,7 +180,11 @@ def test_api_reference_lists_the_classes_and_functions() -> None:
     }
 
     assert len(members) == len(set(members))
-    assert set(members) == own | {"ReactionEquation", "ValidationOptions"}
+    assert set(members) == own | {
+        "ReactionEquation",
+        "SpeciesReference",
+        "ValidationOptions",
+    }
 
 
 @pytest.mark.parametrize(

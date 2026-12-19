@@ -931,6 +931,7 @@ def test_model_definition_writes_fbc_strict(
     """
     model = Model(
         sid="model_definition_strict",
+        name="model with a strict model definition",
         packages=[Package.COMP_V1, Package.FBC_V3],
         strict=True,
         parameters=[Parameter("k_top", 1.0, name="parameter of the main model")],

@@ -78,20 +78,24 @@ def _create_object(obj: Any, container: Any) -> libsbml.SBase | None:
 def create_objects(
     model: libsbml.Model, obj_iter: list[Any], key: str | None = None
 ) -> dict[str, libsbml.SBase]:
-    """Create the objects in the model.
+    """Add elements to a model in the order you supply them.
 
-    This function calls the respective create_sbml function of all objects
-    in the order of the objects.
+    Args:
+        model: The libSBML model to populate.
+        obj_iter: Factory objects to create.
+        key: Name of the input collection for error messages.
 
-    :param model: SBMLModel instance
-    :param obj_iter: iterator of given model object classes like Parameter, ...
-    :param key: object key
-    :return: dictionary of SBML objects
-    :raises ValueError: if an object is `None`
+    Returns:
+        Created elements keyed by their SBML ID. For an element without an
+        ID, the key combines its tag and zero-based position in the input,
+        for example `algebraicRule[2]`.
+
+    Raises:
+        ValueError: If the input contains `None`.
     """
     sbml_objects: dict[str, libsbml.SBase] = {}
 
-    for obj in obj_iter:
+    for index, obj in enumerate(obj_iter):
         if obj is None:
             raise ValueError(
                 f"An object of '{key or 'objects'}' is 'None', check for an "
@@ -104,8 +108,11 @@ def create_objects(
             # which refused it has reported why, e.g. an
             # `<fbc:userDefinedConstraint>` in an fbc version 2 document
             continue
-        # FIXME: what happens for objects without id?
-        sbml_objects[sbml_obj.getId()] = sbml_obj
+        # getId() can return a reference, e.g. the variable of a rule.
+        identifier = (
+            sbml_obj.getIdAttribute() or f"{sbml_obj.getElementName()}[{index}]"
+        )
+        sbml_objects[identifier] = sbml_obj
 
     return sbml_objects
 
@@ -623,8 +630,8 @@ def _sbo_term(sbo_term: Any) -> Any:
     `SBO:0000011` of the document or as the `SBO_0000011` of the ontology
     file; libsbml accepts only the first spelling and answers the second with
     `LIBSBML_INVALID_ATTRIBUTE_VALUE`. Every element normalizes through this in
-    `Sbase._set_fields`, the species reference of an `EquationPart` included,
-    see `_SpeciesReference`.
+    `Sbase._set_fields`, including each `SpeciesReference`,
+    see `_SpeciesReferenceWriter`.
 
     Args:
         sbo_term: the SBO term as the model definition states it
@@ -1461,7 +1468,6 @@ class Sbase:
         if not self.uncertainties:
             return None
 
-        # FIXME: check that distrib package is activated
         return [
             uncertainty.create_sbml(obj, model) for uncertainty in self.uncertainties
         ]
@@ -1619,7 +1625,7 @@ class KeyValuePair(Sbase):
         The one place which decides whether a `<fbc:keyValuePair>` can be
         written at all, asked by `Sbase.create_key_value_pairs` for every
         element, the species reference a `Reaction` writes for each
-        `EquationPart` of its equation included, see `_SpeciesReference`.
+        `SpeciesReference` of its equation included, see `_SpeciesReferenceWriter`.
 
         A key-value pair is fbc **version 3**. In an fbc version 2 document
         libsbml creates the element and answers `setKey`, `setValue`,

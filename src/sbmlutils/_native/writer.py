@@ -14,7 +14,7 @@ from sbmlutils.factory._core import _ParsedFormula, _sbo_term
 from sbmlutils.factory.model import _report_never_changed
 from sbmlutils.io import files
 from sbmlutils.metadata.annotator import ExternalAnnotation
-from sbmlutils.reaction_equation import EquationPart
+from sbmlutils.reaction_equation import SpeciesReference
 
 _unit = f.UnitDefinition.get_uid_for_unit
 
@@ -60,7 +60,7 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
         write_metadata(obj, row, document.sbml_version)
         return row
 
-    def _ref(part: EquationPart, *, modifier: bool = False) -> dict[str, Any]:
+    def _ref(part: SpeciesReference, *, modifier: bool = False) -> dict[str, Any]:
         row = _named(part)
         row["species"] = part.species
         if not modifier:

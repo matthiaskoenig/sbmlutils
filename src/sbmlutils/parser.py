@@ -113,7 +113,7 @@ from sbmlutils.io import antimony_to_sbml as antimony_to_sbml
 from sbmlutils.io.sbml import read_sbml
 from sbmlutils.metadata import BQB, BQM
 from sbmlutils.metadata.miriam import BiologicalQualifierType, ModelQualifierType
-from sbmlutils.reaction_equation import EquationPart
+from sbmlutils.reaction_equation import SpeciesReference
 from sbmlutils.utils import all_elements
 from sbmlutils.validation import (
     PreservationError,
@@ -261,7 +261,7 @@ def _drop_uncertainties(kwargs: dict[str, Any], sbase: libsbml.SBase) -> dict[st
 
     Every SBML element can carry uncertainties and libsbml reads them from
     every element, but not every element of `sbmlutils.factory` can write them
-    back: a `Model`, a `UnitDefinition`, a species reference (`EquationPart`),
+    back: a `Model`, a `UnitDefinition`, a species reference (`SpeciesReference`),
     a `KeyValuePair`, an `Uncertainty` and the children of one have no
     `uncertainties` field at all. Passing them on would lose them silently in
     the writer, so they are dropped here, where the element is known and the
@@ -301,7 +301,7 @@ def _drop_replaced_by(kwargs: dict[str, Any], sbase: libsbml.SBase) -> dict[str,
     every element of `sbmlutils.factory` can write one back. Three groups
     do not offer the field:
 
-    - a `Model`, a species reference (`EquationPart`), an `UncertParameter`,
+    - a `Model`, a species reference (`SpeciesReference`), an `UncertParameter`,
       an `UncertSpan` and the comp references themselves (`Port`,
       `ReplacedElement`, `ReplacedBy`, `Deletion`, `SbaseRef`, `Submodel`,
       `ExternalModelDefinition`) have no `replacedBy` field at all,
@@ -1197,7 +1197,7 @@ def _parse_model_body(model: libsbml.Model, m: Model) -> None:
         reactant: libsbml.SpeciesReference
         for reactant in r.getListOfReactants():
             equation.reactants.append(
-                EquationPart(
+                SpeciesReference(
                     species=reactant.getSpecies(),
                     stoichiometry=(
                         reactant.getStoichiometry()
@@ -1213,7 +1213,7 @@ def _parse_model_body(model: libsbml.Model, m: Model) -> None:
             product: libsbml.SpeciesReference
         for product in r.getListOfProducts():
             equation.products.append(
-                EquationPart(
+                SpeciesReference(
                     species=product.getSpecies(),
                     stoichiometry=(
                         product.getStoichiometry()
@@ -1228,7 +1228,7 @@ def _parse_model_body(model: libsbml.Model, m: Model) -> None:
         for modifier in r.getListOfModifiers():
             if modifier.isSetSpecies():
                 equation.modifiers.append(
-                    EquationPart(
+                    SpeciesReference(
                         species=modifier.getSpecies(),
                         **_drop_unwritable(_parse_sbase_kwargs(modifier), modifier),
                     )

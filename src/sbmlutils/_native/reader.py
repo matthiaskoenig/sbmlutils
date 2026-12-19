@@ -11,7 +11,7 @@ from sbmlutils._native.metadata import read_metadata
 from sbmlutils.factory._core import _ParsedFormula
 from sbmlutils.native import _xml
 from sbmlutils.parser import _record_document_metadata
-from sbmlutils.reaction_equation import EquationPart, ReactionEquation
+from sbmlutils.reaction_equation import ReactionEquation, SpeciesReference
 from sbmlutils.validation import ValidationOptions, collect_construction_diagnostics
 
 
@@ -64,9 +64,9 @@ def _optional_math(xml: str | None) -> str | None:
 
 
 def _reaction(row: dict[str, Any]) -> f.Reaction:
-    def refs(key: str) -> list[EquationPart]:
+    def refs(key: str) -> list[SpeciesReference]:
         return [
-            EquationPart(
+            SpeciesReference(
                 species=ref["species"],
                 stoichiometry=ref.get("stoichiometry"),
                 constant=ref.get("constant", True),

@@ -5,8 +5,6 @@ from collections.abc import Iterator
 import libsbml
 
 from sbmlutils.factory._core import (
-    SBML_LEVEL,
-    SBML_VERSION,
     OptionalAnnotationsType,
     Sbase,
 )
@@ -90,6 +88,7 @@ class SpeciesGlyph(Sbase):
         super()._set_fields(obj, model)
         obj.setSpeciesId(self.species)
         bb = _create_bounding_box(
+            layout,
             x=self.x,
             y=self.y,
             z=self.z,
@@ -106,6 +105,7 @@ class SpeciesGlyph(Sbase):
             t_glyph.setText(self.text)
 
             bb = _create_bounding_box(
+                layout,
                 x=self.x,
                 y=self.y,
                 z=self.z,
@@ -165,6 +165,7 @@ class CompartmentGlyph(Sbase):
         super()._set_fields(obj, model)
         obj.setCompartmentId(self.compartment)
         bb = _create_bounding_box(
+            layout,
             x=self.x,
             y=self.y,
             z=self.z,
@@ -180,6 +181,7 @@ class CompartmentGlyph(Sbase):
             t_glyph.setGraphicalObjectId(self.sid)
             t_glyph.setText(self.text)
             bb = _create_bounding_box(
+                layout,
                 x=self.x,
                 y=self.y,
                 z=self.z,
@@ -245,6 +247,7 @@ class ReactionGlyph(Sbase):
         self.layout = layout
         obj.setReactionId(self.reaction)
         bb = _create_bounding_box(
+            layout,
             x=self.x,
             y=self.y,
             z=self.z,
@@ -261,7 +264,7 @@ class ReactionGlyph(Sbase):
             t_glyph.setGraphicalObjectId(self.sid)
             t_glyph.setText(self.text)
             bb = _create_bounding_box(
-                x=self.x, y=self.y, z=self.z, width=0, height=0, depth=0
+                layout, x=self.x, y=self.y, z=self.z, width=0, height=0, depth=0
             )
             t_glyph.setBoundingBox(bb)
 
@@ -386,9 +389,7 @@ class Layout(Sbase):
     def _set_fields(self, sbase: libsbml.Layout, model: libsbml.Model) -> None:
         super()._set_fields(sbase, model)
         dim: libsbml.Dimensions = libsbml.Dimensions(
-            SBML_LEVEL,
-            SBML_VERSION,
-            LAYOUT_VERSION,  # FIXME: use settings in constructors
+            sbase.getLevel(), sbase.getVersion(), sbase.getPackageVersion()
         )
         dim.setWidth(self.width)
         dim.setHeight(self.height)
@@ -410,11 +411,17 @@ class Layout(Sbase):
 
 
 def _create_bounding_box(
-    x: float, y: float, width: float, height: float, z: float = 0, depth: float = 0
+    layout: libsbml.Layout,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    z: float = 0,
+    depth: float = 0,
 ) -> libsbml.BoundingBox:
     """Create the BoundingBox object."""
     bb: libsbml.BoundingBox = libsbml.BoundingBox(
-        SBML_LEVEL, SBML_VERSION, LAYOUT_VERSION
+        layout.getLevel(), layout.getVersion(), layout.getPackageVersion()
     )
     bb.setX(float(x))
     bb.setY(float(y))

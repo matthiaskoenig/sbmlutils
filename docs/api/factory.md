@@ -1,9 +1,14 @@
 # factory
 
+Use [the creation guide](../creation.md) for a complete model or [reaction equations](reaction_equation.md) for the syntax of reactants, products and modifiers.
+
+The factory re-exports libSBML’s `DISTRIB_UNCERTTYPE_*` constants. For example, use `UncertParameter(type=DISTRIB_UNCERTTYPE_MEAN, value=2.0)` to specify a mean.
+
 ::: sbmlutils.factory
     options:
       members:
         - ReactionEquation
+        - SpeciesReference
         - ValidationOptions
         - create_objects
         - ast_node_from_formula

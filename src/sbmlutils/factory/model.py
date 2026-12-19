@@ -603,13 +603,6 @@ class Model(Sbase, FrozenClass):
             self.creators, self.created, self.modified, set_timestamps
         )
 
-    def __str__(self) -> str:
-        """Get string."""
-        # FIXME: issue with access
-        # field_str = ", ".join(f"{a}={v!r}" for a, v in self.__repr_args__() if a and v and not a.startswith("_"))
-        # return f"{self.__class__.__name__}({field_str})"
-        return f"{self.__class__.__name__}"
-
     def __init__(
         self,
         sid: str,

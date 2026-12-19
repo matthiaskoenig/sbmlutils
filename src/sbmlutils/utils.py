@@ -54,16 +54,13 @@ def create_metaid(sbase: libsbml.SBase) -> str:
 
 
 def create_hash_id(sbase: libsbml.SBase) -> str:
-    """Create hash code."""
-    # FIXME: issues with assignment rules in pancreas model
-    if sbase and hasattr(sbase, "getId") and sbase.isSetId():
-        hash_key = sbase.getId()
-    else:
-        # hash the xml_node
-        xml_node: libsbml.XMLNode = sbase.toXMLNode()
-        xml_str = xml_node.toString().encode("utf-8")
-        hash_key = hashlib.md5(xml_str, usedforsecurity=False).hexdigest()
-    return hash_key
+    """Use the element's own id or hash its complete XML, including math."""
+    # getId() on an assignment rule returns the target variable's id.
+    if sid := sbase.getIdAttribute():
+        return sid
+    return hashlib.md5(
+        sbase.toSBML().encode("utf-8"), usedforsecurity=False
+    ).hexdigest()
 
 
 def all_elements(sbase: libsbml.SBase) -> Iterator[libsbml.SBase]:

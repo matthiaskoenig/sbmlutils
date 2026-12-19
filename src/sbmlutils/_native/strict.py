@@ -8,7 +8,7 @@ import libsbml
 from sbmlutils import factory as f
 from sbmlutils.factory._core import _sbo_term
 from sbmlutils.factory.model import _iter_sbases_with_model
-from sbmlutils.reaction_equation import EquationPart
+from sbmlutils.reaction_equation import SpeciesReference
 
 # Exact types matter. A subclass may override create_sbml or report additional
 # losses when setting fields, neither of which the portable schema can express.
@@ -27,7 +27,7 @@ _CORE = {
 }
 
 
-def _metadata_supported(element: f.Sbase | EquationPart) -> bool:
+def _metadata_supported(element: f.Sbase | SpeciesReference) -> bool:
     if (
         element.notes
         or getattr(element, "_annotation_extra", None)
@@ -106,10 +106,10 @@ def supports_strict(document: f.Document) -> bool:
                 or element.geneProductAssociation
             ):
                 return False
-            # EquationPart is a dataclass, outside the SBase walk.
+            # SpeciesReference is a dataclass, outside the SBase walk.
             eq = element.equation
             if any(
-                type(part) is not EquationPart or not _metadata_supported(part)
+                type(part) is not SpeciesReference or not _metadata_supported(part)
                 for part in chain(eq.reactants, eq.products, eq.modifiers)
             ):
                 return False
