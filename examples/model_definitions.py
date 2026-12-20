@@ -9,9 +9,9 @@ from sbmlutils.factory import *
 class U(Units):
     """UnitsDefinitions."""
 
-    min = UnitDefinition("min")
-    mmole = UnitDefinition("mmole")
-    m2 = UnitDefinition("m2", "meter^2")
+    min = unit()
+    mmole = unit()
+    m2 = unit("meter^2")
 
 
 model = Model(
@@ -31,8 +31,8 @@ model = Model(
         area=U.m2,
         volume=U.liter,
     ),
-    compartments=[Compartment("c", value=2.0, unit=U.liter)],
-    species=[
+    objects=[
+        Compartment("c", value=2.0, unit=U.liter),
         Species(
             "A1",
             initialAmount=1.0,
@@ -40,18 +40,18 @@ model = Model(
             substanceUnit=U.mmole,
             compartment="c",
             hasOnlySubstanceUnits=True,
-        )
+        ),
     ],
 )
 
 
-model.model_definitions = [
+model.add(
     ModelDefinition(
         sid="m1",
         name="Model Definition 1",
         # units=model.units,
-        compartments=[Compartment("d", value=1.0, unit=U.liter)],
-        species=[
+        objects=[
+            Compartment("d", value=1.0, unit=U.liter),
             Species(
                 "A",
                 initialAmount=1.0,
@@ -59,10 +59,10 @@ model.model_definitions = [
                 # substanceUnit=U.mmole,
                 compartment="d",
                 hasOnlySubstanceUnits=True,
-            )
+            ),
         ],
     )
-]
+)
 
 if __name__ == "__main__":
     from sbmlutils import log

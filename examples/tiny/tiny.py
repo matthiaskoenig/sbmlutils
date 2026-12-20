@@ -12,10 +12,10 @@ from sbmlutils.metadata import SBO
 class U(Units):
     """UnitsDefinitions."""
 
-    m2 = UnitDefinition("m2", "meter^2")
-    mmole = UnitDefinition("mmole")
-    mM = UnitDefinition("mM", "mmole/liter")
-    mmole_per_s = UnitDefinition("mmole_per_s", "mmole/s")
+    m2 = unit("meter^2")
+    mmole = unit()
+    mM = unit("mmole/liter")
+    mmole_per_s = unit("mmole/s")
 
 
 model = Model(
@@ -62,7 +62,7 @@ model = Model(
 # -----------------------------------------------------------------------------
 # Compartments
 # -----------------------------------------------------------------------------
-model.compartments = [
+model.add(
     Compartment(
         sid="c",
         value=1e-5,
@@ -71,12 +71,12 @@ model.compartments = [
         name="cell compartment",
         port=True,
     ),
-]
+)
 
 # -----------------------------------------------------------------------------
 # Species
 # -----------------------------------------------------------------------------
-model.species = [
+model.add(
     Species(
         sid="glc",
         compartment="c",
@@ -158,12 +158,12 @@ model.species = [
         name="H2O",
         sboTerm=SBO.SIMPLE_CHEMICAL,
     ),
-]
+)
 
 # -----------------------------------------------------------------------------
 # Parameters
 # -----------------------------------------------------------------------------
-model.parameters = [
+model.add(
     Parameter(
         "Vmax_GK",
         1.0e-6,
@@ -234,31 +234,27 @@ model.parameters = [
         constant=True,
         sboTerm=SBO.FLUX_BOUND,
     ),
-]
+)
 
 # -----------------------------------------------------------------------------
 # FunctionDefinitions
 # -----------------------------------------------------------------------------
-model.functions = [
-    Function(sid="f_oscillation", value="lambda(x, cos(x/10 dimensionless))")
-]
+model.add(Function(sid="f_oscillation", value="lambda(x, cos(x/10 dimensionless))"))
 
 # -----------------------------------------------------------------------------
 # Assignments
 # -----------------------------------------------------------------------------
-model.assignments = [InitialAssignment("glc", "4.5 mM")]
+model.add(InitialAssignment("glc", "4.5 mM"))
 
 # -----------------------------------------------------------------------------
 # Rules
 # -----------------------------------------------------------------------------
-model.rules = [
-    AssignmentRule("a_sum", "atp + adp", unit=U.mM, name="ATP + ADP balance")
-]
+model.add(AssignmentRule("a_sum", "atp + adp", unit=U.mM, name="ATP + ADP balance"))
 
 # -----------------------------------------------------------------------------
 # Reactions
 # -----------------------------------------------------------------------------
-model.reactions = [
+model.add(
     Reaction(
         sid="GK",
         name="Glucokinase",
@@ -310,24 +306,24 @@ model.reactions = [
         formula=("zero", U.mmole_per_s),
         sboTerm=SBO.EXCHANGE_REACTION,
     ),
-]
+)
 
 # -----------------------------------------------------------------------------
 # Objective function
 # -----------------------------------------------------------------------------
-model.objectives = [
+model.add(
     Objective(
         sid="atp_consume_max",
         objectiveType="maximize",
         active=True,
         fluxObjectives={"ATPPROD": 1.0},
     )
-]
+)
 
 # -----------------------------------------------------------------------------
 # Events
 # -----------------------------------------------------------------------------
-model.events = [
+model.add(
     Event(
         "event_1",
         trigger="time >= 200 second",
@@ -339,24 +335,24 @@ model.events = [
         },
         name="reset concentrations",
     )
-]
+)
 
 # -----------------------------------------------------------------------------
 # Constraints
 # -----------------------------------------------------------------------------
-model.constraints = [
+model.add(
     Constraint(
         "constraint_1",
         math="atp >= 0 mM",
         message='<body xmlns="http://www.w3.org/1999/xhtml">ATP must be non-negative</body>',
     )
-]
+)
 
 
 # -----------------------------------------------------------------------------
 # Layout
 # -----------------------------------------------------------------------------
-model.layouts = [
+model.add(
     layout.Layout(
         sid="layout_1",
         name="Layout 1",
@@ -426,7 +422,7 @@ model.layouts = [
             ),
         ],
     )
-]
+)
 
 
 def create(output_dir: Path) -> FactoryResult:

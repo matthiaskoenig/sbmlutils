@@ -19,42 +19,42 @@ logger = logging.getLogger(__name__)
 class U(Units):
     """UnitDefinitions."""
 
-    mmole = UnitDefinition("mmole", "mmole")
-    min = UnitDefinition("min", "min")
-    kg = UnitDefinition("kg", "kg")
-    m = UnitDefinition("m", "meter")
-    m2 = UnitDefinition("m2", "meter^2")
-    mM = UnitDefinition("mM", "mmole/liter")
-    mmole_per_min = UnitDefinition("mmole_per_min", "mmole/min")
-    mmole_per_min_l = UnitDefinition("mmole_per_min_l", "mmole/min/l")
-    l_per_min = UnitDefinition("l_per_min", "l/min")
-    per_min = UnitDefinition("per_min", "1/min")
-    s = UnitDefinition("s", "second")
-    mg = UnitDefinition("mg", "mg")
-    ml = UnitDefinition("ml", "ml")
-    hr = UnitDefinition("hr", "hr")
-    per_hr = UnitDefinition("per_hr", "1/hr")
-    cm = UnitDefinition("cm", "cm")
-    mg_per_l = UnitDefinition("mg_per_l", "mg/l")
-    mg_per_g = UnitDefinition("mg_per_g", "mg/g")
-    mg_per_hr = UnitDefinition("mg_per_hr", "mg/hr")
-    l_per_hr = UnitDefinition("l_per_hr", "l/hr")
-    l_per_kg = UnitDefinition("l_per_kg", "l/kg")
-    l_per_ml = UnitDefinition("l_per_ml", "l/ml")
-    g_per_mole = UnitDefinition("g_per_mole", "g/mole")
-    m2_per_kg = UnitDefinition("m2_per_kg", "meter^2/kg")
-    mg_per_min = UnitDefinition("mg_per_min", "mg/min")
-    mmole_per_hr = UnitDefinition("mmole_per_hr", "mmole/hr")
-    mmole_per_min_kg = UnitDefinition("mmole_per_min_kg", "mmole/min/kg")
-    mmole_per_hr_ml = UnitDefinition("mmole_per_hr_ml", "mmole/hr/ml")
-    ml_per_s = UnitDefinition("ml_per_s", "ml/s")
-    ml_per_s_kg = UnitDefinition("ml_per_s_kg", "ml/s/kg")
-    ml_per_l = UnitDefinition("ml_per_l", "ml/l")
-    mul_per_g = UnitDefinition("mul_per_g", "microliter/g")
-    mul_per_min_mg = UnitDefinition("mul_per_min_mg", "microliter/min/mg")
-    min_per_hr = UnitDefinition("min_per_hr", "min/hr")
-    s_per_min = UnitDefinition("s_per_min", "s/min")
-    s_per_hr = UnitDefinition("s_per_hr", "s/hr")
+    mmole = unit()
+    min = unit()
+    kg = unit()
+    m = unit("meter")
+    m2 = unit("meter^2")
+    mM = unit("mmole/liter")
+    mmole_per_min = unit("mmole/min")
+    mmole_per_min_l = unit("mmole/min/l")
+    l_per_min = unit("l/min")
+    per_min = unit("1/min")
+    s = unit("second")
+    mg = unit()
+    ml = unit()
+    hr = unit()
+    per_hr = unit("1/hr")
+    cm = unit()
+    mg_per_l = unit("mg/l")
+    mg_per_g = unit("mg/g")
+    mg_per_hr = unit("mg/hr")
+    l_per_hr = unit("l/hr")
+    l_per_kg = unit("l/kg")
+    l_per_ml = unit("l/ml")
+    g_per_mole = unit("g/mole")
+    m2_per_kg = unit("meter^2/kg")
+    mg_per_min = unit("mg/min")
+    mmole_per_hr = unit("mmole/hr")
+    mmole_per_min_kg = unit("mmole/min/kg")
+    mmole_per_hr_ml = unit("mmole/hr/ml")
+    ml_per_s = unit("ml/s")
+    ml_per_s_kg = unit("ml/s/kg")
+    ml_per_l = unit("ml/l")
+    mul_per_g = unit("microliter/g")
+    mul_per_min_mg = unit("microliter/min/mg")
+    min_per_hr = unit("min/hr")
+    s_per_min = unit("s/min")
+    s_per_hr = unit("s/hr")
 
 
 _m = Model(
@@ -125,22 +125,22 @@ SUBMODEL_SID_DICT = {  # tissue to submodel mapping
 }
 
 liver_id = "icg_liver"
-_m.external_model_definitions = [
+_m.add(
     ExternalModelDefinition(
         sid="liver",
         source=f"{liver_id}.xml",
         modelRef=liver_id,
         name="liver model definition",
     ),
-]
+)
 
-_m.submodels = [
+_m.add(
     Submodel(
         sid=SUBMODEL_SID_DICT["li"],
         modelRef="liver",
         name="liver submodel",
     ),
-]
+)
 
 for emd in _m.external_model_definitions:
     logger.info("%s (%s)", emd, Path(emd.source).resolve())
@@ -149,7 +149,7 @@ for emd in _m.external_model_definitions:
 # -------------------------------------------------------------------------------------------------
 # Compartments
 # -------------------------------------------------------------------------------------------------
-_m.compartments = [
+_m.add(
     Compartment(
         "Vbi",
         metaId="meta_Vbi",
@@ -250,48 +250,40 @@ _m.compartments = [
         sboTerm=SBO.PHYSICAL_COMPARTMENT,
         annotations=annotations.compartments["feces"],
     ),
-]
+)
 
 # create plasma and tissue compartments (for correct blood volume)
 for cid in COMPARTMENTS_BODY:
     if cid not in ["ar", "ve", "po", "hv", "bi"]:
-        _m.compartments.extend(
-            [
-                Compartment(
-                    f"V{cid}_tissue",
-                    value=1,
-                    unit=U.liter,
-                    constant=False,
-                    name=f"{cid} tissue",
-                    metaId=f"meta_V{cid}_tissue",
-                    port=True,
-                    sboTerm=SBO.PHYSICAL_COMPARTMENT,
-                    annotations=annotations.compartments["parenchyma"]
-                    + [
-                        (BQB.IS_PART_OF, aid[1])
-                        for aid in annotations.compartments[cid]
-                    ],
-                ),
-                Compartment(
-                    f"V{cid}_plasma",
-                    value=1,
-                    unit=U.liter,
-                    constant=False,
-                    name=f"{cid} plasma",
-                    metaId=f"meta_V{cid}_plasma",
-                    port=True,
-                    sboTerm=SBO.PHYSICAL_COMPARTMENT,
-                    annotations=annotations.compartments["plasma"]
-                    + [
-                        (BQB.IS_PART_OF, aid[1])
-                        for aid in annotations.compartments[cid]
-                    ],
-                ),
-            ]
+        _m.add(
+            Compartment(
+                f"V{cid}_tissue",
+                value=1,
+                unit=U.liter,
+                constant=False,
+                name=f"{cid} tissue",
+                metaId=f"meta_V{cid}_tissue",
+                port=True,
+                sboTerm=SBO.PHYSICAL_COMPARTMENT,
+                annotations=annotations.compartments["parenchyma"]
+                + [(BQB.IS_PART_OF, aid[1]) for aid in annotations.compartments[cid]],
+            ),
+            Compartment(
+                f"V{cid}_plasma",
+                value=1,
+                unit=U.liter,
+                constant=False,
+                name=f"{cid} plasma",
+                metaId=f"meta_V{cid}_plasma",
+                port=True,
+                sboTerm=SBO.PHYSICAL_COMPARTMENT,
+                annotations=annotations.compartments["plasma"]
+                + [(BQB.IS_PART_OF, aid[1]) for aid in annotations.compartments[cid]],
+            ),
         )
 
 # replace volumes of submodels
-_m.replaced_elements = [
+_m.add(
     # liver
     ReplacedElement(
         sid="Vli_tissue_RE",
@@ -323,12 +315,12 @@ _m.replaced_elements = [
         submodelRef=SUBMODEL_SID_DICT["li"],
         portRef=f"Vfeces{PORT_SUFFIX}",
     ),
-]
+)
 
 # -------------------------------------------------------------------------------------
 # Species
 # -------------------------------------------------------------------------------------
-_m.species = []
+
 for sid, sdict in SUBSTANCES_BODY.items():
     # plasma species
     for cid, cname in COMPARTMENTS_BODY.items():
@@ -342,7 +334,7 @@ for sid, sdict in SUBSTANCES_BODY.items():
             sid_ex = f"C{cid}_plasma_{sid}"
             cid_ex = f"V{cid}_plasma"
 
-        _m.species.append(
+        _m.add(
             Species(
                 sid_ex,
                 metaId=f"meta_{sid_ex}",
@@ -364,25 +356,23 @@ for sid, sdict in SUBSTANCES_BODY.items():
                 sid_ex = f"C{cid}_{sid}"
                 cid_ex = f"V{cid}_tissue"
 
-                _m.species.extend(
-                    [
-                        Species(
-                            sid_ex,
-                            metaId=f"meta_{sid_ex}",
-                            initialConcentration=sdict["cinit"],
-                            compartment=cid_ex,
-                            substanceUnit=sdict["unit"],
-                            name=f"{sdict['name']} ({cname})",
-                            hasOnlySubstanceUnits=False,
-                            port=True,
-                            annotations=sdict["annotations"],
-                            sboTerm=SBO.SIMPLE_CHEMICAL,
-                        )
-                    ]
+                _m.add(
+                    Species(
+                        sid_ex,
+                        metaId=f"meta_{sid_ex}",
+                        initialConcentration=sdict["cinit"],
+                        compartment=cid_ex,
+                        substanceUnit=sdict["unit"],
+                        name=f"{sdict['name']} ({cname})",
+                        hasOnlySubstanceUnits=False,
+                        port=True,
+                        annotations=sdict["annotations"],
+                        sboTerm=SBO.SIMPLE_CHEMICAL,
+                    )
                 )
 
     if sid in ["icg"]:
-        _m.species.append(
+        _m.add(
             Species(
                 f"Afeces_{sid}",
                 metaId=f"meta_Afeces_{sid}",
@@ -403,20 +393,18 @@ replaced_species = {
 # plasma to external species
 for tkey, skey_list in replaced_species.items():
     for skey in skey_list:
-        _m.replaced_elements.extend(
-            [
-                ReplacedElement(
-                    sid=f"C{tkey}_plasma_{skey}_RE",
-                    metaId=f"C{tkey}_plasma_{skey}_RE",
-                    elementRef=f"C{tkey}_plasma_{skey}",
-                    submodelRef=SUBMODEL_SID_DICT[tkey],
-                    portRef=f"{skey}_ext{PORT_SUFFIX}",
-                )
-            ]
+        _m.add(
+            ReplacedElement(
+                sid=f"C{tkey}_plasma_{skey}_RE",
+                metaId=f"C{tkey}_plasma_{skey}_RE",
+                elementRef=f"C{tkey}_plasma_{skey}",
+                submodelRef=SUBMODEL_SID_DICT[tkey],
+                portRef=f"{skey}_ext{PORT_SUFFIX}",
+            )
         )
 
 # replace ICG in feces
-_m.replaced_elements.append(
+_m.add(
     ReplacedElement(
         sid="Afeces_icg_RE",
         metaId="Afeces_icg_RE",
@@ -429,7 +417,7 @@ _m.replaced_elements.append(
 # -------------------------------------------------------------------------------------------------
 # Parameters
 # -------------------------------------------------------------------------------------------------
-_m.parameters = [
+_m.add(
     # --- conversion factors ---
     Parameter(
         "conversion_ml_per_l",
@@ -791,103 +779,97 @@ _m.parameters = [
             (BQB.IS_VERSION_OF, "ncit/C158758"),  # Resection
         ],
     ),
-]
+)
 
 # species specific parameters
 for sid, sdict in SUBSTANCES_BODY.items():
-    _m.parameters.extend(
-        [
-            # molecular weights
-            Parameter(
-                f"Mr_{sid}",
-                sdict["Mr"],
-                U.g_per_mole,
-                constant=True,
-                name=f"Molecular weight {sid} [g/mole]",
-                sboTerm=SBO.MOLECULAR_MASS,
-                annotations=[
-                    (BQB.IS_VERSION_OF, "opb/OPB_01146"),  # Molecular weight
-                    (BQB.HAS_PART, sdict["annotations"][0][1]),
-                ],
-            ),
-        ]
+    _m.add(
+        # molecular weights
+        Parameter(
+            f"Mr_{sid}",
+            sdict["Mr"],
+            U.g_per_mole,
+            constant=True,
+            name=f"Molecular weight {sid} [g/mole]",
+            sboTerm=SBO.MOLECULAR_MASS,
+            annotations=[
+                (BQB.IS_VERSION_OF, "opb/OPB_01146"),  # Molecular weight
+                (BQB.HAS_PART, sdict["annotations"][0][1]),
+            ],
+        ),
     )
 
     if "ftissue" in sdict and not np.isclose(sdict["ftissue"], 0.0):
-        _m.parameters.extend(
-            [
-                # tissue distribution
-                Parameter(
-                    f"ftissue_{sid}",
-                    sdict["ftissue"],
-                    U.l_per_min,
-                    constant=True,
-                    name=f"tissue distribution {sid}",
-                    sboTerm=SBO.QUANTITATIVE_SYSTEMS_DESCRIPTION_PARAMETER,
-                ),
-            ]
+        _m.add(
+            # tissue distribution
+            Parameter(
+                f"ftissue_{sid}",
+                sdict["ftissue"],
+                U.l_per_min,
+                constant=True,
+                name=f"tissue distribution {sid}",
+                sboTerm=SBO.QUANTITATIVE_SYSTEMS_DESCRIPTION_PARAMETER,
+            ),
         )
 
     if "IVDOSE" in sdict:
-        _m.parameters.extend(
-            [
-                # dosing
-                Parameter(
-                    f"IVDOSE_{sid}",
-                    sdict["IVDOSE"],
-                    U.mg,
-                    constant=False,
-                    name=f"IV bolus dose {sid} [mg]",
-                    sboTerm=SBO.QUANTITATIVE_SYSTEMS_DESCRIPTION_PARAMETER,
-                    annotations=[(BQB.IS, "ncit/C38274")],
-                ),
-                # iv kinetics after application
-                Parameter(
-                    f"ti_{sid}",
-                    5,
-                    U.s,
-                    constant=True,
-                    name=f"injection time {sid} [s]",
-                    sboTerm=SBO.QUANTITATIVE_SYSTEMS_DESCRIPTION_PARAMETER,
-                    annotations=[(BQB.IS, "ncit/C69282")],
-                ),
-                Parameter(
-                    f"Ki_{sid}",
-                    0.02,
-                    U.per_min,
-                    constant=False,
-                    name=f"Ki [1/min] injection {sid}",
-                    sboTerm=SBO.QUANTITATIVE_SYSTEMS_DESCRIPTION_PARAMETER,
-                ),
-                # continuous infusion
-                Parameter(
-                    f"Ri_{sid}",
-                    0,
-                    U.mg_per_min,
-                    constant=True,
-                    name=f"Ri [mg/min] rate of infusion {sid}",
-                    sboTerm=SBO.QUANTITATIVE_SYSTEMS_DESCRIPTION_PARAMETER,
-                    annotations=[(BQB.IS, "ncit/C94916")],
-                ),
-                Parameter(
-                    f"cum_dose_{sid}",
-                    0,
-                    U.mg,
-                    constant=False,
-                    name=f"Cumulative dose due to infusion {sid}",
-                    sboTerm=SBO.QUANTITATIVE_SYSTEMS_DESCRIPTION_PARAMETER,
-                    annotations=[
-                        (BQB.IS, "ncit/C94394"),
-                    ]
-                    + annotations.species["icg"],
-                ),
-            ]
+        _m.add(
+            # dosing
+            Parameter(
+                f"IVDOSE_{sid}",
+                sdict["IVDOSE"],
+                U.mg,
+                constant=False,
+                name=f"IV bolus dose {sid} [mg]",
+                sboTerm=SBO.QUANTITATIVE_SYSTEMS_DESCRIPTION_PARAMETER,
+                annotations=[(BQB.IS, "ncit/C38274")],
+            ),
+            # iv kinetics after application
+            Parameter(
+                f"ti_{sid}",
+                5,
+                U.s,
+                constant=True,
+                name=f"injection time {sid} [s]",
+                sboTerm=SBO.QUANTITATIVE_SYSTEMS_DESCRIPTION_PARAMETER,
+                annotations=[(BQB.IS, "ncit/C69282")],
+            ),
+            Parameter(
+                f"Ki_{sid}",
+                0.02,
+                U.per_min,
+                constant=False,
+                name=f"Ki [1/min] injection {sid}",
+                sboTerm=SBO.QUANTITATIVE_SYSTEMS_DESCRIPTION_PARAMETER,
+            ),
+            # continuous infusion
+            Parameter(
+                f"Ri_{sid}",
+                0,
+                U.mg_per_min,
+                constant=True,
+                name=f"Ri [mg/min] rate of infusion {sid}",
+                sboTerm=SBO.QUANTITATIVE_SYSTEMS_DESCRIPTION_PARAMETER,
+                annotations=[(BQB.IS, "ncit/C94916")],
+            ),
+            Parameter(
+                f"cum_dose_{sid}",
+                0,
+                U.mg,
+                constant=False,
+                name=f"Cumulative dose due to infusion {sid}",
+                sboTerm=SBO.QUANTITATIVE_SYSTEMS_DESCRIPTION_PARAMETER,
+                annotations=[
+                    (BQB.IS, "ncit/C94394"),
+                ]
+                + annotations.species["icg"],
+            ),
         )
 
 # -------------------------------------------------------------------------------------------------
 # AssignmentRules
 # -------------------------------------------------------------------------------------------------
-_m.rules = [
+_m.add(
     AssignmentRule(
         "FVre",
         "1.0 l_per_kg - (FVbi + FVgi + FVli + FVlu + FVve + FVar + FVpo + FVhv)",
@@ -987,12 +969,12 @@ _m.rules = [
     ),
     AssignmentRule("Qpo", "Qgi", U.l_per_min, name="blood flow portal vein"),
     AssignmentRule("Qha", "Qh - Qpo", U.l_per_min, name="blood flow hepatic artery"),
-]
+)
 
 # Volumes for explicit tissue models
 for cid, cname in COMPARTMENTS_BODY.items():
     if cid not in ["ve", "ar", "po", "hv", "bi"]:
-        _m.rules.append(
+        _m.add(
             # plasma volume associated with tissue
             AssignmentRule(
                 f"V{cid}_plasma",
@@ -1003,7 +985,7 @@ for cid, cname in COMPARTMENTS_BODY.items():
         )
 
         if cid == "li":
-            _m.rules.append(
+            _m.add(
                 # Cirrhosis: Adjustment of fractional liver tissue volume
                 AssignmentRule(
                     f"V{cid}_tissue",
@@ -1014,7 +996,7 @@ for cid, cname in COMPARTMENTS_BODY.items():
                 ),
             )
         else:
-            _m.rules.append(
+            _m.add(
                 AssignmentRule(
                     f"V{cid}_tissue",
                     value=f"V{cid}*(1 dimensionless - Fblood)",
@@ -1028,15 +1010,13 @@ for sid, sdict in SUBSTANCES_BODY.items():
 
     if "IVDOSE" in sdict:
         # injection
-        _m.rules.extend(
-            [
-                AssignmentRule(
-                    f"Ki_{sid}",
-                    f"0.693 dimensionless/ti_{sid} * 60 s_per_min",
-                    U.per_min,
-                    name="injection rate IV",
-                ),
-            ]
+        _m.add(
+            AssignmentRule(
+                f"Ki_{sid}",
+                f"0.693 dimensionless/ti_{sid} * 60 s_per_min",
+                U.per_min,
+                name="injection rate IV",
+            ),
         )
 
     # ---------------------------------
@@ -1047,82 +1027,76 @@ for sid, sdict in SUBSTANCES_BODY.items():
             continue
 
         if cid not in ["ve", "ar", "po", "hv"]:
-            _m.rules.extend(
-                [
-                    AssignmentRule(
-                        f"A{cid}_plasma_{sid}",
-                        f"C{cid}_plasma_{sid}*V{cid}_plasma",
-                        U.mmole,
-                        name=f"{sname} concentration ({cname})",
-                    ),
-                    AssignmentRule(
-                        f"X{cid}_plasma_{sid}",
-                        f"A{cid}_plasma_{sid}*Mr_{sid}",
-                        U.mg,
-                        name=f"{sname} amount ({cname})",
-                    ),
-                    AssignmentRule(
-                        f"M{cid}_plasma_{sid}",
-                        f"A{cid}_plasma_{sid}/V{cid}_plasma*Mr_{sid}",
-                        U.mg_per_l,
-                        name=f"{sname} amount ({cname})",
-                    ),
-                ]
+            _m.add(
+                AssignmentRule(
+                    f"A{cid}_plasma_{sid}",
+                    f"C{cid}_plasma_{sid}*V{cid}_plasma",
+                    U.mmole,
+                    name=f"{sname} concentration ({cname})",
+                ),
+                AssignmentRule(
+                    f"X{cid}_plasma_{sid}",
+                    f"A{cid}_plasma_{sid}*Mr_{sid}",
+                    U.mg,
+                    name=f"{sname} amount ({cname})",
+                ),
+                AssignmentRule(
+                    f"M{cid}_plasma_{sid}",
+                    f"A{cid}_plasma_{sid}/V{cid}_plasma*Mr_{sid}",
+                    U.mg_per_l,
+                    name=f"{sname} amount ({cname})",
+                ),
             )
         else:
-            _m.rules.extend(
-                [
-                    AssignmentRule(
-                        f"A{cid}_{sid}",
-                        f"C{cid}_{sid}*V{cid}",
-                        U.mmole,
-                        name=f"{sname} concentration ({cname})",
-                    ),
-                    AssignmentRule(
-                        f"X{cid}_{sid}",
-                        f"A{cid}_{sid}*Mr_{sid}",
-                        U.mg,
-                        name="{sname} amount ({cname})",
-                    ),
-                    AssignmentRule(
-                        f"M{cid}_{sid}",
-                        f"A{cid}_{sid}/V{cid}*Mr_{sid}",
-                        U.mg_per_l,
-                        name=f"{sname} amount ({cname})",
-                    ),
-                ]
+            _m.add(
+                AssignmentRule(
+                    f"A{cid}_{sid}",
+                    f"C{cid}_{sid}*V{cid}",
+                    U.mmole,
+                    name=f"{sname} concentration ({cname})",
+                ),
+                AssignmentRule(
+                    f"X{cid}_{sid}",
+                    f"A{cid}_{sid}*Mr_{sid}",
+                    U.mg,
+                    name="{sname} amount ({cname})",
+                ),
+                AssignmentRule(
+                    f"M{cid}_{sid}",
+                    f"A{cid}_{sid}/V{cid}*Mr_{sid}",
+                    U.mg_per_l,
+                    name=f"{sname} amount ({cname})",
+                ),
             )
 
-_m.rules.extend(
-    [
-        AssignmentRule(
-            "ER_icg",
-            "piecewise((Car_icg - Chv_icg)/Car_icg, Car_icg > 0 mM, 0 dimensionless)",
-            U.dimensionless,
-            name="extraction ratio ICG",
-            notes="""
+_m.add(
+    AssignmentRule(
+        "ER_icg",
+        "piecewise((Car_icg - Chv_icg)/Car_icg, Car_icg > 0 mM, 0 dimensionless)",
+        U.dimensionless,
+        name="extraction ratio ICG",
+        notes="""
             Zero denotes an undefined ratio for nonpositive arterial concentration.
             Check solver tolerances before interpreting ratios near zero concentration.
             """,
-        ),
-        AssignmentRule(
-            "CLinfusion_icg",
-            "piecewise(Ri_icg/Mr_icg/Cve_icg, Cve_icg > 0 mM, 0 l_per_min)",
-            U.l_per_min,
-            name="infusion clearance (steady state)",
-            notes="""
+    ),
+    AssignmentRule(
+        "CLinfusion_icg",
+        "piecewise(Ri_icg/Mr_icg/Cve_icg, Cve_icg > 0 mM, 0 l_per_min)",
+        U.l_per_min,
+        name="infusion clearance (steady state)",
+        notes="""
             Interpret only at steady state during continuous infusion.
             Zero denotes undefined clearance for nonpositive venous concentration.
             """,
-        ),
-    ]
+    ),
 )
 
 
 # -------------------------------------------------------------------------------------
 # Reactions
 # -------------------------------------------------------------------------------------
-_m.reactions = []
+
 
 for sid, sdict in SUBSTANCES_BODY.items():
     sname = sdict["name"]
@@ -1133,7 +1107,7 @@ for sid, sdict in SUBSTANCES_BODY.items():
     if "ftissue" in sdict and not np.isclose(sdict["ftissue"], 0.0):
         for cid in COMPARTMENTS_BODY:
             if cid not in ["ve", "ar", "po", "hv", "li", "bi"]:
-                _m.reactions.append(
+                _m.add(
                     Reaction(
                         sid=f"transport_{cid}_{sid}",
                         name=f"transport {sname}",
@@ -1148,21 +1122,19 @@ for sid, sdict in SUBSTANCES_BODY.items():
                 )
 
     if "IVDOSE" in sdict:
-        _m.reactions.extend(
-            [
-                # --------------------
-                # iv application
-                # --------------------
-                Reaction(
-                    sid=f"iv_{sid}",
-                    name=f"iv {sname}",
-                    formula=(f"Ki_{sid}*IVDOSE_{sid}/Mr_{sid}", U.mmole_per_min),
-                    equation=f"-> Cve_{sid}",
-                    compartment="Vve",
-                    sboTerm=SBO.TRANSPORT_REACTION,
-                    annotations=[(BQB.IS, "ncit/C38276")],
-                ),
-            ]
+        _m.add(
+            # --------------------
+            # iv application
+            # --------------------
+            Reaction(
+                sid=f"iv_{sid}",
+                name=f"iv {sname}",
+                formula=(f"Ki_{sid}*IVDOSE_{sid}/Mr_{sid}", U.mmole_per_min),
+                equation=f"-> Cve_{sid}",
+                compartment="Vve",
+                sboTerm=SBO.TRANSPORT_REACTION,
+                annotations=[(BQB.IS, "ncit/C38276")],
+            ),
         )
 
     # --------------------
@@ -1182,23 +1154,21 @@ for sid, sdict in SUBSTANCES_BODY.items():
             name_out = f"outflow {cname} {sname}"
 
             # distribution in plasma volume
-            _m.reactions.extend(
-                [
-                    Reaction(
-                        sid=rid_in,
-                        name=name_in,
-                        formula=(f"Q{cid}*Cve_{sid}", U.mmole_per_min),
-                        equation=f"Cve_{sid} -> C{cid}_plasma_{sid}",
-                        sboTerm=SBO.TRANSPORT_REACTION,
-                    ),
-                    Reaction(
-                        sid=rid_out,
-                        name=name_out,
-                        formula=(f"Q{cid}*C{cid}_plasma_{sid}", U.mmole_per_min),
-                        equation=f"C{cid}_plasma_{sid} -> Car_{sid}",
-                        sboTerm=SBO.TRANSPORT_REACTION,
-                    ),
-                ]
+            _m.add(
+                Reaction(
+                    sid=rid_in,
+                    name=name_in,
+                    formula=(f"Q{cid}*Cve_{sid}", U.mmole_per_min),
+                    equation=f"Cve_{sid} -> C{cid}_plasma_{sid}",
+                    sboTerm=SBO.TRANSPORT_REACTION,
+                ),
+                Reaction(
+                    sid=rid_out,
+                    name=name_out,
+                    formula=(f"Q{cid}*C{cid}_plasma_{sid}", U.mmole_per_min),
+                    equation=f"C{cid}_plasma_{sid} -> Car_{sid}",
+                    sboTerm=SBO.TRANSPORT_REACTION,
+                ),
             )
         # ------------------------------------------
         # ar -> arorgan -> organ -> ve
@@ -1211,33 +1181,31 @@ for sid, sdict in SUBSTANCES_BODY.items():
             name_out = f"outflow {cname} {sname}"
 
             # only distribution in plasma volume
-            _m.reactions.extend(
-                [
-                    Reaction(
-                        sid=rid_in1,
-                        name=name_in,
-                        formula=(f"Q{cid}*Car_{sid}", U.mmole_per_min),
-                        equation=f"Car_{sid} -> C{cid}_plasma_{sid}",
-                        sboTerm=SBO.TRANSPORT_REACTION,
-                        annotations=[(BQB.IS, "ncit/C16353")]
-                        + [
-                            (BQB.IS_PART_OF, aid[1])
-                            for aid in annotations.compartments[cid]
-                        ],
-                    ),
-                    Reaction(
-                        sid=rid_out,
-                        name=name_out,
-                        formula=(f"Q{cid}*C{cid}_plasma_{sid}", U.mmole_per_min),
-                        equation=f"C{cid}_plasma_{sid} -> Cve_{sid}",
-                        sboTerm=SBO.TRANSPORT_REACTION,
-                        annotations=[(BQB.IS, "ncit/C16353")]
-                        + [
-                            (BQB.IS_PART_OF, aid[1])
-                            for aid in annotations.compartments[cid]
-                        ],
-                    ),
-                ]
+            _m.add(
+                Reaction(
+                    sid=rid_in1,
+                    name=name_in,
+                    formula=(f"Q{cid}*Car_{sid}", U.mmole_per_min),
+                    equation=f"Car_{sid} -> C{cid}_plasma_{sid}",
+                    sboTerm=SBO.TRANSPORT_REACTION,
+                    annotations=[(BQB.IS, "ncit/C16353")]
+                    + [
+                        (BQB.IS_PART_OF, aid[1])
+                        for aid in annotations.compartments[cid]
+                    ],
+                ),
+                Reaction(
+                    sid=rid_out,
+                    name=name_out,
+                    formula=(f"Q{cid}*C{cid}_plasma_{sid}", U.mmole_per_min),
+                    equation=f"C{cid}_plasma_{sid} -> Cve_{sid}",
+                    sboTerm=SBO.TRANSPORT_REACTION,
+                    annotations=[(BQB.IS, "ncit/C16353")]
+                    + [
+                        (BQB.IS_PART_OF, aid[1])
+                        for aid in annotations.compartments[cid]
+                    ],
+                ),
             )
         # -----------------------------
         # ar -> arorgan -> organ -> po
@@ -1250,34 +1218,32 @@ for sid, sdict in SUBSTANCES_BODY.items():
             rid_out = f"Flow_{cid}_po_{sid}"
             name_out = f"outflow {cname} {sname}"
 
-            _m.reactions.extend(
-                [
-                    # only distribution in plasma volume
-                    Reaction(
-                        sid=rid_in1,
-                        name=name_in,
-                        formula=(f"Q{cid}*Car_{sid}", U.mmole_per_min),
-                        equation=f"Car_{sid} -> C{cid}_plasma_{sid}",
-                        sboTerm=SBO.TRANSPORT_REACTION,
-                        annotations=[(BQB.IS, "ncit/C16353")]
-                        + [
-                            (BQB.IS_PART_OF, aid[1])
-                            for aid in annotations.compartments[cid]
-                        ],
-                    ),
-                    Reaction(
-                        sid=rid_out,
-                        name=name_out,
-                        formula=(f"Q{cid}*C{cid}_plasma_{sid}", U.mmole_per_min),
-                        equation=f"C{cid}_plasma_{sid} -> Cpo_{sid}",
-                        sboTerm=SBO.TRANSPORT_REACTION,
-                        annotations=[(BQB.IS, "ncit/C16353")]
-                        + [
-                            (BQB.IS_PART_OF, aid[1])
-                            for aid in annotations.compartments[cid]
-                        ],
-                    ),
-                ]
+            _m.add(
+                # only distribution in plasma volume
+                Reaction(
+                    sid=rid_in1,
+                    name=name_in,
+                    formula=(f"Q{cid}*Car_{sid}", U.mmole_per_min),
+                    equation=f"Car_{sid} -> C{cid}_plasma_{sid}",
+                    sboTerm=SBO.TRANSPORT_REACTION,
+                    annotations=[(BQB.IS, "ncit/C16353")]
+                    + [
+                        (BQB.IS_PART_OF, aid[1])
+                        for aid in annotations.compartments[cid]
+                    ],
+                ),
+                Reaction(
+                    sid=rid_out,
+                    name=name_out,
+                    formula=(f"Q{cid}*C{cid}_plasma_{sid}", U.mmole_per_min),
+                    equation=f"C{cid}_plasma_{sid} -> Cpo_{sid}",
+                    sboTerm=SBO.TRANSPORT_REACTION,
+                    annotations=[(BQB.IS, "ncit/C16353")]
+                    + [
+                        (BQB.IS_PART_OF, aid[1])
+                        for aid in annotations.compartments[cid]
+                    ],
+                ),
             )
         # --------------------
         # ar -> arli -> li
@@ -1285,92 +1251,88 @@ for sid, sdict in SUBSTANCES_BODY.items():
         # li -> hv -> ve
         # --------------------
         if cid == "li":
-            _m.reactions.extend(
-                [
-                    Reaction(
-                        sid=f"Flow_arli_li_{sid}",
-                        name=f"arterial inflow liver {sname}",
-                        formula=(
-                            f"(1 dimensionless - f_shunts)*Qha*Car_{sid}",
-                            U.mmole_per_min,
-                        ),
-                        equation=f"Car_{sid} -> Cli_plasma_{sid}",
-                        sboTerm=SBO.TRANSPORT_REACTION,
+            _m.add(
+                Reaction(
+                    sid=f"Flow_arli_li_{sid}",
+                    name=f"arterial inflow liver {sname}",
+                    formula=(
+                        f"(1 dimensionless - f_shunts)*Qha*Car_{sid}",
+                        U.mmole_per_min,
                     ),
-                    # shunted arterial flow
-                    Reaction(
-                        sid=f"Flow_arli_hv_{sid}",
-                        name="flow arterial shunts",
-                        formula=(f"f_shunts*Qha*Car_{sid}", U.mmole_per_min),
-                        equation=f"Car_{sid} -> Chv_{sid}",
-                        sboTerm=SBO.TRANSPORT_REACTION,
+                    equation=f"Car_{sid} -> Cli_plasma_{sid}",
+                    sboTerm=SBO.TRANSPORT_REACTION,
+                ),
+                # shunted arterial flow
+                Reaction(
+                    sid=f"Flow_arli_hv_{sid}",
+                    name="flow arterial shunts",
+                    formula=(f"f_shunts*Qha*Car_{sid}", U.mmole_per_min),
+                    equation=f"Car_{sid} -> Chv_{sid}",
+                    sboTerm=SBO.TRANSPORT_REACTION,
+                ),
+                # (unshunted) portal flow
+                Reaction(
+                    sid=f"Flow_po_li_{sid}",
+                    name=f"outflow po {sname}",
+                    formula=(
+                        f"(1 dimensionless - f_shunts)*Qpo*Cpo_{sid}",
+                        U.mmole_per_min,
                     ),
-                    # (unshunted) portal flow
-                    Reaction(
-                        sid=f"Flow_po_li_{sid}",
-                        name=f"outflow po {sname}",
-                        formula=(
-                            f"(1 dimensionless - f_shunts)*Qpo*Cpo_{sid}",
-                            U.mmole_per_min,
-                        ),
-                        equation=f"Cpo_{sid} -> Cli_plasma_{sid}",
-                        sboTerm=SBO.TRANSPORT_REACTION,
+                    equation=f"Cpo_{sid} -> Cli_plasma_{sid}",
+                    sboTerm=SBO.TRANSPORT_REACTION,
+                ),
+                # portal shunts
+                Reaction(
+                    sid=f"Flow_po_hv_{sid}",
+                    name="flow portal shunts",
+                    formula=(f"f_shunts*Qpo*Cpo_{sid}", U.mmole_per_min),
+                    equation=f"Cpo_{sid} -> Chv_{sid}",
+                    sboTerm=SBO.TRANSPORT_REACTION,
+                ),
+                Reaction(
+                    sid=f"Flow_li_hv_{sid}",
+                    name=f"outflow liver {sname}",
+                    formula=(
+                        f"(1 dimensionless - f_shunts)*(Qpo+Qha)*Cli_plasma_{sid}",
+                        U.mmole_per_min,
                     ),
-                    # portal shunts
-                    Reaction(
-                        sid=f"Flow_po_hv_{sid}",
-                        name="flow portal shunts",
-                        formula=(f"f_shunts*Qpo*Cpo_{sid}", U.mmole_per_min),
-                        equation=f"Cpo_{sid} -> Chv_{sid}",
-                        sboTerm=SBO.TRANSPORT_REACTION,
-                    ),
-                    Reaction(
-                        sid=f"Flow_li_hv_{sid}",
-                        name=f"outflow liver {sname}",
-                        formula=(
-                            f"(1 dimensionless - f_shunts)*(Qpo+Qha)*Cli_plasma_{sid}",
-                            U.mmole_per_min,
-                        ),
-                        equation=f"Cli_plasma_{sid} -> Chv_{sid}",
-                        sboTerm=SBO.TRANSPORT_REACTION,
-                    ),
-                    Reaction(
-                        sid=f"Flow_hv_ve_{sid}",
-                        name=f"outflow hepatic vein {sname}",
-                        formula=(f"Qh*Chv_{sid}", U.mmole_per_min),
-                        equation=f"Chv_{sid} -> Cve_{sid}",
-                        sboTerm=SBO.TRANSPORT_REACTION,
-                    ),
-                ]
+                    equation=f"Cli_plasma_{sid} -> Chv_{sid}",
+                    sboTerm=SBO.TRANSPORT_REACTION,
+                ),
+                Reaction(
+                    sid=f"Flow_hv_ve_{sid}",
+                    name=f"outflow hepatic vein {sname}",
+                    formula=(f"Qh*Chv_{sid}", U.mmole_per_min),
+                    equation=f"Chv_{sid} -> Cve_{sid}",
+                    sboTerm=SBO.TRANSPORT_REACTION,
+                ),
             )
 
 # --------------------------------------------------------------------------------------------------
 # RateRules
 # --------------------------------------------------------------------------------------------------
-_m.rate_rules = []
+
 
 for sid, sdict in SUBSTANCES_BODY.items():
     if "IVDOSE" in sdict:
-        _m.rate_rules.extend(
-            [
-                # injection of dose
-                RateRule(
-                    f"IVDOSE_{sid}",
-                    f"-iv_{sid}*Mr_{sid} + Ri_{sid}",
-                    U.mg_per_min,
-                    name="change of injected dose",
-                    notes="""
+        _m.add(
+            # injection of dose
+            RateRule(
+                f"IVDOSE_{sid}",
+                f"-iv_{sid}*Mr_{sid} + Ri_{sid}",
+                U.mg_per_min,
+                name="change of injected dose",
+                notes="""
                     The injected dose appears in the blood over time.
                     """,
-                ),
-                # cumulative infusion dose
-                RateRule(
-                    f"cum_dose_{sid}",
-                    f"Ri_{sid}",
-                    U.mg_per_min,
-                    name="cumulative injected dose",
-                ),
-            ]
+            ),
+            # cumulative infusion dose
+            RateRule(
+                f"cum_dose_{sid}",
+                f"Ri_{sid}",
+                U.mg_per_min,
+                name="cumulative injected dose",
+            ),
         )
 
 model_body = _m

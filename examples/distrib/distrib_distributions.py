@@ -10,8 +10,8 @@ from sbmlutils.validation import ValidationOptions
 class U(Units):
     """UnitsDefinitions."""
 
-    hr = UnitDefinition("hr")
-    m2 = UnitDefinition("m2", "meter^2")
+    hr = unit()
+    m2 = unit("meter^2")
 
 
 model = Model(
@@ -36,7 +36,7 @@ model = Model(
     ),
 )
 
-model.assignments = [
+model.add(
     InitialAssignment("p_normal_1", "normal(0, 1)"),
     InitialAssignment("p_normal_2", "normal(0, 1, 0, 10)"),
     InitialAssignment("p_uniform", "uniform(5, 10)"),
@@ -59,7 +59,7 @@ model.assignments = [
     InitialAssignment("p_poisson_2", "poisson(0.5, 0, 10)"),
     InitialAssignment("p_raleigh_1", "rayleigh(0.5)"),
     InitialAssignment("p_raleigh_2", "rayleigh(0.5, 0, 10)"),
-]
+)
 
 
 if __name__ == "__main__":

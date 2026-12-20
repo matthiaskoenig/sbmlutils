@@ -5,6 +5,8 @@ Build, edit and validate [SBML](https://sbml.org/) models in Python. You can sta
 [Create a model](creation.md){ .md-button .md-button--primary }
 [Read an SBML file](io.md){ .md-button }
 
+**Start with SBML Level 3.** sbmlutils is designed for Level 3 models. If you have a Level 1 or Level 2 file, [convert it to Level 3](io.md#convert-legacy-models-to-level-3) before editing, combining or exporting it. Keep the original file so you can compare results.
+
 ## Quickstart
 
 Install the package in your Python environment. The [installation guide](installation.md) covers supported versions, uv and optional extras.
@@ -13,7 +15,7 @@ Install the package in your Python environment. The [installation guide](install
 python -m pip install sbmlutils
 ```
 
-Open the bundled galactose transport model and print its first reaction.
+Open the bundled galactose transport model and look up its transport reaction by SId.
 
 ```python
 from pathlib import Path
@@ -24,11 +26,13 @@ from sbmlutils.resources import EXAMPLES_DIR
 
 source = EXAMPLES_DIR / "annotation.xml"
 model = sbml_to_model(source)
-equation = model.reactions[0].equation
+equation = model.reaction.e__GLUT2_GAL.equation
 print(equation.to_string())
 ```
 
 You should see `e__gal <=> c__gal`. The double arrow means galactose can move in either direction between the two compartments.
+
+Use `model["e__GLUT2_GAL"]` for the same object. See [model creation](creation.md#the-model-definition) for `model.add(...)` and [defining units](units.md#defining-units) for compact unit declarations.
 
 Give the model a name and save a copy in your working directory.
 

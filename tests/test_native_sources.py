@@ -42,7 +42,7 @@ def local_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
     monkeypatch.setattr("sbmlutils.io.sbml._validate_libsbml", unexpected)
     monkeypatch.setattr("sbmlutils.validation._validate_libsbml", unexpected)
-    root = tmp_path / "with spaces" / "main.xml"
+    root = tmp_path / "with spaces #1 %20" / "main.xml"
     child = root.parent / "nested" / "child.xml"
     child.parent.mkdir(parents=True)
     root.write_text(_parent("./nested/child.xml"), encoding="utf-8")
@@ -68,6 +68,30 @@ def test_nested_external_validation(local_tree: Path) -> None:
         invalid = validate_sbml(local_tree, ValidationOptions.specification())
         assert invalid.backend == "rust"
         assert 10313 in {err.error_id for err in invalid.errors}
+
+
+@pytest.mark.parametrize(
+    "options", [ValidationOptions(), ValidationOptions.reference()]
+)
+def test_invalid_nested_submodel(tmp_path: Path, options: ValidationOptions) -> None:
+    """A broken modelRef inside a dependency invalidates the top-level model."""
+    root = tmp_path / "main.xml"
+    child = tmp_path / "nested" / "child.xml"
+    child.parent.mkdir()
+    root.write_text(_parent("nested/child.xml"), encoding="utf-8")
+    (tmp_path / "leaf.xml").write_text(_LEAF, encoding="utf-8")
+    xml = (
+        _parent("../leaf.xml").replace("xmlns:c=", "xmlns:comp=").replace("c:", "comp:")
+    )
+    child.write_text(
+        xml.replace('modelRef="child"', 'modelRef="missing"'), encoding="utf-8"
+    )
+    with quiet():
+        for result in (
+            validate_sbml(root, options),
+            validate_doc(read_sbml(root), options),
+        ):
+            assert 1020615 in {err.error_id for err in result.errors}
 
 
 def test_validated_factory_read_reuses_source(

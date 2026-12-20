@@ -11,7 +11,8 @@ import contextlib
 import inspect
 import logging
 import math
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypedDict, Unpack, cast
 
 import libsbml
 
@@ -454,8 +455,59 @@ class UnitDefinition(Sbase):
         return unit
 
 
+class _UnitOptions(TypedDict, total=False):
+    """Optional fields shared with an explicit UnitDefinition."""
+
+    units: list[Unit] | None
+    name: str | None
+    sboTerm: str | None
+    metaId: str | None
+    annotations: OptionalAnnotationsType
+    notes: str | Notes | None
+    keyValuePairs: list[KeyValuePair] | None
+    port: Any
+    replacedBy: Any | None
+
+
+@dataclass
+class _UnitDeclaration:
+    """Bind the class attribute name once and expose a typed reference."""
+
+    definition: str | None
+    options: _UnitOptions
+    _value: UnitDefinition = field(init=False, repr=False)
+
+    def __set_name__(self, owner: type, sid: str) -> None:
+        if hasattr(self, "_value"):
+            raise TypeError("Use a separate unit() declaration for each unit ID.")
+        self._value = UnitDefinition(sid, self.definition, **self.options)
+
+    def __get__(self, instance: object, owner: type) -> UnitDefinition:
+        return self._value
+
+
+def unit(
+    definition: str | None = None, **options: Unpack[_UnitOptions]
+) -> _UnitDeclaration:
+    """Declare a unit on a Units subclass using the attribute name as its ID.
+
+    Use `mmole = unit()` to use the ID as the expression as well, or
+    `mM = unit("mmole/litre")` for a different expression. Class access returns
+    a UnitDefinition. Pass the same optional fields as on UnitDefinition,
+    including `units`, `name`, `notes`, `annotations` and `port`.
+    """
+    return _UnitDeclaration(definition, options)
+
+
 class Units:
-    """Base class for unit definitions."""
+    """Base class for reusable unit definitions."""
+
+    def __init_subclass__(cls) -> None:
+        """Bind string expressions to IDs before the first reference to a unit."""
+        super().__init_subclass__()
+        for sid, value in vars(cls).items():
+            if isinstance(value, str) and not sid.startswith("__"):
+                setattr(cls, sid, UnitDefinition(sid, value))
 
     # libsbml units
     dimensionless = UnitDefinition(

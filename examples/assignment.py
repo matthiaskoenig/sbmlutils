@@ -9,14 +9,14 @@ from sbmlutils.factory import *
 class U(Units):
     """UnitsDefinition."""
 
-    hr = UnitDefinition("hr")
-    mg = UnitDefinition("mg")
-    m2 = UnitDefinition("m2", "meter^2")
-    kg = UnitDefinition("kg")
-    l_per_hr = UnitDefinition("l_per_hr", "liter/hr")
-    l_per_kg = UnitDefinition("l_per_kg", "liter/kg")
-    mg_per_l = UnitDefinition("mg_per_l", "mg/liter")
-    mg_per_hr = UnitDefinition("mg_per_hr", "mg/hr")
+    hr = unit()
+    mg = unit()
+    m2 = unit("meter^2")
+    kg = unit()
+    l_per_hr = unit("liter/hr")
+    l_per_kg = unit("liter/kg")
+    mg_per_l = unit("mg/liter")
+    mg_per_hr = unit("mg/hr")
 
 
 model = Model(
@@ -41,7 +41,7 @@ model = Model(
     ),
 )
 
-model.parameters = [
+model.add(
     # dosing
     Parameter(
         "D",
@@ -60,9 +60,9 @@ model.parameters = [
     # whole body data
     Parameter("BW", 70, U.kg, name="body weight"),
     Parameter("FVblood", 0.05, U.l_per_kg, name="fractional volume of the blood"),
-]
+)
 
-model.assignments = [
+model.add(
     InitialAssignment(
         "D",
         "PODOSE +  IVDOSE",
@@ -86,9 +86,9 @@ model.assignments = [
         The `sid` can be used to set the id of the assignment.
         """,
     ),
-]
+)
 
-model.rules = [
+model.add(
     AssignmentRule(
         "Cve",
         "A/Vblood",
@@ -99,11 +99,11 @@ model.rules = [
         species `A` and the volume `Vblood`.
         """,
     ),
-]
+)
 
-model.rate_rules = [
+model.add(
     RateRule("D", "-k1*Cve", U.mg_per_hr, name="rule for the change of D"),
-]
+)
 
 
 if __name__ == "__main__":

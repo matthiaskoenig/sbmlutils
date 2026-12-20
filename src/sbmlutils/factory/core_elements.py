@@ -26,6 +26,7 @@ from sbmlutils.factory._core import (
     _fbc_plugin,
     _no_plugin_reason,
     _set_math,
+    _sid_ref,
     create_objects,
 )
 from sbmlutils.factory.distrib import Uncertainty
@@ -354,7 +355,7 @@ class Species(Sbase):
     def __init__(
         self,
         sid: str,
-        compartment: str,
+        compartment: str | Compartment,
         initialAmount: float | None = None,
         initialConcentration: float | None = None,
         substanceUnit: UnitType = None,
@@ -363,7 +364,7 @@ class Species(Sbase):
         boundaryCondition: bool = False,
         charge: float | None = None,
         chemicalFormula: str | None = None,
-        conversionFactor: str | None = None,
+        conversionFactor: str | Parameter | None = None,
         name: str | None = None,
         sboTerm: str | None = None,
         metaId: str | None = None,
@@ -397,13 +398,13 @@ class Species(Sbase):
         _check_unit_type(self.substanceUnits, "substanceUnit", self)
         self.initialAmount = initialAmount
         self.initialConcentration = initialConcentration
-        self.compartment = compartment
+        self.compartment = _sid_ref(compartment)
         self.constant = constant
         self.boundaryCondition = boundaryCondition
         self.hasOnlySubstanceUnits = hasOnlySubstanceUnits
         self.charge = charge
         self.chemicalFormula = chemicalFormula
-        self.conversionFactor = conversionFactor
+        self.conversionFactor = _sid_ref(conversionFactor)
 
     def create_sbml(self, model: libsbml.Model) -> libsbml.Species:
         """Create Species SBML in model."""
@@ -745,7 +746,7 @@ class InitialAssignment(Value):
 
     def __init__(
         self,
-        symbol: str,
+        symbol: str | Sbase,
         value: str | float | None,
         unit: UnitType = Units.dimensionless,
         sid: str | None = None,
@@ -773,7 +774,7 @@ class InitialAssignment(Value):
             uncertainties=uncertainties,
             replacedBy=replacedBy,
         )
-        self.symbol = symbol
+        self.symbol = _sid_ref(symbol)
         self.unit = unit
 
     def create_sbml(self, model: libsbml.Model) -> libsbml.InitialAssignment:
@@ -847,7 +848,7 @@ class RuleWithVariable(ValueWithUnit, Generic[_VariableRuleT]):  # noqa: UP046
 
     def __init__(
         self,
-        variable: str,
+        variable: str | Sbase,
         value: str | float | None,
         unit: UnitType = Units.dimensionless,
         sid: str | None = None,
@@ -876,7 +877,7 @@ class RuleWithVariable(ValueWithUnit, Generic[_VariableRuleT]):  # noqa: UP046
             uncertainties=uncertainties,
             replacedBy=replacedBy,
         )
-        self.variable: str = variable
+        self.variable: str = _sid_ref(variable)
 
     def _create_rule(self, model: libsbml.Model) -> _VariableRuleT:
         """Create the empty libsbml rule of this class in the model.
@@ -1283,11 +1284,11 @@ class Reaction(Sbase):
         formula: KineticLaw | tuple[str, UnitType] | str | None = None,
         pars: list[Parameter] | None = None,
         rules: list[AssignmentRule] | None = None,
-        compartment: str | None = None,
+        compartment: str | Compartment | None = None,
         fast: bool = False,
         reversible: bool | None = None,
-        lowerFluxBound: str | None = None,
-        upperFluxBound: str | None = None,
+        lowerFluxBound: str | Parameter | None = None,
+        upperFluxBound: str | Parameter | None = None,
         geneProductAssociation: str | None = None,
         name: str | None = None,
         sboTerm: str | None = None,
@@ -1314,14 +1315,14 @@ class Reaction(Sbase):
         )
 
         self.equation = Reaction._process_equation(equation=equation)
-        self.compartment = compartment
+        self.compartment = _sid_ref(compartment)
         self.reversible = reversible
         self.pars = pars if pars else []
         self.rules = rules if rules else []
         self.formula = Reaction._process_formula(formula=formula)
         self.fast = fast
-        self.lowerFluxBound = lowerFluxBound
-        self.upperFluxBound = upperFluxBound
+        self.lowerFluxBound = _sid_ref(lowerFluxBound)
+        self.upperFluxBound = _sid_ref(upperFluxBound)
         self.geneProductAssociation = geneProductAssociation
 
     @staticmethod
@@ -1497,7 +1498,7 @@ class EventAssignment(Value):
 
     def __init__(
         self,
-        variable: str,
+        variable: str | Sbase,
         value: str | float | None,
         sid: str | None = None,
         name: str | None = None,
@@ -1544,7 +1545,7 @@ class EventAssignment(Value):
             uncertainties=uncertainties,
             replacedBy=replacedBy,
         )
-        self.variable = variable
+        self.variable = _sid_ref(variable)
 
     def __repr__(self) -> str:
         """Get string representation."""
@@ -1916,7 +1917,10 @@ class Event(Sbase):
         self,
         sid: str | None,
         trigger: Trigger | str | float | None,
-        assignments: dict[str, str | float] | list[EventAssignment] | None = None,
+        assignments: dict[str, str | float]
+        | dict[Sbase, str | float]
+        | list[EventAssignment]
+        | None = None,
         trigger_persistent: bool | None = None,
         trigger_initialValue: bool | None = None,
         useValuesFromTriggerTime: bool = True,
@@ -2188,7 +2192,10 @@ class Event(Sbase):
 
     @staticmethod
     def _process_assignments(
-        assignments: dict[str, str | float] | list[EventAssignment] | None,
+        assignments: dict[str, str | float]
+        | dict[Sbase, str | float]
+        | list[EventAssignment]
+        | None,
     ) -> list[EventAssignment]:
         """Normalize the event assignments to a list.
 

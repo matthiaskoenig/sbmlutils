@@ -17,6 +17,31 @@ create_report(source, "minimal_model.html")
 
 The printed species are `S1` and `S2`. Open the HTML file to inspect the reaction and its kinetic law.
 
+## Edit a model by SId
+
+Read the same example as an editable factory model. Use `model.add` for new elements and select existing ones by their IDs. This adds a second reaction and changes the rate constant of the first.
+
+```python
+from pathlib import Path
+
+from sbmlutils.factory import Parameter, Reaction, ValidationOptions, create_model
+from sbmlutils.parser import sbml_to_model
+from sbmlutils.resources import EXAMPLES_DIR
+
+model = sbml_to_model(EXAMPLES_DIR / "minimal_model.xml")
+model.parameter.k1.value = 0.2
+model.add(Parameter("k2", 0.05), Reaction("J1", "S2 -> S1", formula="k2 * S2"))
+assert model["J1"] is model.reaction.J1
+create_model(
+    model,
+    Path("two_reactions.xml"),
+    validation_options=ValidationOptions(units_consistency=False),
+    raise_on_error=True,
+)
+```
+
+The minimal model omits units, so this example disables unit checks. For a model with units, see [unit declarations](units.md#defining-units). The [creation guide](creation.md#look-up-elements-by-sid) covers dynamic additions, duplicate IDs and completion.
+
 ## Run the tutorials
 
 From the repository root, install the example dependencies once. Run each module from the same directory. Scripts write their output into the working directory.
@@ -36,6 +61,7 @@ The minimal model script writes `minimal_model.xml`. The composition script rebu
 | Connect compartments through transport reactions | [Coupled cells](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/tutorial/minimal_model_comp.py) |
 | Generate a chain of reactions in a loop | [Linear chain](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/tutorial/linear_chain.py) |
 | Set initial values and assignment rules | [Assignments](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/assignment.py) |
+| Declare units once and reuse them | [Unit definitions](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/unit_definitions.py) |
 | Check kinetic law units | [Reaction with units](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/reaction_with_units.py) |
 | Apply metadata from a spreadsheet | [Annotation tutorial](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/tutorial/minimal_model_annotations.py) |
 

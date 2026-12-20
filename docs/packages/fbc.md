@@ -22,9 +22,9 @@ from sbmlutils.factory import (
     Parameter,
     Reaction,
     Species,
-    UnitDefinition,
     Units,
     create_model,
+    unit,
 )
 from sbmlutils.io import read_sbml
 
@@ -32,9 +32,9 @@ from sbmlutils.io import read_sbml
 class U(Units):
     """Units for the pathway fluxes and their bounds."""
 
-    hour = UnitDefinition("hour", "hour")
-    mmole = UnitDefinition("mmole", "mmole")
-    mmol_per_hour = UnitDefinition("mmol_per_hour", "mmole/hour")
+    hour = unit()
+    mmole = unit()
+    mmol_per_hour = unit("mmole/hour")
 
 
 def write_fbc(model: Model, filename: str) -> libsbml.SBMLDocument:
@@ -43,12 +43,6 @@ def write_fbc(model: Model, filename: str) -> libsbml.SBMLDocument:
     return read_sbml(result.sbml_path)
 
 
-convert = Reaction(
-    "convert",
-    equation="L_lactate -> D_lactate",
-    lowerFluxBound="zero",
-    upperFluxBound="conversion_cap",
-)
 model = Model(
     "lactate_pathway",
     packages=[Package.FBC_V2],
@@ -57,29 +51,35 @@ model = Model(
         time=U.hour, extent=U.mmole, substance=U.mmole, volume=U.litre
     ),
     strict=True,
-    compartments=[Compartment("cell", value=1.0, unit=U.litre)],
-    species=[
-        Species("L_lactate", compartment="cell", initialAmount=0.0),
-        Species("D_lactate", compartment="cell", initialAmount=0.0),
-    ],
-    parameters=[
-        Parameter("zero", value=0.0, unit=U.mmol_per_hour),
-        Parameter("uptake_limit", value=-10.0, unit=U.mmol_per_hour),
-        Parameter("conversion_cap", value=6.0, unit=U.mmol_per_hour),
-        Parameter("export_cap", value=10.0, unit=U.mmol_per_hour),
-    ],
-    reactions=[
-        ExchangeReaction(
-            "L_lactate", lowerFluxBound="uptake_limit", upperFluxBound="zero"
-        ),
-        convert,
-        ExchangeReaction(
-            "D_lactate",
-            reversible=False,
-            lowerFluxBound="zero",
-            upperFluxBound="export_cap",
-        ),
-    ],
+)
+cell = model.add(Compartment("cell", 1.0, U.litre))
+model.add(
+    Species("L_lactate", cell, initialAmount=0.0),
+    Species("D_lactate", cell, initialAmount=0.0),
+    Parameter("zero", 0.0, U.mmol_per_hour),
+    Parameter("uptake_limit", -10.0, U.mmol_per_hour),
+    Parameter("conversion_cap", 6.0, U.mmol_per_hour),
+    Parameter("export_cap", 10.0, U.mmol_per_hour),
+)
+bound = model.parameters
+model.add(
+    ExchangeReaction(
+        model.species.L_lactate,
+        lowerFluxBound=bound.uptake_limit,
+        upperFluxBound=bound.zero,
+    ),
+    Reaction(
+        "convert",
+        "L_lactate -> D_lactate",
+        lowerFluxBound=bound.zero,
+        upperFluxBound=bound.conversion_cap,
+    ),
+    ExchangeReaction(
+        model.species.D_lactate,
+        reversible=False,
+        lowerFluxBound=bound.zero,
+        upperFluxBound=bound.export_cap,
+    ),
 )
 doc = write_fbc(model, "lactate_bounds.xml")
 sbml_model = doc.getModel()
@@ -105,20 +105,21 @@ The production objective rewards D-lactate secretion and applies a smaller cost 
 ```python
 from sbmlutils.factory import Objective
 
-model.objectives = [
+reaction = model.reactions
+model.add(
     Objective(
         "production",
         objectiveType="maximize",
         active=True,
-        fluxObjectives={"EX_D_lactate": 1.0, "EX_L_lactate": 0.1},
+        fluxObjectives={reaction.EX_D_lactate: 1.0, reaction.EX_L_lactate: 0.1},
     ),
     Objective(
         "minimize_conversion",
         objectiveType="minimize",
         active=False,
-        fluxObjectives={"convert": 1.0},
+        fluxObjectives={reaction.convert: 1.0},
     ),
-]
+)
 doc = write_fbc(model, "lactate_objectives.xml")
 fbc = doc.getModel().getPlugin("fbc")
 assert fbc.getNumObjectives() == 2
@@ -146,7 +147,9 @@ model.gene_products = [
     GeneProduct("g_subunit_b", label="subunit B"),
     GeneProduct("g_alternative", label="alternative enzyme"),
 ]
-convert.geneProductAssociation = "(g_subunit_a AND g_subunit_b) OR g_alternative"
+model.reaction.convert.geneProductAssociation = (
+    "(g_subunit_a AND g_subunit_b) OR g_alternative"
+)
 doc = write_fbc(model, "lactate_genes.xml")
 sbml_model = doc.getModel()
 fbc = sbml_model.getPlugin("fbc")
@@ -236,7 +239,7 @@ Attach a key-value pair to record metadata about an element. Here the conversion
 from sbmlutils.factory import KeyValuePair
 
 scenario_uri = "https://example.org/model-metadata/scenario"
-convert.keyValuePairs = [
+model.reaction.convert.keyValuePairs = [
     KeyValuePair(
         key="scenario",
         value="bench-scale",

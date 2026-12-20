@@ -10,13 +10,13 @@ from sbmlutils.metadata import SBO
 class U(Units):
     """UnitDefinitions."""
 
-    s = UnitDefinition("s", "second")
-    m = UnitDefinition("m", "meter")
-    m2 = UnitDefinition("m2", "meter^2")
-    mM = UnitDefinition("mM", "mmole/liter")
-    mmole = UnitDefinition("mmole", "mmole")
-    mmole_per_s = UnitDefinition("mmole_per_s", "mmole/s")
-    liter = UnitDefinition("liter", "liter")
+    s = unit("second")
+    m = unit("meter")
+    m2 = unit("meter^2")
+    mM = unit("mmole/liter")
+    mmole = unit()
+    mmole_per_s = unit("mmole/s")
+    liter = unit()
 
 
 model = Model(

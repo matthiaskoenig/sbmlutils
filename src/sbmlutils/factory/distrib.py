@@ -17,6 +17,7 @@ from sbmlutils.factory._core import (
     Sbase,
     _package_plugin,
     _set_math,
+    _sid_ref,
 )
 from sbmlutils.factory.units import UnitDefinition, UnitType, _check_unit_type
 from sbmlutils.notes import Notes
@@ -268,7 +269,7 @@ class UncertParameter(_UncertChild):
         self,
         type: int | None,
         value: float | None = None,
-        var: str | None = None,
+        var: str | Sbase | None = None,
         unit: UnitType = None,
         definitionURL: str | None = None,
         math: str | None = None,
@@ -305,7 +306,7 @@ class UncertParameter(_UncertChild):
         # before `super().__init__`, which checks and reports what the
         # element states, through the `_states_a_value` of this class
         self.value: float | None = value
-        self.var: str | None = var
+        self.var: str | None = _sid_ref(var)
         super().__init__(
             type=type,
             unit=unit,
@@ -400,9 +401,9 @@ class UncertSpan(_UncertChild):
         self,
         type: int | None,
         valueLower: float | None = None,
-        varLower: str | None = None,
+        varLower: str | Sbase | None = None,
         valueUpper: float | None = None,
-        varUpper: str | None = None,
+        varUpper: str | Sbase | None = None,
         unit: UnitType = None,
         definitionURL: str | None = None,
         math: str | None = None,
@@ -442,9 +443,9 @@ class UncertSpan(_UncertChild):
         # before `super().__init__`, which checks and reports the bounds
         # through the `_check_states_a_value` of this class
         self.valueLower: float | None = valueLower
-        self.varLower: str | None = varLower
+        self.varLower: str | None = _sid_ref(varLower)
         self.valueUpper: float | None = valueUpper
-        self.varUpper: str | None = varUpper
+        self.varUpper: str | None = _sid_ref(varUpper)
         super().__init__(
             type=type,
             unit=unit,

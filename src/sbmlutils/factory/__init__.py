@@ -75,12 +75,14 @@ from sbmlutils.factory._core import (
     KeyValuePair as KeyValuePair,
     Value as Value,
 )
+from sbmlutils.factory._lookup import SIdList as SIdList
 from sbmlutils.factory.units import (
     UnitType as UnitType,
     ModelUnits as ModelUnits,
     Unit as Unit,
     UnitDefinition as UnitDefinition,
     Units as Units,
+    unit as unit,
     ValueWithUnit as ValueWithUnit,
     udef_to_string as udef_to_string,
 )
@@ -215,6 +217,7 @@ __all__ = [
     "ReactionGlyph",
     "ReplacedBy",
     "ReplacedElement",
+    "SIdList",
     "SbaseRef",
     "Species",
     "SpeciesGlyph",
@@ -232,6 +235,7 @@ __all__ = [
     "UserDefinedConstraintComponent",
     "ValidationOptions",
     "create_model",
+    "unit",
 ]
 
 # `_core` and `units` import `Uncertainty` for the type checker only, since

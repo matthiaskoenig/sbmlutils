@@ -1,9 +1,4 @@
-"""Example creating linear chain.
-
-This demonstrates core SBML functionality in combination with using patterns.
-`sbmlutils` allows to generate patterns of objects by combining loops in combination
-with string patterns. In this example we create a kinetic model of a linear chain.
-"""
+"""Generate a linear chain of reactions by adding one step at a time."""
 
 from pathlib import Path
 
@@ -20,31 +15,14 @@ model = Model(
     """
     + templates.terms_of_use,
     creators=templates.creators,
-    compartments=[
-        Compartment(sid="cell", value=1.0),
-    ],
-    species=[
-        Species(sid="S1", initialConcentration=10.0, compartment="cell"),
-    ],
 )
-for k in range(n_chain):
-    model.species.append(
-        Species(
-            sid=f"S{k + 2}",
-            initialConcentration=0.0,
-            compartment="cell",
-            name=f"Species {k + 2}",
-        ),
-    )
-    model.parameters.append(
-        Parameter(sid=f"k{k + 1}", value=0.1, name=f"rate constant {k + 1}"),
-    )
-    model.reactions.append(
-        Reaction(
-            sid=f"J{k + 1}",
-            equation=f"S{k + 1} -> S{k + 2}",
-            formula=f"k{k + 1} * S{k + 1}",
-        ),
+cell = model.add(Compartment("cell", 1.0))
+model.add(Species("S1", cell, initialConcentration=10.0))
+for k in range(1, n_chain + 1):
+    model.add(
+        Species(f"S{k + 1}", cell, initialConcentration=0.0, name=f"Species {k + 1}"),
+        Parameter(f"k{k}", 0.1, name=f"rate constant {k}"),
+        Reaction(f"J{k}", f"S{k} -> S{k + 1}", formula=f"k{k} * S{k}"),
     )
 
 if __name__ == "__main__":

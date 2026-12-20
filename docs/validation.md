@@ -99,6 +99,25 @@ The specification profile is tested against 4,358 Level 3 validator fixtures fro
 
 ### Hierarchical models
 
+Use `validate_sbml` on the top-level file to validate a comp hierarchy. To check changes made in memory, load the file with `read_sbml` and pass the resulting document to `validate_doc`. Both calls retain the base directory for relative references. For example, if `main.xml` includes `parts/child.xml` and the child refers to `leaf.xml`, place the leaf in `parts/`.
+
+```python
+from pathlib import Path
+
+from sbmlutils.io import read_sbml, validate_doc, validate_sbml
+from sbmlutils.validation import ValidationOptions
+
+path = Path("main.xml")
+result = validate_sbml(path)
+for error in result.errors:
+    print(error.getErrorId(), error.getMessage())
+
+doc = read_sbml(path)
+reference = validate_doc(doc, ValidationOptions.reference())
+```
+
+Both validators report broken submodel references in nested files. The reference validator uses libSBML's own file resolver. In libSBML 5.22, a source such as `leaf%20data.xml` can fail to resolve even when `leaf data.xml` exists. Use simple filenames such as `leaf_data.xml` for compatibility with both validators.
+
 Rust checks each internal model definition, follows submodel references and checks the flattened model. The specification profile checks supplied external documents and verifies any declared `comp:md5` against the original UTF-8 bytes. A checksum mismatch is an error. Strict dimensional findings in a dependency appear as warnings on the parent because replacements can supply units. Invalid unit references remain errors. When you give `validate_sbml` a file, it resolves local sources relative to each referring file. For untrusted files, pass `allow_external_models=False`. XML strings have no implicit base directory. A missing source or failed flattening makes the result invalid.
 
 The lower-level `validate_document` reads only the inputs you supply. Its `sources` argument maps source names to XML strings, open documents or trusted paths. Resolve each nested reference relative to its referring document and use the resulting name relative to the main document.

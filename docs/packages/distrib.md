@@ -21,9 +21,9 @@ from sbmlutils.factory import (
     UncertParameter,
     UncertSpan,
     Uncertainty,
-    UnitDefinition,
     Units,
     create_model,
+    unit,
 )
 from sbmlutils.io import read_sbml
 
@@ -31,8 +31,8 @@ from sbmlutils.io import read_sbml
 class U(Units):
     """Units for a concentration estimate and its variance."""
 
-    mM = UnitDefinition("mM", "mmole/litre")
-    mM_squared = UnitDefinition("mM_squared", "(mmole/litre)**2")
+    mM = unit("mmole/litre")
+    mM_squared = unit("(mmole/litre)**2")
 
 
 def write_distrib(model: Model) -> libsbml.SBMLDocument:
@@ -71,8 +71,8 @@ fit = Model(
     "concentration_fit",
     packages=[Package.DISTRIB_V1],
     units=U,
-    parameters=[Parameter("fitted_sd", value=0.3, unit=U.mM), estimate],
 )
+fit.add(Parameter("fitted_sd", 0.3, U.mM), estimate)
 doc = write_distrib(fit)
 sbml_model = doc.getModel()
 uncertainty = sbml_model.getParameter("estimate").getPlugin("distrib").getUncertainty(0)

@@ -9,31 +9,31 @@ from sbmlutils.factory import *
 class U(Units):
     """UnitDefinitions."""
 
-    kg = UnitDefinition("kg")
-    mg = UnitDefinition("mg")
-    m2 = UnitDefinition("m2", "m^2")
-    m3 = UnitDefinition("m3", "m^3")
-    min = UnitDefinition("min", "min")
-    per_min = UnitDefinition("per_min", "1/min")
-    per_mg = UnitDefinition("per_mg", "1/mg")
-    l_per_kg = UnitDefinition("l_per_kg", "l/kg")
-    dl_per_kg = UnitDefinition("dl_per_kg", "dl/kg")
-    mg_per_kg = UnitDefinition("mg_per_kg", "mg/kg")
-    mg_per_dl = UnitDefinition("mg_per_dl", "mg/dl")
-    mg_per_min = UnitDefinition("mg_per_min", "mg/min")
-    pmol_per_kg = UnitDefinition("pmol_per_kg", "pmol/kg")
-    pmol_per_l = UnitDefinition("pmol_per_l", "pmol/l")
-    pmol_per_lmin = UnitDefinition("pmol_per_lmin", "pmol/l/min")
-    pmol_per_kgmin = UnitDefinition("pmol_per_kgmin", "pmol/kg/min")
-    pmol_per_kgmin2 = UnitDefinition("pmol_per_kgmin2", "pmol/kg/min^2")
-    minkg_per_pmol = UnitDefinition("minkg_per_pmol", "min*kg/pmol")
-    mg_per_kgmin = UnitDefinition("mg_per_kgmin", "mg/kg/min")
-    mgl_per_kgminpmol = UnitDefinition("mgl_per_kgminpmol", "mg*l/kg/min/pmol")
-    mg_per_minpmol = UnitDefinition("mg_per_minpmol", "mg/min/pmol")
-    pmolmg_per_kgdl = UnitDefinition("pmolmg_per_kgdl", "pmol*mg/kg/dl")
-    pmolmg_per_kgmindl = UnitDefinition("pmolmg_per_kgmindl", "pmol*mg/kg/min/dl")
-    pmoldl_per_kgmg = UnitDefinition("pmoldl_per_kgmg", "pmol*dl/kg/mg")
-    pmoldl_per_kgminmg = UnitDefinition("pmoldl_per_kgminmg", "pmol*dl/kg/min/mg")
+    kg = unit()
+    mg = unit()
+    m2 = unit("m^2")
+    m3 = unit("m^3")
+    min = unit()
+    per_min = unit("1/min")
+    per_mg = unit("1/mg")
+    l_per_kg = unit("l/kg")
+    dl_per_kg = unit("dl/kg")
+    mg_per_kg = unit("mg/kg")
+    mg_per_dl = unit("mg/dl")
+    mg_per_min = unit("mg/min")
+    pmol_per_kg = unit("pmol/kg")
+    pmol_per_l = unit("pmol/l")
+    pmol_per_lmin = unit("pmol/l/min")
+    pmol_per_kgmin = unit("pmol/kg/min")
+    pmol_per_kgmin2 = unit("pmol/kg/min^2")
+    minkg_per_pmol = unit("min*kg/pmol")
+    mg_per_kgmin = unit("mg/kg/min")
+    mgl_per_kgminpmol = unit("mg*l/kg/min/pmol")
+    mg_per_minpmol = unit("mg/min/pmol")
+    pmolmg_per_kgdl = unit("pmol*mg/kg/dl")
+    pmolmg_per_kgmindl = unit("pmol*mg/kg/min/dl")
+    pmoldl_per_kgmg = unit("pmol*dl/kg/mg")
+    pmoldl_per_kgminmg = unit("pmol*dl/kg/min/mg")
 
 
 # -------------------------------------------------------------------------------------
@@ -88,7 +88,7 @@ _m = Model(
 # -------------------------------------------------------------------------------------
 # Parameters
 # -------------------------------------------------------------------------------------
-_m.parameters = [
+_m.add(
     # state variables (initial values)
     Parameter(
         "Gp", 178, U.mg_per_kg, constant=False, name="glucose mass in plasma [mg/kg]"
@@ -122,9 +122,9 @@ _m.parameters = [
         "Ipo", 3.6, U.pmol_per_kg, constant=False, name="insulin portal vein [pmol/kg]"
     ),
     Parameter("Y", 0, U.pmol_per_kgmin, constant=False, name="Y [pmol/kg/min]"),
-]
+)
 # rate rules d/dt
-_m.rate_rules = [
+_m.add(
     RateRule("Gp", "EGP +Ra -U_ii -E -k_1*Gp +k_2*Gt", U.mg_per_kgmin),
     RateRule("Gt", "-U_id + k_1*Gp -k_2*Gt", U.mg_per_kgmin),
     RateRule("Il", "-(m_1+m_3)*Il + m_2*Ip + S", U.pmol_per_kgmin),
@@ -165,94 +165,90 @@ _m.rate_rules = [
         "Y", "- alpha * (Y-beta*(G-G_b))", U.pmol_per_kgmin2
     ),  # [1/min] [pmol/kg/min]
     #  beta = (pmol_dl)/(kg*min*mg)     [mg/dl]
-]
+)
 
 
-_m.parameters.extend(
-    [
-        Parameter("BW", 78, U.kg, name="body weight [kg]"),
-        Parameter("D", 78000, U.mg, name="amount of ingested glucose [mg]"),
-        # Glucose Kinetics
-        Parameter(
-            "V_G", 1.88, U.dl_per_kg, name="V_G distribution volume glucose [dl/kg]"
-        ),
-        Parameter("k_1", 0.065, U.per_min, name="k_1 glucose kinetics"),
-        Parameter("k_2", 0.079, U.per_min, name="k_2 glucose kinetics [1/min]"),
-        Parameter("G_b", 95, U.mg_per_dl, name="basline plasma glucose [mg/dl]"),
-        # Insulin kinetics
-        Parameter("V_I", 0.05, U.l_per_kg, name="V_I distribution volume insulin"),
-        Parameter("m_1", 0.190, U.per_min),
-        Parameter("m_2", 0.484, U.per_min),
-        Parameter("m_4", 0.194, U.per_min),
-        Parameter("m_5", 0.0304, U.minkg_per_pmol),
-        Parameter("m_6", 0.6471, U.dimensionless),
-        # Parameter("HE_b", 0.60, U.dimensionless),
-        Parameter("I_b", 25, U.pmol_per_l),
-        Parameter("S_b", 1.8, U.pmol_per_kgmin),
-        # Rate of appearance
-        Parameter("k_max", 0.0558, U.per_min),
-        Parameter("k_min", 0.0080, U.per_min),
-        Parameter("k_abs", 0.057, U.per_min, name="rate of intestinal absorption"),
-        Parameter("k_gri", 0.0558, U.per_min, name="rate of stomach grinding"),
-        Parameter(
-            "f",
-            0.90,
-            U.dimensionless,
-            name="fraction of intestinal absorption which appears in plasma",
-        ),
-        # Parameter('a', 0.00013, U.per_mg),
-        Parameter("b", 0.82, U.dimensionless),
-        # Parameter('c', 0.00236, U.per_mg, constant=True),
-        Parameter("d", 0.010, U.dimensionless),
-        # Endogenous production
-        Parameter(
-            "k_p1",
-            2.70,
-            U.mg_per_kgmin,
-            name="extrapolated EGP at zero glucose and insulin [mg/kg/min]",
-        ),
-        Parameter("k_p2", 0.0021, U.per_min, name="liver glucose effectiveness"),
-        Parameter(
-            "k_p3",
-            0.009,
-            U.mgl_per_kgminpmol,
-            name="parameter governing amplitude of insulin action on the liver [(mg*l)/(kg*min*pmol)]",
-        ),
-        Parameter(
-            "k_p4",
-            0.0618,
-            U.mg_per_minpmol,
-            name="parameter governing amplitude of portal insulin action on the liver",
-        ),
-        Parameter(
-            "k_i",
-            0.0079,
-            U.per_min,
-            name="rate parameter accounting for delay between insulin signal and insulin action [1/min]",
-        ),
-        Parameter(
-            "F_cns",
-            1,
-            U.mg_per_kgmin,
-            name="U_ii; glucose uptake by the brain and erythrocytes [mg/min/kg]",
-        ),  # F_cns
-        Parameter("V_m0", 2.50, U.mg_per_kgmin),
-        Parameter("V_mX", 0.047, U.mgl_per_kgminpmol),
-        Parameter("K_m0", 225.59, U.mg_per_kg),
-        Parameter("V_f0", 2.5, U.mg_per_kgmin),
-        Parameter("V_fX", 0.047, U.mgl_per_kgminpmol),
-        Parameter("K_f0", 225.59, U.mg_per_kg),
-        Parameter("p_2U", 0.0331, U.per_min),
-        Parameter("part", 0.20, U.dimensionless),
-        # Secretion
-        Parameter("K", 2.30, U.pmoldl_per_kgmg),
-        Parameter("alpha", 0.050, U.per_min),
-        Parameter("beta", 0.11, U.pmoldl_per_kgminmg),
-        Parameter("gamma", 0.5, U.per_min),
-        # renal excretion
-        # Parameter("k_e1", 0.0005, U.per_min),
-        # Parameter("k_e2", 339, U.mg_per_kg),
-    ]
+_m.add(
+    Parameter("BW", 78, U.kg, name="body weight [kg]"),
+    Parameter("D", 78000, U.mg, name="amount of ingested glucose [mg]"),
+    # Glucose Kinetics
+    Parameter("V_G", 1.88, U.dl_per_kg, name="V_G distribution volume glucose [dl/kg]"),
+    Parameter("k_1", 0.065, U.per_min, name="k_1 glucose kinetics"),
+    Parameter("k_2", 0.079, U.per_min, name="k_2 glucose kinetics [1/min]"),
+    Parameter("G_b", 95, U.mg_per_dl, name="basline plasma glucose [mg/dl]"),
+    # Insulin kinetics
+    Parameter("V_I", 0.05, U.l_per_kg, name="V_I distribution volume insulin"),
+    Parameter("m_1", 0.190, U.per_min),
+    Parameter("m_2", 0.484, U.per_min),
+    Parameter("m_4", 0.194, U.per_min),
+    Parameter("m_5", 0.0304, U.minkg_per_pmol),
+    Parameter("m_6", 0.6471, U.dimensionless),
+    # Parameter("HE_b", 0.60, U.dimensionless),
+    Parameter("I_b", 25, U.pmol_per_l),
+    Parameter("S_b", 1.8, U.pmol_per_kgmin),
+    # Rate of appearance
+    Parameter("k_max", 0.0558, U.per_min),
+    Parameter("k_min", 0.0080, U.per_min),
+    Parameter("k_abs", 0.057, U.per_min, name="rate of intestinal absorption"),
+    Parameter("k_gri", 0.0558, U.per_min, name="rate of stomach grinding"),
+    Parameter(
+        "f",
+        0.90,
+        U.dimensionless,
+        name="fraction of intestinal absorption which appears in plasma",
+    ),
+    # Parameter('a', 0.00013, U.per_mg),
+    Parameter("b", 0.82, U.dimensionless),
+    # Parameter('c', 0.00236, U.per_mg, constant=True),
+    Parameter("d", 0.010, U.dimensionless),
+    # Endogenous production
+    Parameter(
+        "k_p1",
+        2.70,
+        U.mg_per_kgmin,
+        name="extrapolated EGP at zero glucose and insulin [mg/kg/min]",
+    ),
+    Parameter("k_p2", 0.0021, U.per_min, name="liver glucose effectiveness"),
+    Parameter(
+        "k_p3",
+        0.009,
+        U.mgl_per_kgminpmol,
+        name="parameter governing amplitude of insulin action on the liver [(mg*l)/(kg*min*pmol)]",
+    ),
+    Parameter(
+        "k_p4",
+        0.0618,
+        U.mg_per_minpmol,
+        name="parameter governing amplitude of portal insulin action on the liver",
+    ),
+    Parameter(
+        "k_i",
+        0.0079,
+        U.per_min,
+        name="rate parameter accounting for delay between insulin signal and insulin action [1/min]",
+    ),
+    Parameter(
+        "F_cns",
+        1,
+        U.mg_per_kgmin,
+        name="U_ii; glucose uptake by the brain and erythrocytes [mg/min/kg]",
+    ),  # F_cns
+    Parameter("V_m0", 2.50, U.mg_per_kgmin),
+    Parameter("V_mX", 0.047, U.mgl_per_kgminpmol),
+    Parameter("K_m0", 225.59, U.mg_per_kg),
+    Parameter("V_f0", 2.5, U.mg_per_kgmin),
+    Parameter("V_fX", 0.047, U.mgl_per_kgminpmol),
+    Parameter("K_f0", 225.59, U.mg_per_kg),
+    Parameter("p_2U", 0.0331, U.per_min),
+    Parameter("part", 0.20, U.dimensionless),
+    # Secretion
+    Parameter("K", 2.30, U.pmoldl_per_kgmg),
+    Parameter("alpha", 0.050, U.per_min),
+    Parameter("beta", 0.11, U.pmoldl_per_kgminmg),
+    Parameter("gamma", 0.5, U.per_min),
+    # renal excretion
+    # Parameter("k_e1", 0.0005, U.per_min),
+    # Parameter("k_e2", 339, U.mg_per_kg),
 )
 
 # -------------------------------------------------------------------------------------
@@ -261,7 +257,7 @@ _m.parameters.extend(
 
 
 # assignment rules
-_m.rules = [
+_m.add(
     AssignmentRule(
         "aa", "5 dimensionless / 2 dimensionless /(1 dimensionless - b)/D", U.per_mg
     ),
@@ -322,7 +318,7 @@ _m.rules = [
         U.pmol_per_kgmin,
         name="[pmol/kg/min]",
     ),
-]
+)
 
 dallaman_model = _m
 

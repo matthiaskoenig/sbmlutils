@@ -2,6 +2,40 @@
 
 Use `read_sbml` and `write_sbml` to work directly with a libSBML document. To edit the model as a Python definition, use [`sbml_to_model` and `create_model`](#reading-a-model-definition-back). Before overwriting a source file, [check what the parser can preserve](#checking-round-trip-preservation).
 
+## Convert legacy models to Level 3
+
+**Use SBML Level 3 as your working format.** Convert each Level 1 or Level 2 input before editing, merging or exporting models. Keep the original files unchanged. If a model is already Level 3, you can work with it directly.
+
+`read_sbml` preserves the input level. Check `doc.getLevel()` and `doc.getVersion()` separately. For example, Level 2 Version 3 still needs conversion. The example below targets Level 3 Version 2 (L3V2). Use `(3, 1)` if a downstream tool requires L3V1.
+
+```python
+from pathlib import Path
+
+from sbmlutils.io import read_sbml, write_sbml
+from sbmlutils.validation import ValidationOptions
+
+source = Path("legacy.xml")
+doc = read_sbml(source)
+if doc.getModel() is None:
+    raise ValueError(f"No model in {source}")
+
+if doc.getLevel() < 3:
+    if not doc.setLevelAndVersion(3, 2, strict=True):
+        raise ValueError(doc.getErrorLog().toString())
+
+    xml = write_sbml(
+        doc,
+        validation_options=ValidationOptions(backend="libsbml"),
+        raise_on_error=True,
+    )
+    with source.with_suffix(".l3.xml").open("x", encoding="utf-8") as output:
+        output.write(xml)
+```
+
+libSBML converts the document in memory. The example [validates](validation.md) the serialized XML before creating `legacy.l3.xml` and refuses to overwrite an existing file. If conversion or validation fails, review the diagnostics and correct the model in a separate copy. For example, missing unit declarations can prevent validation even when conversion succeeds.
+
+Before using the converted model, compare its initial values, units and reaction rates with the original. If you have reference simulation results, run the same experiment on the Level 3 copy and compare the trajectories. When writing a factory model, [choose the same target version](#choosing-the-target-version) to preserve version-specific attributes.
+
 ## Reading
 
 ```python
@@ -68,9 +102,11 @@ The writer creates missing parent directories. If it cannot write the file, it r
 
 ```python
 from sbmlutils.parser import sbml_to_model
+from sbmlutils.resources import EXAMPLES_DIR
 
-model = sbml_to_model("model.xml")
-print(model.species[0].sid)
+model = sbml_to_model(EXAMPLES_DIR / "annotation.xml")
+print(model.species.e__gal.sid)
+assert model["e__gal"] is model.species.e__gal
 ```
 
 ## Rust backend
@@ -81,16 +117,17 @@ The [native API](api/native.md) accepts paths, XML strings and open Rust documen
 
 ## Round tripping
 
-This example changes the first parameter and writes a new file. It explicitly requests SBML Level 3 Version 2 (L3V2) to keep attributes introduced in that version.
+This example selects the `x_cell` parameter by SId and writes a new file. It explicitly requests SBML Level 3 Version 2 (L3V2) to keep attributes introduced in that version.
 
 ```python
 from pathlib import Path
 
 from sbmlutils.factory import create_model
 from sbmlutils.parser import sbml_to_model
+from sbmlutils.resources import EXAMPLES_DIR
 
-model = sbml_to_model(Path("model.xml"))
-model.parameters[0].value = 2.0
+model = sbml_to_model(EXAMPLES_DIR / "annotation.xml")
+model.parameter.x_cell.value = 2.0
 create_model(
     model=model, filepath=Path("model_changed.xml"), sbml_level=3, sbml_version=2
 )

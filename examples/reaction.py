@@ -20,10 +20,8 @@ model = Model(
     """
     + templates.terms_of_use,
     creators=templates.creators,
-    compartments=[
+    objects=[
         Compartment(sid="c", name="cytosol", value=np.nan),
-    ],
-    species=[
         Species(
             sid="x",
             compartment="c",
@@ -37,8 +35,6 @@ model = Model(
             sboTerm=SBO.SIMPLE_CHEMICAL,
             initialConcentration=0.0,
         ),
-    ],
-    rules=[
         AssignmentRule(
             "f1",
             "1.0 * time",
@@ -53,8 +49,6 @@ model = Model(
             Time dependent variable stoichiometry.
             """,
         ),
-    ],
-    assignments=[
         InitialAssignment(
             "v4_x",
             2.5,
@@ -69,8 +63,6 @@ model = Model(
             InitialAssignment for product stoichiometry in v4.
             """,
         ),
-    ],
-    reactions=[
         Reaction(
             sid="v1",
             equation="x -> y",

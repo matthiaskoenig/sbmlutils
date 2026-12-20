@@ -9,20 +9,20 @@ The factory supports FBC versions 2 and 3 ([Olivier *et al.* 2026](references.md
 Bounds are parameters, referenced by their id on the reaction:
 
 ```python
-from sbmlutils.factory import Model, Package, Parameter, Reaction, Units, UnitDefinition
+from sbmlutils.factory import Model, Package, Parameter, Reaction, Units, unit
 
 
 class U(Units):
     """Units of the model."""
 
-    hr = UnitDefinition("hr")
-    mmole = UnitDefinition("mmole")
-    mmole_per_hr = UnitDefinition("mmole_per_hr", "mmole/hr")
+    hr = unit()
+    mmole = unit()
+    mmole_per_hr = unit("mmole/hr")
 
 
 model = Model(sid="fbc_example", packages=[Package.FBC_V3], units=U)
 
-model.parameters = [
+model.add(
     Parameter("zero", 0.0, U.mmole_per_hr, constant=True, sboTerm="SBO:0000612"),
     Parameter(
         "ub_inf", float("inf"), U.mmole_per_hr, constant=True, sboTerm="SBO:0000612"
@@ -30,16 +30,16 @@ model.parameters = [
     Parameter(
         "lb_inf", -float("inf"), U.mmole_per_hr, constant=True, sboTerm="SBO:0000612"
     ),
-]
+)
 
-model.reactions = [
+model.add(
     Reaction(
         sid="v1",
         equation="9.46 Glcxt + 12.92 O2 => X []",
-        lowerFluxBound="zero",
-        upperFluxBound="ub_inf",
+        lowerFluxBound=model.parameter.zero,
+        upperFluxBound=model.parameter.ub_inf,
     ),
-]
+)
 ```
 
 ## Strict models

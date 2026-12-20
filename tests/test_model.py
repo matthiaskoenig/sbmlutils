@@ -11,14 +11,17 @@ def test_model_existing_attribute() -> None:
     m = Model("tests")
     reactions: list[Reaction] = [Reaction("r1", equation="A -> B")]
     m.reactions = reactions
-    assert m.reactions is reactions
+    assert m.reactions["r1"] is reactions[0]
+    assert m.reactions == reactions
 
 
 def test_model_new_attribute() -> None:
     """Test setting new attribute."""
     m = Model("tests")
-    with pytest.raises(AttributeError) as _:
+    with pytest.raises(AttributeError, match="reactions"):
         m.reaction = []
+    with pytest.raises(AttributeError, match="frozen"):
+        m.unknown = []
 
 
 def test_model_is_deepcopyable() -> None:

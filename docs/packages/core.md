@@ -18,9 +18,9 @@ from sbmlutils.factory import (
     Parameter,
     Reaction,
     Species,
-    UnitDefinition,
     Units,
     create_model,
+    unit,
 )
 from sbmlutils.io import read_sbml
 
@@ -28,9 +28,9 @@ from sbmlutils.io import read_sbml
 class U(Units):
     """Units used in the conversion model."""
 
-    per_second = UnitDefinition("per_second", "1/second")
-    mole_per_second = UnitDefinition("mole_per_second", "mole/second")
-    per_mole_second = UnitDefinition("per_mole_second", "1/(mole*second)")
+    per_second = unit("1/second")
+    mole_per_second = unit("mole/second")
+    per_mole_second = unit("1/(mole*second)")
 
 
 model = Model(
@@ -39,13 +39,13 @@ model = Model(
     model_units=ModelUnits(
         time=U.second, extent=U.mole, substance=U.mole, volume=U.litre
     ),
-    compartments=[Compartment("cell", value=1.0, unit=U.litre)],
-    species=[
-        Species("A", compartment="cell", initialAmount=1.0, hasOnlySubstanceUnits=True),
-        Species("B", compartment="cell", initialAmount=0.0, hasOnlySubstanceUnits=True),
-    ],
-    parameters=[Parameter("k", value=0.1, unit=U.per_second)],
-    reactions=[Reaction("conversion_rate", equation="A -> B", formula="k * A")],
+)
+cell = model.add(Compartment("cell", 1.0, U.litre))
+model.add(
+    Species("A", cell, initialAmount=1.0, hasOnlySubstanceUnits=True),
+    Species("B", cell, initialAmount=0.0, hasOnlySubstanceUnits=True),
+    Parameter("k", 0.1, U.per_second),
+    Reaction("conversion_rate", "A -> B", formula="k * A"),
 )
 result = create_model(model, Path("conversion.xml"), raise_on_error=True)
 
@@ -66,10 +66,10 @@ from copy import deepcopy
 
 dimer = deepcopy(model)
 dimer.sid = "reversible_dimerization"
-dimer.species.append(
+dimer.add(
     Species(
         "E",
-        compartment="cell",
+        compartment=dimer.compartment.cell,
         initialAmount=0.05,
         hasOnlySubstanceUnits=True,
         boundaryCondition=True,
@@ -136,11 +136,11 @@ from sbmlutils.factory import InitialAssignment
 
 initialized = deepcopy(model)
 initialized.sid = "computed_initial_amount"
-initialized.parameters += [
+initialized.add(
     Parameter("starting_pool", value=1.0, unit=U.mole),
     Parameter("fraction", value=0.25, unit=U.dimensionless),
-]
-initialized.assignments = [InitialAssignment("B", "fraction * starting_pool")]
+    InitialAssignment(initialized.species.B, "fraction * starting_pool"),
+)
 result = create_model(initialized, Path("initial_assignment.xml"), raise_on_error=True)
 doc = read_sbml(result.sbml_path)
 assignment = doc.getModel().getInitialAssignmentBySymbol("B")
@@ -159,13 +159,15 @@ from sbmlutils.factory import AssignmentRule, RateRule
 
 ruled = deepcopy(model)
 ruled.sid = "rules"
-ruled.parameters += [
+ruled.add(
     Parameter("total", value=None, unit=U.mole, constant=False),
     Parameter("accumulator", value=0.0, unit=U.mole, constant=False),
     Parameter("input_rate", value=0.02, unit=U.mole_per_second),
-]
-ruled.rules = [AssignmentRule("total", "A + B")]
-ruled.rate_rules = [RateRule("accumulator", "input_rate")]
+)
+ruled.add(
+    AssignmentRule(ruled.parameter.total, "A + B"),
+    RateRule(ruled.parameter.accumulator, "input_rate"),
+)
 result = create_model(ruled, Path("rules.xml"), raise_on_error=True)
 doc = read_sbml(result.sbml_path)
 sbml_model = doc.getModel()

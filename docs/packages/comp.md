@@ -30,9 +30,9 @@ from sbmlutils.factory import (
     SbaseRef,
     Species,
     Submodel,
-    UnitDefinition,
     Units,
     create_model,
+    unit,
 )
 from sbmlutils.io import read_sbml
 from sbmlutils.validation import validate_doc
@@ -41,7 +41,7 @@ from sbmlutils.validation import validate_doc
 class U(Units):
     """Units used by the reusable module and its parent."""
 
-    per_second = UnitDefinition("per_second", "1/second")
+    per_second = unit("1/second")
 
 
 model_units = ModelUnits(time=U.second, extent=U.mole, substance=U.mole, volume=U.litre)
@@ -49,19 +49,17 @@ degradation = ModelDefinition(
     sid="degradation",
     units=U,
     model_units=model_units,
-    compartments=[Compartment("cell", value=1.0, unit=U.litre)],
-    species=[
-        Species("S", compartment="cell", initialAmount=1.0, hasOnlySubstanceUnits=True)
-    ],
-    parameters=[
-        Parameter("k", value=0.1, unit=U.per_second, port=True),
-        Parameter("background_k", value=0.02, unit=U.per_second),
-    ],
-    reactions=[
-        Reaction("decay", equation="S ->", formula="k * S"),
-        Reaction("background_decay", equation="S ->", formula="background_k * S"),
-    ],
-    ports=[Port("substrate_amount", idRef="S")],
+)
+cell = degradation.add(Compartment("cell", 1.0, U.litre))
+substrate = degradation.add(
+    Species("S", cell, initialAmount=1.0, hasOnlySubstanceUnits=True)
+)
+degradation.add(
+    Parameter("k", 0.1, U.per_second, port=True),
+    Parameter("background_k", 0.02, U.per_second),
+    Reaction("decay", "S ->", formula="k * S"),
+    Reaction("background_decay", "S ->", formula="background_k * S"),
+    Port("substrate_amount", idRef=substrate),
 )
 ```
 
@@ -69,7 +67,7 @@ degradation = ModelDefinition(
 
 ## Instantiate the module twice and flatten
 
-`modelRef="degradation"` selects the shared definition. The instance IDs `sample` and `control` distinguish the two copies. The helpers below write and reload the hierarchical and flattened files, then validate the reloaded documents. Flattening resolves the submodels and produces one model. libSBML prefixes elements from an instance with its ID and `__`, so each copy of `S` has a distinct ID. `leave_ports=False` removes the port interface from the flat output.
+`modelRef=degradation` selects the shared definition. The instance IDs `sample` and `control` distinguish the two copies. The helpers below write and reload the hierarchical and flattened files, then validate the reloaded documents. Flattening resolves the submodels and produces one model. libSBML prefixes elements from an instance with its ID and `__`, so each copy of `S` has a distinct ID. `leave_ports=False` removes the port interface from the flat output.
 
 ```python
 def experiment(sid: str) -> Model:
@@ -79,10 +77,10 @@ def experiment(sid: str) -> Model:
         packages=[Package.COMP_V1],
         units=U,
         model_units=model_units,
-        model_definitions=[degradation],
-        submodels=[
-            Submodel("sample", modelRef="degradation"),
-            Submodel("control", modelRef="degradation"),
+        objects=[
+            degradation,
+            Submodel("sample", modelRef=degradation),
+            Submodel("control", modelRef=degradation),
         ],
     )
 
@@ -245,7 +243,7 @@ wrapper = ModelDefinition(
     sid="wrapper",
     units=U,
     model_units=model_units,
-    submodels=[Submodel("inner", modelRef="degradation")],
+    submodels=[Submodel("inner", modelRef=degradation)],
 )
 model = Model(
     sid="nested_experiment",

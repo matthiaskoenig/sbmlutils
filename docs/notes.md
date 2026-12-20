@@ -56,3 +56,17 @@ from examples import templates
 
 model = Model(sid="example", notes="# Example model\n" + templates.terms_of_use)
 ```
+
+## Combining notes
+
+`Model.merge_definitions` combines the notes of all models in input order. To add Markdown to an imported model without merging other fields, use `merge_notes` directly.
+
+```python
+from sbmlutils.notes import merge_notes
+
+model.notes = merge_notes(
+    model.notes, "## Revision\n\nUpdated the **glucose** uptake rate."
+)
+```
+
+Each Markdown fragment is rendered separately. Existing XHTML stays markup, including literal asterisks in formulas. The result has one body and keeps the head of the first complete XHTML document, if present. Blank strings and `None` are skipped. If all inputs are empty, the result is `None`.

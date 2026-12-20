@@ -10,9 +10,9 @@ from sbmlutils.metadata import BQB, SBO
 class U(Units):
     """UnitsDefinitions."""
 
-    m2 = UnitDefinition("m2", "meter^2")
-    m3 = UnitDefinition("m3", "meter^3")
-    mole_per_s = UnitDefinition("mole_per_s", "mole/s")
+    m2 = unit("meter^2")
+    m3 = unit("meter^3")
+    mole_per_s = unit("mole/s")
 
 
 model = Model(
@@ -35,7 +35,7 @@ model = Model(
         area=U.m2,
         volume=U.m3,
     ),
-    compartments=[
+    objects=[
         Compartment(
             sid="cyto",
             value="1.0 m3",
@@ -47,9 +47,7 @@ model = Model(
                 (BQB.IS, "go/GO:0005829"),  # cytosol
                 (BQB.IS, "https://en.wikipedia.org/wiki/Cytosol"),  # cytosol
             ],
-        )
-    ],
-    species=[
+        ),
         Species(
             sid="glc",
             compartment="cyto",
@@ -110,11 +108,7 @@ model = Model(
             chemicalFormula="H",
             annotations=[(BQB.IS, "vmhmetabolite/h")],
         ),
-    ],
-    parameters=[
         Parameter(sid="HEX1_v", value=1.0, unit=U.mole_per_s),
-    ],
-    reactions=[
         Reaction(
             sid="HEX1",
             name="Hexokinase (D-Glucose:ATP)",
@@ -129,36 +123,27 @@ model = Model(
                     "vmhreaction/HEX1",
                 )
             ],
-        )
+        ),
     ],
 )
 
-# write custom annotations:
-if model.species:
-    for s in model.species:
-        if s.sid == "glc":
-            for item in [
-                "bigg.metabolite/glc__D",
-                "kegg.compound/C00031",
-                "hmdb/HMDB0000122",
-                "chebi/CHEBI:0004167",
-            ]:
-                if s.annotations is None:
-                    s.annotations = []
-                s.annotations.append((BQB.IS, item))
-
-if model.reactions:
-    for r in model.reactions:
-        if r.sid == "HEX1":
-            for item in [
-                "ec-code/2.7.1.1",
-                "ec-code/2.7.1.2",
-                "kegg.reaction/R00299",
-                "rhea/17828",
-            ]:
-                if r.annotations is None:
-                    r.annotations = []
-                r.annotations.append((BQB.IS, item))
+# Add custom annotations to two existing elements.
+model.species.glc.annotations.extend(
+    [
+        (BQB.IS, "bigg.metabolite/glc__D"),
+        (BQB.IS, "kegg.compound/C00031"),
+        (BQB.IS, "hmdb/HMDB0000122"),
+        (BQB.IS, "chebi/CHEBI:0004167"),
+    ]
+)
+model.reaction.HEX1.annotations.extend(
+    [
+        (BQB.IS, "ec-code/2.7.1.1"),
+        (BQB.IS, "ec-code/2.7.1.2"),
+        (BQB.IS, "kegg.reaction/R00299"),
+        (BQB.IS, "rhea/17828"),
+    ]
+)
 
 
 if __name__ == "__main__":

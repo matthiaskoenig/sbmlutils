@@ -7,7 +7,9 @@ import libsbml
 from sbmlutils.factory._core import (
     OptionalAnnotationsType,
     Sbase,
+    _sid_ref,
 )
+from sbmlutils.factory.core_elements import Compartment, Reaction, Species
 
 __all__ = [
     "LAYOUT_ROLE_ACTIVATOR",
@@ -48,7 +50,7 @@ class SpeciesGlyph(Sbase):
     def __init__(
         self,
         sid: str,
-        species: str,
+        species: str | Species,
         x: float,
         y: float,
         z: float = 0,
@@ -72,7 +74,7 @@ class SpeciesGlyph(Sbase):
             annotations=annotations,
             notes=notes,
         )
-        self.species = species
+        self.species = _sid_ref(species)
         self.x = x
         self.y = y
         self.z = z
@@ -122,7 +124,7 @@ class CompartmentGlyph(Sbase):
     def __init__(
         self,
         sid: str,
-        compartment: str,
+        compartment: str | Compartment,
         x: float,
         y: float,
         z: float = 0,
@@ -146,7 +148,7 @@ class CompartmentGlyph(Sbase):
             annotations=annotations,
             notes=notes,
         )
-        self.compartment = compartment
+        self.compartment = _sid_ref(compartment)
         self.x = x
         self.y = y
         self.z = z
@@ -198,7 +200,7 @@ class ReactionGlyph(Sbase):
     def __init__(
         self,
         sid: str,
-        reaction: str,
+        reaction: str | Reaction,
         x: float,
         y: float,
         z: float = 0,
@@ -223,7 +225,7 @@ class ReactionGlyph(Sbase):
             annotations=annotations,
             notes=notes,
         )
-        self.reaction: str = reaction
+        self.reaction: str = _sid_ref(reaction)
         self.x: float = x
         self.y: float = y
         self.z: float = z

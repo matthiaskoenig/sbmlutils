@@ -76,6 +76,7 @@ STAR_NAMES: frozenset[str] = frozenset(
         "ReactionGlyph",
         "ReplacedBy",
         "ReplacedElement",
+        "SIdList",
         "SbaseRef",
         "Species",
         "SpeciesGlyph",
@@ -92,6 +93,7 @@ STAR_NAMES: frozenset[str] = frozenset(
         "UserDefinedConstraintComponent",
         "ValidationOptions",
         "create_model",
+        "unit",
     }
 )
 

@@ -8,7 +8,8 @@ import pytest
 
 from sbmlutils.factory import Document, Model, Parameter
 from sbmlutils.factory._core import _xhtml_body_content
-from sbmlutils.notes import Notes, NotesFormat, detect_format
+from sbmlutils.notes import Notes, NotesFormat, detect_format, merge_notes
+from sbmlutils.parser import sbml_to_model
 
 
 @pytest.mark.parametrize(
@@ -275,3 +276,38 @@ def test_document_notes_merges_html_root() -> None:
     sbml_doc = doc.create_sbml()
     assert sbml_doc.getNumErrors() == 0
     assert sbml_doc.getNotesString().count("<body") == 1
+
+
+@pytest.mark.parametrize("import_first", [False, True])
+def test_merge_imported_model_notes(import_first: bool) -> None:
+    """Preserve imported XHTML and Markdown through a model merge and reload."""
+    original = Document(Model("original", notes=HTML_NOTES)).create_sbml()
+    imported = sbml_to_model(libsbml.writeSBMLToString(original))
+    authored = Model("authored", notes="# New **text**")
+    models = [imported, authored] if import_first else [authored, imported]
+    merged = Model.merge_definitions([models[0], Model("empty"), models[1]])
+    xml = libsbml.writeSBMLToString(Document(merged).create_sbml())
+    reloaded = libsbml.readSBMLFromString(xml)
+    assert reloaded.getNumErrors() == 0
+    notes = reloaded.getModel().getNotesString()
+    assert notes.count("<body") == notes.count("<html") == 1
+    assert "<title>t</title>" in notes
+    assert (notes.index("2*3*4") < notes.index("<strong>text</strong>")) == import_first
+    assert imported.notes
+    assert "New" not in imported.notes
+
+
+def test_merge_notes() -> None:
+    """Combine explicit notes, Markdown and SBML notes without nested wrappers."""
+    assert merge_notes(None, " ") is None
+    first = Notes("<p>2*3*4</p>", format=NotesFormat.HTML)
+    assert merge_notes(None, first) == str(first)
+    notes = merge_notes(first, "**middle**", "<notes><p>last</p></notes>")
+    assert notes
+    assert notes.count("<body") == 1
+    assert "<notes" not in notes
+    assert (
+        notes.index("2*3*4")
+        < notes.index("<strong>middle</strong>")
+        < notes.index("last")
+    )

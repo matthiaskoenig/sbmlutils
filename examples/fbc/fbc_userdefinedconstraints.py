@@ -11,11 +11,11 @@ from sbmlutils.validation import ValidationOptions
 class U(Units):
     """UnitsDefinition."""
 
-    mmole = UnitDefinition("mmole")
-    m2 = UnitDefinition("m2", "meter^2")
-    hr = UnitDefinition("hr")
-    mmole_per_l = UnitDefinition("mmole_per_l", "mmole/liter")
-    mmole_per_hr = UnitDefinition("mmole_per_hr", "mmole/hr")
+    mmole = unit()
+    m2 = unit("meter^2")
+    hr = unit()
+    mmole_per_l = unit("mmole/liter")
+    mmole_per_hr = unit("mmole/hr")
 
 
 model = Model(
@@ -28,13 +28,9 @@ model = Model(
     variables, i.e., `uc1 <= 1.0 * RGLX - 1.0 * RXLG <= uc1`. The bounds and the
     coefficients of the combination are parameters of the model.
     """,
-    compartments=[
+    objects=[
         Compartment("cell", value=1.0),
-    ],
-    species=[
         Species("S1", initialAmount=NaN, compartment="cell"),
-    ],
-    parameters=[
         # bounds of the constraints
         Parameter(sid="uc1", value=5),
         Parameter(sid="uc2lb", value=2),
@@ -45,13 +41,9 @@ model = Model(
         Parameter(sid="coef_plus_one", value=1.0),
         Parameter(sid="coef_minus_one", value=-1.0),
         Parameter(sid="coef_two", value=2.0),
-    ],
-    reactions=[
         Reaction("RGLX", equation="S1 -> "),
         Reaction("RXLG", equation="-> S1"),
         Reaction("RGDP", equation="S1 -> "),
-    ],
-    user_defined_constraints=[
         UserDefinedConstraint(
             lowerBound="uc1",
             upperBound="uc1",

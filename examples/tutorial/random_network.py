@@ -11,27 +11,17 @@ n_species = 100
 n_links = 10
 
 # -------------------------------------------------------------------------------------
-model = Model(
-    "random_network",
-    compartments=[
-        Compartment(sid="cell", value=1.0),
-    ],
-    species=[
-        Species(sid=f"S{k}", initialConcentration=10.0, compartment="cell")
-        for k in range(n_species)
-    ],
-    parameters=[
-        Parameter(sid="k", value=0.1),
-    ],
-    reactions=[],
-)
+model = Model("random_network")
+cell = model.add(Compartment("cell", 1.0))
+for k in range(n_species):
+    model.add(Species(f"S{k}", cell, initialConcentration=10.0))
+model.add(Parameter("k", 0.1))
 
-model.reactions = []
 for k in range(n_links):
     k_source = random.randint(0, n_species - 1)
     k_target = random.randint(0, n_species - 1)
 
-    model.reactions.append(
+    model.add(
         Reaction(
             sid=f"J{k + 1}",
             equation=f"S{k_source} -> S{k_target}",

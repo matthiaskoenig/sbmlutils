@@ -12,8 +12,8 @@ from sbmlutils.factory.comp import flatten_sbml
 class U(Units):
     """UnitsDefinitions."""
 
-    hr = UnitDefinition("hr")
-    m2 = UnitDefinition("m2", "meter^2")
+    hr = unit()
+    m2 = unit("meter^2")
 
 
 model = Model(
@@ -36,7 +36,7 @@ model = Model(
         area=U.m2,
         volume=U.liter,
     ),
-    parameters=[
+    objects=[
         Parameter(
             sid="p1",
             value=1.0,
@@ -63,7 +63,7 @@ model = Model(
                     ],
                 )
             ],
-        )
+        ),
     ],
 )
 

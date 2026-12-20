@@ -24,6 +24,7 @@ from sbmlutils.factory._core import (
     Sbase,
     _check_attribute,
     _comp_plugin,
+    _sid_ref,
 )
 from sbmlutils.factory.units import UnitDefinition, _check_unit_type
 from sbmlutils.io import read_sbml, write_sbml
@@ -59,7 +60,7 @@ class ExternalModelDefinition(Sbase):
         self,
         sid: str,
         source: str,
-        modelRef: str,
+        modelRef: str | Sbase,
         md5: str | None = None,
         name: str | None = None,
         sboTerm: str | None = None,
@@ -79,7 +80,7 @@ class ExternalModelDefinition(Sbase):
             keyValuePairs=keyValuePairs,
         )
         self.source = source
-        self.modelRef = modelRef
+        self.modelRef = _sid_ref(modelRef)
         self.md5 = md5
 
     def create_sbml(self, model: libsbml.Model) -> libsbml.ExternalModelDefinition:
@@ -114,9 +115,9 @@ class Submodel(Sbase):
     def __init__(
         self,
         sid: str,
-        modelRef: str | None = None,
-        timeConversionFactor: str | None = None,
-        extentConversionFactor: str | None = None,
+        modelRef: str | Sbase | None = None,
+        timeConversionFactor: str | Sbase | None = None,
+        extentConversionFactor: str | Sbase | None = None,
         name: str | None = None,
         sboTerm: str | None = None,
         metaId: str | None = None,
@@ -134,9 +135,9 @@ class Submodel(Sbase):
             notes=notes,
             keyValuePairs=keyValuePairs,
         )
-        self.modelRef = modelRef
-        self.timeConversionFactor = timeConversionFactor
-        self.extentConversionFactor = extentConversionFactor
+        self.modelRef = _sid_ref(modelRef)
+        self.timeConversionFactor = _sid_ref(timeConversionFactor)
+        self.extentConversionFactor = _sid_ref(extentConversionFactor)
 
     def create_sbml(self, model: libsbml.Model) -> libsbml.Submodel:
         """Create SBML Submodel."""
@@ -227,8 +228,8 @@ class SbaseRef(Sbase):
     def __init__(
         self,
         sid: str | None = None,
-        portRef: str | None = None,
-        idRef: str | None = None,
+        portRef: str | Port | None = None,
+        idRef: str | Sbase | None = None,
         unitRef: str | None = None,
         metaIdRef: str | None = None,
         name: str | None = None,
@@ -249,8 +250,8 @@ class SbaseRef(Sbase):
             notes=notes,
             keyValuePairs=keyValuePairs,
         )
-        self.portRef = portRef
-        self.idRef = idRef
+        self.portRef = _sid_ref(portRef)
+        self.idRef = _sid_ref(idRef)
         self.unitRef = unitRef
         _check_unit_type(self.unitRef, "unitRef", self)
         self.metaIdRef = metaIdRef
@@ -347,12 +348,12 @@ class ReplacedElement(SbaseRef):
     def __init__(
         self,
         sid: str | None = None,
-        elementRef: str = "",
-        submodelRef: str = "",
-        deletion: str | None = None,
-        conversionFactor: str | None = None,
-        portRef: str | None = None,
-        idRef: str | None = None,
+        elementRef: str | Sbase = "",
+        submodelRef: str | Submodel = "",
+        deletion: str | Deletion | None = None,
+        conversionFactor: str | Sbase | None = None,
+        portRef: str | Port | None = None,
+        idRef: str | Sbase | None = None,
         unitRef: str | None = None,
         metaIdRef: str | None = None,
         name: str | None = None,
@@ -413,11 +414,11 @@ class ReplacedElement(SbaseRef):
             keyValuePairs=keyValuePairs,
             sBaseRef=sBaseRef,
         )
-        self.elementRef = elementRef
+        self.elementRef = _sid_ref(elementRef)
         self.unit_owner = unit_owner
-        self.submodelRef = submodelRef
-        self.deletion = deletion
-        self.conversionFactor = conversionFactor
+        self.submodelRef = _sid_ref(submodelRef)
+        self.deletion = _sid_ref(deletion)
+        self.conversionFactor = _sid_ref(conversionFactor)
 
     def create_sbml(self, model: libsbml.Model) -> libsbml.ReplacedElement:
         """Create the libsbml.ReplacedElement inside the element it replaces.
@@ -484,10 +485,10 @@ class ReplacedBy(SbaseRef):
     def __init__(
         self,
         sid: str | None = None,
-        elementRef: str = "",
-        submodelRef: str = "",
-        portRef: str | None = None,
-        idRef: str | None = None,
+        elementRef: str | Sbase = "",
+        submodelRef: str | Submodel = "",
+        portRef: str | Port | None = None,
+        idRef: str | Sbase | None = None,
         unitRef: str | None = None,
         metaIdRef: str | None = None,
         name: str | None = None,
@@ -541,8 +542,8 @@ class ReplacedBy(SbaseRef):
             keyValuePairs=keyValuePairs,
             sBaseRef=sBaseRef,
         )
-        self.elementRef = elementRef
-        self.submodelRef = submodelRef
+        self.elementRef = _sid_ref(elementRef)
+        self.submodelRef = _sid_ref(submodelRef)
 
     def create_sbml(
         self, sbase: libsbml.SBase, model: libsbml.Model
@@ -578,9 +579,9 @@ class Deletion(SbaseRef):
     def __init__(
         self,
         sid: str,
-        submodelRef: str,
-        portRef: str | None = None,
-        idRef: str | None = None,
+        submodelRef: str | Submodel,
+        portRef: str | Port | None = None,
+        idRef: str | Sbase | None = None,
         unitRef: str | None = None,
         metaIdRef: str | None = None,
         name: str | None = None,
@@ -606,7 +607,7 @@ class Deletion(SbaseRef):
             keyValuePairs=keyValuePairs,
             sBaseRef=sBaseRef,
         )
-        self.submodelRef = submodelRef
+        self.submodelRef = _sid_ref(submodelRef)
 
     def create_sbml(self, model: libsbml.Model) -> libsbml.Deletion:
         """Create the libsbml.Deletion inside the submodel it deletes from.
@@ -672,8 +673,8 @@ class Port(SbaseRef):
     def __init__(
         self,
         sid: str,
-        portRef: str | None = None,
-        idRef: str | None = None,
+        portRef: str | Port | None = None,
+        idRef: str | Sbase | None = None,
         unitRef: str | None = None,
         metaIdRef: str | None = None,
         portType: PortType | None = PortType.PORT,
