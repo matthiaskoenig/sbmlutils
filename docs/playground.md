@@ -1,12 +1,16 @@
 # Browser scratchpad
 
-[Open the scratchpad](index.md#try-sbmlutils) to run Python and inspect SBML without installing anything. The first run downloads Python, sbmlutils and their browser dependencies. Later runs reuse the same worker until you stop it or leave the page.
+[Open the scratchpad](index.md#try-sbmlutils) to run Python and inspect SBML without installing anything. The [Pyodide runtime](pyodide.md) downloads about 23 MB on first use. Later runs reuse the same worker until you stop it or leave the page.
 
 ## Build and inspect
 
-1. Choose **Decay**. Change the value of `k` from `0.1` to `0.25` and select **Run** or press Ctrl+Enter (Command+Enter on macOS).
+1. Choose **Decay**. Change the value of `k` from `0.1` to `0.25` in the highlighted Python editor. With **Live** enabled, the scratchpad runs the code about half a second after you stop typing.
 2. In **Model**, inspect the rate law, parameter value and libSBML validation summary. Choose **All validation findings** when present to read individual messages. Try **Minimal model** to see how strict unit checks report undeclared units. Compare with **Reaction with units**.
 3. Choose **SBML** to inspect the XML. **Save SBML** downloads `model.xml`. Use **Console** to see output from statements such as `print(model["k"].value)`.
+
+Use **Full screen** to keep Python and output side by side. On small screens the output sits below the editor. Press Escape or choose **Exit full screen** to return. You can stay on **Model**, **SBML** or **Console** as you edit. All three refresh together, and only the latest edit can replace the displayed result.
+
+To run code manually, switch off **Live** and use **Run** or Ctrl+Enter (Command+Enter on macOS). Pause live execution before pasting code you need to review. If the editor shows an error, fix the code and run it again. Saving stays disabled until the current code produces SBML.
 
 Each run starts with a fresh Python namespace. Assign a factory `Model` or a libSBML `SBMLDocument` to `model`. You can switch between examples without losing edits while the page is open. **Reset** restores the selected definition. **Stop** terminates the worker, including a long-running loop.
 
@@ -32,21 +36,3 @@ python -m http.server 8000 --bind 127.0.0.1
 ```
 
 Open `http://127.0.0.1:8000/` in a browser. The archive includes the Python runtime, wheels and example definitions. The local server only serves files. You can disconnect from the network and continue editing and validating models.
-
-## Use the runtime on another page
-
-The documentation publishes a [Pyodide runtime manifest](https://matthiaskoenig.github.io/sbmlutils/playground/runtime.json) alongside the examples. The bundle pairs Pyodide 314.0.8 with the matching CPython 3.14 WebAssembly wheel of python-libsbml and the universal Python wheel built from the same sbmlutils checkout as the documentation. Import the loader from a JavaScript module, preferably in a dedicated web worker.
-
-```javascript
-import { loadSBMLUtils } from "https://matthiaskoenig.github.io/sbmlutils/playground/runtime.mjs";
-
-const py = await loadSBMLUtils();
-const xml = py.runPython(`
-from sbmlutils.factory import Model, Parameter
-model = Model("demo")
-model.add(Parameter("k", 1.0))
-model.get_sbml()
-`);
-```
-
-The browser uses libSBML for construction, reading, writing and validation. The bundle targets these workflows. Native Rust acceleration, Antimony conversion, online annotation lookups, spreadsheet import, simulation and external report tools require a [local installation](installation.md).

@@ -1,3 +1,4 @@
+import {Execution} from "./execution.mjs";
 import {resource} from "./runtime.mjs";
 
 const uploadCode = `# A fresh copy of the uploaded document is available on each run.
@@ -27,145 +28,182 @@ function reportNodes(html) {
 
 class Scratchpad extends HTMLElement {
   disconnectedCallback() {
-    this.stop();
+    this.events.abort();
+    this.execution?.stop();
+    this.editor?.destroy();
+    this.classList.remove("sp-expanded");
   }
 
   async connectedCallback() {
-    if (this.querySelector("textarea")) {
-      if (this.getAttribute("aria-busy") === "true") this.querySelector("[data-run]").click();
-      return;
-    }
+    this.events = new AbortController();
+    const {signal} = this.events;
     this.innerHTML = `
       <div class="sp-tools">
         <select aria-label="Example model" disabled></select>
         <input type="file" accept=".xml,.sbml,application/xml,text/xml" hidden>
-        <button data-upload>Open SBML</button>
-        <button data-reset>Reset</button>
-        <button data-run disabled>▶ Run</button>
+        <button data-upload disabled>Open SBML</button>
+        <button data-reset disabled>Reset</button>
+        <button data-screen aria-pressed="false">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M1 6V1h5m4 0h5v5m0 4v5h-5m-4 0H1v-5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          </svg><span>Full screen</span>
+        </button>
       </div>
-      <textarea aria-label="Python model definition" rows="19" spellcheck="false"
-        autocapitalize="off" autocomplete="off" autocorrect="off" readonly></textarea>
+      <div class="sp-workspace">
+        <div class="sp-source">
+          <div class="sp-tools">
+            <strong>Python</strong>
+            <label><input type="checkbox" checked disabled> Live</label>
+            <button data-run title="Ctrl / ⌘ + Enter" disabled>▶ Run</button>
+          </div>
+          <div class="sp-editor"></div>
+        </div>
+        <section aria-label="Model output">
+          <div class="sp-tools">
+            <button data-tab="report" aria-pressed="true">Model</button>
+            <button data-tab="sbml">SBML</button>
+            <button data-tab="messages">Console</button>
+            <button data-download disabled>Save SBML</button>
+          </div>
+          <div class="sp-results">
+            <pre class="sp-error" role="alert" hidden></pre>
+            <div data-panel="report">
+              <pre tabindex="0" aria-label="Model diagram"></pre>
+              <details hidden><summary></summary><pre tabindex="0"></pre></details>
+            </div>
+            <pre data-panel="sbml" tabindex="0" aria-label="Generated SBML" hidden></pre>
+            <pre data-panel="messages" tabindex="0" aria-label="Python output" hidden></pre>
+          </div>
+        </section>
+      </div>
       <div class="sp-status">
-        <span role="status">Loading examples…</span><kbd>Ctrl / ⌘ + Enter</kbd>
-      </div>
-      <pre class="sp-error" role="alert" hidden></pre>
-      <section hidden aria-label="Model output">
-        <div class="sp-tools">
-          <button data-tab="report">Model</button>
-          <button data-tab="sbml">SBML</button>
-          <button data-tab="messages">Console</button>
-          <button data-download>Save SBML</button>
-        </div>
-        <div data-panel="report">
-          <pre tabindex="0" aria-label="Model diagram"></pre>
-          <details hidden><summary></summary><pre tabindex="0"></pre></details>
-        </div>
-        <pre data-panel="sbml" tabindex="0" aria-label="Generated SBML"></pre>
-        <pre data-panel="messages" tabindex="0" aria-label="Python output"></pre>
-      </section>`;
+        <span role="status">Loading editor…</span><kbd>Ctrl / ⌘ + Enter</kbd>
+      </div>`;
     const el = selector => this.querySelector(selector);
-    const select = el("select"), editor = el("textarea");
-    const file = el("input"), run = el("[data-run]");
+    const select = el("select"), live = el("[type=checkbox]"), file = el("[type=file]");
+    const run = el("[data-run]"), save = el("[data-download]"), screen = el("[data-screen]");
     const status = el("[role=status]"), error = el("[role=alert]");
-    const output = el("section"), reset = el("[data-reset]"), upload = el("[data-upload]");
-    const xml = el('[data-panel="sbml"]');
+    const xml = el("[data-panel=sbml]"), results = el(".sp-results");
     const drafts = new Map();
-    let examples, uploaded, active, busy = false;
+    let examples, uploaded, tab = "report";
 
-    const clear = message => {
-      error.hidden = output.hidden = true;
-      delete status.dataset.outcome;
-      status.textContent = message;
-    };
-    const setBusy = value => {
-      busy = value;
-      run.textContent = value ? "■ Stop" : "▶ Run";
-      editor.readOnly = select.disabled = upload.disabled = reset.disabled = value;
-      this.setAttribute("aria-busy", String(value));
-    };
-    const fail = message => {
-      this.stop();
-      setBusy(false);
-      clear("Could not run model");
-      error.textContent = message;
-      error.hidden = false;
-    };
     const show = name => {
-      this.querySelectorAll("[data-tab]").forEach(button => {
-        button.setAttribute("aria-pressed", String(button.dataset.tab === name));
-      });
-      this.querySelectorAll("[data-panel]").forEach(panel => {
-        panel.hidden = panel.dataset.panel !== name;
-      });
+      tab = name;
+      for (const button of this.querySelectorAll("[data-tab]")) {
+        button.setAttribute("aria-pressed", String(button.dataset.tab === tab));
+      }
+      for (const panel of this.querySelectorAll("[data-panel]")) {
+        panel.hidden = panel.dataset.panel !== tab || !error.hidden;
+      }
     };
-    const load = () => {
-      active = select.value;
-      editor.value = drafts.get(active) ?? (active === "upload" ? uploadCode : examples[active]);
-      editor.scrollTop = editor.scrollLeft = 0;
-      clear("Ready to run");
+    const message = (text, outcome = "") => {
+      status.dataset.outcome = outcome;
+      status.textContent = text;
     };
-    const render = result => {
-      setBusy(false);
+    const diagram = el("[data-panel=report] > pre");
+    const update = data => {
+      if (data.report) {
+        if (!save.disabled) diagram.replaceChildren(...reportNodes(data.report));
+        return;
+      }
+      run.textContent = data.status ? "■ Stop" : "▶ Run";
+      run.toggleAttribute("data-running", Boolean(data.status));
+      if (data.superseded) return;
+      if (data.status) {
+        message(data.status, "running");
+        return;
+      }
+      results.removeAttribute("aria-busy");
+      if (data.error) {
+        save.disabled = true;
+        error.textContent = data.error;
+        error.hidden = false;
+        show(tab);
+        message("Could not run model", "issues");
+        return;
+      }
+      const result = data.result;
       const issues = result.errors + result.warnings;
       const count = (n, kind) => `${n} ${kind}${n === 1 ? "" : "s"}`;
-      status.textContent = `${count(result.errors, "error")} · ${count(result.warnings, "warning")} · libSBML`;
-      status.dataset.outcome = issues ? "issues" : "ok";
-      el("[data-panel=report] > pre").replaceChildren(...reportNodes(result.report));
+      message(`${count(result.errors, "error")} · ${count(result.warnings, "warning")} · libSBML`,
+        issues ? "issues" : "ok");
+      diagram.replaceChildren(...reportNodes(result.report));
       el("details").hidden = !issues;
-      el("details").open = false;
       el("summary").textContent = `All validation findings (${issues})`;
       el("details pre").textContent = result.findings.join("\n\n");
       el("[data-panel=messages]").textContent = result.messages || "No console output.";
       xml.textContent = result.sbml;
-      output.hidden = false;
-      show("report");
-      for (const pre of output.querySelectorAll("pre")) pre.scrollTop = pre.scrollLeft = 0;
+      save.disabled = false;
+      reflow();
+      error.hidden = true;
+      show(tab);
     };
 
+    const size = () => ({
+      width: Math.min(110, Math.max(32, Math.floor((results.clientWidth - 36) / 8.5))),
+      dark: document.body.dataset.mdColorScheme === "slate",
+    });
+    let lastSize;
+    const execution = this.execution = new Execution(() => {
+      lastSize = size();
+      return {
+        code: this.editor.text(),
+        xml: select.value === "upload" ? uploaded : null,
+        ...lastSize,
+      };
+    }, update);
+
+    // Repaint the existing snapshot when the theme or available width changes.
+    // A height change from rendering a longer report must not cause another run.
+    function reflow() {
+      if (save.disabled) return;
+      const next = size();
+      if (next.width === lastSize.width && next.dark === lastSize.dark) return;
+      lastSize = next;
+      execution.reflow(next);
+    }
+    const observer = new ResizeObserver(reflow);
+    observer.observe(results);
+    const theme = new MutationObserver(reflow);
+    theme.observe(document.body, {attributes: true, attributeFilter: ["data-md-color-scheme"]});
+    signal.addEventListener("abort", () => { observer.disconnect(); theme.disconnect(); });
+
+    const change = (immediate = false) => {
+      save.disabled = true;
+      if (live.checked || immediate) {
+        results.setAttribute("aria-busy", "true");
+        message("Updating…", "running");
+        execution.schedule(immediate ? 0 : 450);
+      } else {
+        execution.invalidate();
+        results.removeAttribute("aria-busy");
+        message("Live paused · Run to update");
+      }
+    };
+    const load = () => {
+      const key = select.value;
+      this.editor.load(drafts.get(key) ?? (key === "upload" ? uploadCode : examples[key]));
+      error.hidden = true;
+      for (const pre of results.querySelectorAll("pre")) pre.textContent = "";
+      el("details").hidden = true;
+      el("details").open = false;
+      show("report");
+      change(key === "upload");
+    };
     run.onclick = () => {
-      if (busy) {
-        this.stop();
-        setBusy(false);
-        clear("Stopped");
-        return;
-      }
-      clear("Starting…");
-      setBusy(true);
-      try {
-        this.worker ??= new Worker(new URL("./worker.mjs", import.meta.url), {type: "module"});
-        this.worker.onmessage = ({data}) => {
-          if (data.status) status.textContent = data.status;
-          else if (data.error) fail(data.error);
-          else render(data.result);
-        };
-        this.worker.onerror = e => fail(e.message || "Worker failed. Reload the page and try again.");
-        this.worker.postMessage({
-          code: editor.value,
-          width: Math.min(92, Math.max(32, Math.floor((this.clientWidth - 36) /
-            (parseFloat(getComputedStyle(editor).fontSize) * 0.61)))),
-          xml: active === "upload" ? uploaded : null,
-          dark: document.body.dataset.mdColorScheme === "slate",
-        });
-      } catch (e) {
-        fail(e.message);
-      }
+      if (execution.active === null) return change(true);
+      execution.stop();
+      results.removeAttribute("aria-busy");
+      update({superseded: true});
+      message("Stopped · Run to restart");
     };
-    editor.oninput = () => {
-      drafts.set(active, editor.value);
-      clear("Edited · Run to update");
-    };
-    editor.onkeydown = event => {
-      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-        event.preventDefault();
-        if (!busy) run.click();
-      }
-    };
+    live.onchange = () => change();
     select.onchange = load;
-    reset.onclick = () => {
-      drafts.delete(active);
+    el("[data-reset]").onclick = () => {
+      drafts.delete(select.value);
       load();
     };
-    upload.onclick = () => file.click();
+    el("[data-upload]").onclick = () => file.click();
     file.onchange = async () => {
       const selected = file.files[0];
       if (!selected) return;
@@ -177,37 +215,66 @@ class Scratchpad extends HTMLElement {
         select.add(new Option(selected.name, "upload", true, true));
         drafts.delete("upload");
         load();
-        run.click();
       } catch (e) {
-        fail(e.message);
+        execution.stop();
+        update({error: e.message});
       }
     };
-    el("[data-download]").onclick = () => {
+    save.onclick = () => {
       const link = document.createElement("a");
       link.download = "model.xml";
       link.href = URL.createObjectURL(new Blob([xml.textContent], {type: "application/xml"}));
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     };
-    this.querySelectorAll("[data-tab]").forEach(button => {
+    for (const button of this.querySelectorAll("[data-tab]")) {
       button.onclick = () => show(button.dataset.tab);
-    });
-    try {
-      reset.disabled = upload.disabled = true;
-      examples = JSON.parse(await resource("examples.json"));
-      for (const label of Object.keys(examples)) select.add(new Option(label, label));
-      load();
-      setBusy(false);
-      run.disabled = false;
-    } catch (e) {
-      fail(e.message);
-      run.disabled = upload.disabled = reset.disabled = select.disabled = editor.readOnly = true;
     }
-  }
 
-  stop() {
-    this.worker?.terminate();
-    this.worker = null;
+    const layout = () => {
+      const expanded = document.fullscreenElement === this || this.classList.contains("sp-expanded");
+      screen.setAttribute("aria-pressed", String(expanded));
+      el("[data-screen] span").textContent = expanded ? "Exit full screen" : "Full screen";
+    };
+    document.addEventListener("fullscreenchange", layout, {signal});
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && this.classList.contains("sp-expanded")) {
+        this.classList.remove("sp-expanded");
+        layout();
+      }
+    }, {signal});
+    screen.onclick = async () => {
+      if (document.fullscreenElement === this) return document.exitFullscreen();
+      if (!this.classList.contains("sp-expanded") && document.fullscreenEnabled) {
+        try {
+          await this.requestFullscreen();
+          return;
+        } catch {
+          // Some embedded browsers deny native fullscreen. Fill the page instead.
+        }
+      }
+      this.classList.toggle("sp-expanded");
+      layout();
+    };
+
+    try {
+      const [source, {pythonEditor}] = await Promise.all([
+        resource("examples.json"), import("./editor.mjs"),
+      ]);
+      if (signal.aborted) return;
+      examples = JSON.parse(source);
+      for (const label of Object.keys(examples)) select.add(new Option(label, label));
+      this.editor = pythonEditor(el(".sp-editor"), code => {
+        drafts.set(select.value, code);
+        change();
+      }, () => change(true));
+      for (const control of [run, select, live, el("[data-upload]"), el("[data-reset]")]) {
+        control.disabled = false;
+      }
+      load();
+    } catch (e) {
+      update({error: e.message});
+    }
   }
 }
 

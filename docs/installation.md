@@ -2,6 +2,8 @@
 
 Use Python 3.12 through 3.15 on Linux, macOS or Windows. The standard [PyPI package](https://pypi.org/project/sbmlutils/) includes the Rust engine through `sbmlsim-core`, along with libSBML, spreadsheet support, [ODE export](ode.md) and [HTML reports](reports.md).
 
+To work entirely in your browser, [try the scratchpad](index.md#try-sbmlutils). It runs [sbmlutils with Pyodide](pyodide.md) and includes six editable Python examples. An [offline ZIP](playground.md#run-offline) includes the same editor, WebAssembly runtime and wheels.
+
 ## With pip
 
 ```bash

@@ -118,6 +118,12 @@ def examples() -> dict[str, str]:
 def build(directory: Path) -> None:
     """Create the standalone runtime next to the scratchpad scripts."""
     directory.mkdir(exist_ok=True, parents=True)
+    node = shutil.which("node")
+    if node is None:
+        raise RuntimeError("Building the Python editor requires Node.js.")
+    subprocess.run(
+        [node, ROOT / "scripts/playground/build.mjs", directory], cwd=ROOT, check=True
+    )
     runtime(directory)
     names = wheels(directory)
     manifest = {"pyodide": PYODIDE, "wheels": names, "commit": os.getenv("GITHUB_SHA")}
@@ -130,12 +136,25 @@ def build(directory: Path) -> None:
     with ZipFile(directory / "sbmlutils-pyodide.zip", "w", ZIP_DEFLATED) as bundle:
         bundle.write(ROOT / "scripts/playground.html", "index.html")
         bundle.write(ROOT / "LICENSE", "LICENSE")
-        for name in ("runtime.mjs", "worker.mjs", "scratchpad.mjs", "scratchpad.css"):
+        for path in (ROOT / "docs/stylesheets").rglob("*"):
+            if path.is_file():
+                bundle.write(path, path.relative_to(ROOT / "docs"))
+        for image in ("logo.svg", "logo-dark.svg", "favicon.svg"):
+            bundle.write(ROOT / "docs/images/brand" / image, image)
+        for name in (
+            "runtime.mjs",
+            "worker.mjs",
+            "execution.mjs",
+            "scratchpad.mjs",
+            "scratchpad.css",
+        ):
             bundle.write(ROOT / "docs/playground" / name, name)
         for name in (
             *RUNTIME_FILES,
             *names,
             "runtime.json",
+            "editor.mjs",
+            "editor-licenses.txt",
             "examples.json",
             "templates.py",
             "runner.py",

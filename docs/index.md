@@ -1,4 +1,7 @@
-# sbmlutils
+![sbmlutils](images/brand/logo.svg#only-light){ .brand-lockup width="358" height="96" }
+![sbmlutils](images/brand/logo-dark.svg#only-dark){ .brand-lockup width="358" height="96" }
+
+# Python tools for SBML
 
 Build, edit and validate [SBML](https://sbml.org/) models in Python. You can start with a reaction network you’ve sketched out, an SBML file from a colleague or one of the models included with the package.
 
@@ -9,13 +12,13 @@ Build, edit and validate [SBML](https://sbml.org/) models in Python. You can sta
 
 ## Try sbmlutils
 
-Change the rate constant `k` below, then choose **Run** to inspect the model, validation results and generated SBML. You can also load an example or open a local SBML file. Python runs in your browser. The first run downloads about 23 MB.
+Change `k` from `0.1` to `0.25` and watch the model, SBML and console update as you edit. Open an example or your own file in **Full screen**. [Pyodide](pyodide.md) runs Python in your browser and downloads about 23 MB on first use.
 
 <sbml-scratchpad>
   <noscript>Enable JavaScript to run the examples in your browser.</noscript>
 </sbml-scratchpad>
 
-[How the scratchpad works](playground.md) · [Inspect models in your terminal](validation.md#plot-and-inspect-a-model)
+[Scratchpad guide](playground.md) · [Pyodide support](pyodide.md) · [Inspect models in your terminal](validation.md#plot-and-inspect-a-model)
 
 ## Quickstart
 

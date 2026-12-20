@@ -224,17 +224,17 @@ Build the site into `site/`:
 ```bash
 uv run zensical build --clean --strict
 uv run python scripts/llms_txt.py
+npm ci --prefix scripts/playground --ignore-scripts
 uv run python scripts/build_playground.py
 python -m http.server 8792 --bind 127.0.0.1 --directory site
 ```
 
-The last build step downloads the pinned Pyodide distribution, verifies its npm integrity digest, selects compatible wheels by hash from `uv.lock` and builds sbmlutils from this checkout. It writes the [browser scratchpad](playground.md) and its offline archive to `site/playground/`. Rerun it after rebuilding the site. Keep the Pyodide pin, integrity digest and libSBML wheel ABI in `scripts/build_playground.py` in sync. When you change the selected examples, run `pytest -q -x tests/test_playground.py` and test the resulting site in Chrome.
+Use Node.js and npm for the scratchpad. The lockfile under `scripts/playground/` pins CodeMirror, its Python grammar and esbuild. The build bundles the editor and its licence notices locally. The last build step downloads the pinned Pyodide distribution, verifies its npm integrity digest, selects compatible wheels by hash from `uv.lock` and builds sbmlutils from this checkout. It writes the [browser scratchpad](playground.md) and its offline archive to `site/playground/`. Rerun it after rebuilding the site. Keep the Pyodide pin, integrity digest and libSBML wheel ABI in `scripts/build_playground.py` in sync. When you change the selected examples, run `pytest -q -x tests/test_playground.py` and test the resulting site in Chrome.
 
 With the static server running, Chrome and npm installed, run the browser checks from a second terminal.
 
 ```bash
-npm ci --prefix .github/playground --ignore-scripts
-npm test --prefix .github/playground
+npm test --prefix scripts/playground
 ```
 
 For writing prose, the Zensical preview rebuilds on save. It omits the generated browser runtime.

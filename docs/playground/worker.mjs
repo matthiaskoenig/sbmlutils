@@ -13,18 +13,28 @@ async function start() {
   return py.globals.get("run_cell");
 }
 
-let ready;
+let ready, snapshot;
 self.onmessage = async ({data}) => {
   try {
-    const run = await (ready ??= start());
+    if (data.reflow) {
+      if (snapshot) postMessage({report: snapshot.report(data.dark, data.width)});
+      return;
+    }
+    const run = await (ready ??= start().catch(error => {
+      ready = null;
+      throw error;
+    }));
     postMessage({status: "Running Python and validating SBML…"});
-    const result = run(data.code, data.xml ?? undefined, data.dark, data.width);
+    snapshot?.destroy();
+    snapshot = undefined;
+    snapshot = run(data.code, data.xml ?? undefined);
+    const result = snapshot.output(data.dark, data.width);
     try {
       postMessage({result: result.toJs({dict_converter: Object.fromEntries})});
     } finally {
       result.destroy();
     }
   } catch (error) {
-    postMessage({error: error.message || String(error)});
+    postMessage({error: error.message || String(error), reflow: data.reflow});
   }
 };
