@@ -138,7 +138,21 @@ class Writer:
         self.fbc = packages.get("fbc", 0)
         self.genes = {g.sid for g in model.gene_products if g.sid}
         self.targets: dict[str, Row] = {}
+        self.unit_targets: dict[str, Row] = {}
         self.duplicates: set[str] = set()
+        self.replacement_lists: dict[int, f.Sbase] = {}
+
+    def _list_fields(self, obj: f.Sbase, children: list[Row]) -> None:
+        """Reapply package list fields without replacing activeObjective or members."""
+        if not obj._list_metadata:
+            return
+        for group in children:
+            tag = group["tag"]
+            if fields := obj._list_metadata.get(tag):
+                meta = self._named(fields, tag, "")
+                if attrs := meta.pop("attributes", None):
+                    group.setdefault("attributes", {}).update(attrs)
+                group.update(meta)
 
     def _named(
         self,
@@ -151,6 +165,8 @@ class Writer:
         if self.fbc != 3 and obj.keyValuePairs:
             raise ValueError("key-value pairs require FBC v3")
         meta = self.named(obj)
+        if children:
+            self._list_fields(obj, children)
         if obj.replacedBy or obj.uncertainties:
             raise ValueError("unsupported nested package content")
         fields = {key: getattr(obj, key) for key in keys.split()}
@@ -369,11 +385,21 @@ class Writer:
         _list(children, "fbc:listOfUserDefinedConstraints", constraints)
 
     def owner(self, obj: Any, row: Row) -> None:
+        for tag, fields in row.get("extensions", {}).get("lists", {}).items():
+            self.owner(obj.list_metadata[tag], fields)
         if self.fbc != 3 and getattr(obj, "keyValuePairs", None):
             raise ValueError("key-value pairs require FBC v3")
         attrs = {}
         children: list[Row] = []
         if self.model.replaced_elements and obj is not self.model:
+            if (
+                isinstance(obj, f.Sbase)
+                and obj._list_metadata
+                and "comp:listOfReplacedElements" in obj._list_metadata
+            ):
+                self.replacement_lists[id(row)] = obj
+            if isinstance(obj, f.UnitDefinition) and obj.sid:
+                self.unit_targets[obj.sid] = row
             for name in (obj.sid, obj.metaId):
                 if name:
                     if name in self.targets and self.targets[name] is not row:
@@ -417,27 +443,30 @@ class Writer:
         if attrs:
             row.setdefault("extensions", {})["attributes"] = attrs
         if children:
+            if isinstance(obj, f.Sbase):
+                self._list_fields(obj, children)
             row.setdefault("extensions", {})["children"] = children
 
     def document(self, data: Row, definitions: list[Row]) -> None:
-        replacements: dict[str, list[Row]] = {}
+        replacements: dict[tuple[bool, str], list[Row]] = {}
         for item in self.model.replaced_elements:
-            if item.elementRef in self.duplicates:
+            if not item.unit_owner and item.elementRef in self.duplicates:
                 raise ValueError("ambiguous replacement target")
-            replacements.setdefault(item.elementRef, []).append(
+            replacements.setdefault((item.unit_owner, item.elementRef), []).append(
                 self._reference(
                     item,
                     "comp:replacedElement",
                     "submodelRef conversionFactor deletion",
                 )
             )
-        for key, items in replacements.items():
-            row = self.targets[key]
-            _list(
-                row.setdefault("extensions", {}).setdefault("children", []),
-                "comp:listOfReplacedElements",
-                items,
-            )
+        for (unit_owner, key), items in replacements.items():
+            row = (self.unit_targets if unit_owner else self.targets)[key]
+            group = _node("comp:listOfReplacedElements", items)
+            if owner := self.replacement_lists.pop(id(row), None):
+                self._list_fields(owner, [group])
+            row.setdefault("extensions", {}).setdefault("children", []).append(group)
+        if self.replacement_lists:
+            raise ValueError("unresolved replacement list metadata")
         children: list[Row] = []
         _list(children, "comp:listOfModelDefinitions", definitions)
         _list(
@@ -454,6 +483,7 @@ class Writer:
             ],
         )
         if children:
+            self._list_fields(self.model, children)
             data.setdefault("document", {}).setdefault("extensions", {})["children"] = (
                 children
             )

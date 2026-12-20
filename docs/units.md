@@ -50,7 +50,7 @@ class U(Units):
 
 The defaults are `exponent=1`, `scale=0` and `multiplier=1`. Set `name` explicitly if you want a display name. You can also pass a list of definitions to `Model(..., units=[U.mM, U.substance])` and refer to a unit by ID, as in `Parameter("c", value=1.0, unit="mM")`.
 
-For a new model, start with a short unit expression. When you [read an existing file](io.md#round-tripping), `sbml_to_model` keeps the explicit factors so you can write them back unchanged.
+For a new model, start with a short unit expression. When you [read an existing file](io.md#round-tripping), `sbml_to_model` keeps each factor's exponent, scale and multiplier, including fractional and negative exponents. A factor can carry its own metadata. For example, if a `unit` element has a `metaid`, you can read it from `factor.metadata.metaId`. For a factor with no metadata, `factor.metadata` is `None`.
 
 ## The units of the model
 

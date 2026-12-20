@@ -165,6 +165,8 @@ class Unit:
         exponent: float = 1.0,
         scale: int = 0,
         multiplier: float = 1.0,
+        *,
+        metadata: Sbase | None = None,
     ):
         """Construct a Unit.
 
@@ -173,11 +175,14 @@ class Unit:
             exponent: the exponent of the unit
             scale: the decimal scale of the unit
             multiplier: the multiplier of the unit
+            metadata: optional SBML fields on the factor itself. Equality and
+                hashing compare the numerical definition of the unit.
         """
         self.kind = kind
         self.exponent = exponent
         self.scale = scale
         self.multiplier = multiplier
+        self.metadata = metadata
 
     def __repr__(self) -> str:
         """Get string representation."""
@@ -218,6 +223,8 @@ class Unit:
         check(unit.setExponent(float(self.exponent)), "Set exponent on unit")
         check(unit.setScale(int(self.scale)), "Set scale on unit")
         check(unit.setMultiplier(float(self.multiplier)), "Set multiplier on unit")
+        if self.metadata is not None:
+            self.metadata._set_fields(unit, udef.getModel())
         return unit
 
 

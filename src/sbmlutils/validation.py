@@ -268,18 +268,18 @@ def check(value: int | None, message: str) -> bool:
 class ValidationOptions:
     """Configure Rust validation or the libSBML reference checks.
 
-    * `backend`: The default `rust` checks supported Level 3 Core inputs.
+    * `backend`: The default `rust` checks Level 3 Core and supported packages.
     The Rust profile is partial. Inspect `result.complete` or request
     `libsbml` for reference validation. `auto` is an alias for the default.
     Unsupported inputs and older wheels without configurable checks use libSBML
     when the requested checks cannot run in Rust.
 
     * `rust_packages`: Allow the Rust package checks in supported namespaces.
-    External or unresolved compositions still use the reference reader.
+    File-based comp models resolve local dependencies relative to each file.
 
     * `specification_checks`: Include additional Level 3 rules, including
-    checks that the reference implementation skips. Use `specification()`
-    to enable the supported package checks as well.
+    checks that the reference implementation skips. Set this to False
+    to compare the shared checks with libSBML.
 
     * `general_consistency`: Check SBML language constructs (2xxxx).
     * `identifier_consistency`: Check identifiers and references (103xx).
@@ -322,12 +322,12 @@ class ValidationOptions:
     modeling_practice: bool = True
     comp_flat_model: bool = True
     backend: Literal["auto", "libsbml", "rust"] = "rust"
-    rust_packages: bool = False
-    specification_checks: bool = False
+    rust_packages: bool = True
+    specification_checks: bool = True
 
     def for_final_output(self) -> ValidationOptions:
-        """Require reference validation for a strict factory write."""
-        return replace(self, backend="libsbml") if self.backend != "libsbml" else self
+        """Select libSBML explicitly while keeping the requested consistency categories."""
+        return replace(self, backend="libsbml", specification_checks=False)
 
     def _categories(self) -> tuple[tuple[str, int, bool], ...]:
         """Keep dispatch, libSBML configuration and the printed report in sync."""
@@ -391,11 +391,16 @@ class ValidationOptions:
         return cls(log_errors=log_errors, rust_packages=True, specification_checks=True)
 
     @classmethod
-    def full(cls, *, log_errors: bool = True) -> ValidationOptions:
-        """Enable all reference consistency categories, including strict units.
+    def reference(cls, *, log_errors: bool = True) -> ValidationOptions:
+        """Run all libSBML consistency categories, including strict units."""
+        return cls(log_errors=log_errors, backend="libsbml", specification_checks=False)
 
-        This also opts in to supported packages. Inspect the report for scope.
-        Use backend="libsbml" for independent reference validation.
+    @classmethod
+    def full(cls, *, log_errors: bool = True) -> ValidationOptions:
+        """Enable all categories and supported package checks.
+
+        This preset still prefers Rust and can produce a partial report.
+        Choose `reference()` to require libSBML.
         """
         return cls(log_errors=log_errors, rust_packages=True)
 
@@ -553,9 +558,11 @@ class ValidationResult:
     """Results of an SBMLDocument validation.
 
     The errors and warnings are snapshots, they stay valid when the validated
-    document is freed. The backend identifies the engines that ran. A
-    partial Rust screen has complete=False, including when no errors were
-    found. The Rust report contains the skipped checks for that profile.
+    document is freed. The backend identifies the engine that ran. `complete`
+    requires all applicable libSBML categories. A partial Rust screen or a
+    restricted reference check has `complete=False`. Aggregates retain each
+    original result in `components` and report the union of checks enabled or
+    skipped on any input. A category may therefore appear in both lists.
     """
 
     def __init__(
@@ -572,12 +579,44 @@ class ValidationResult:
         self.errors = errors
         self.warnings = warnings
         self.rust_report: RustValidationReport | None = None
+        self.backend: Literal["rust", "libsbml", "mixed"] = "libsbml"
         self.complete = True
+        self.enabled_checks: tuple[str, ...] = ()
+        self.skipped_checks: tuple[str, ...] = ()
+        self.components: tuple[ValidationResult, ...] = ()
+
+    def _set_coverage(
+        self,
+        options: ValidationOptions,
+        comp: bool,
+        report: RustValidationReport | None = None,
+    ) -> None:
+        """Record the selected categories and any limits of the actual engine."""
+        checks = {name: enabled for name, _, enabled in options._categories()}
+        checks["internal"] = options.internal_consistency
+        if comp:
+            checks["comp flat model"] = options.comp_flat_model
+        if options.specification_checks and options.backend != "libsbml":
+            checks["specification"] = report is not None
+        self.enabled_checks = tuple(name for name, enabled in checks.items() if enabled)
+        self.skipped_checks = tuple(
+            name for name, enabled in checks.items() if not enabled
+        )
+        if report is not None:
+            self.backend = "rust"
+            self.rust_report = report
+            self.skipped_checks += tuple(report["skipped"])
+        self.complete = not self.skipped_checks and (
+            report is None or report["complete"]
+        )
 
     @property
-    def backend(self) -> Literal["rust", "libsbml"]:
-        """Identify which checks ran on this input."""
-        return "libsbml" if self.complete else "rust"
+    def _partial_label(self) -> str:
+        if self.backend == "rust":
+            return "Partial Rust screening"
+        if self.backend == "mixed":
+            return "Partial mixed validation"
+        return "Partial libSBML validation"
 
     @property
     def error_count(self) -> int:
@@ -596,12 +635,26 @@ class ValidationResult:
 
     @staticmethod
     def from_results(results: Iterable[ValidationResult]) -> ValidationResult:
-        """Parse from ValidationResult."""
+        """Combine findings and retain the scope and native reports of every run."""
         combined = ValidationResult()
-        for vres in results:
-            combined.errors.extend(vres.errors)
-            combined.warnings.extend(vres.warnings)
-            combined.complete &= vres.complete
+        parts = combined.components = tuple(results)
+        if parts:
+            combined.backend = parts[0].backend
+        for part in parts:
+            combined.errors.extend(part.errors)
+            combined.warnings.extend(part.warnings)
+            combined.complete &= part.complete
+            if part.backend != combined.backend:
+                combined.backend = "mixed"
+        combined.enabled_checks = tuple(
+            dict.fromkeys(c for p in parts for c in p.enabled_checks)
+        )
+        combined.skipped_checks = tuple(
+            dict.fromkeys(c for p in parts for c in p.skipped_checks)
+        )
+        reports = [part.rust_report for part in parts if part.rust_report is not None]
+        if len(reports) == 1:
+            combined.rust_report = reports[0]
         return combined
 
     def show(
@@ -723,7 +776,7 @@ class ValidationResult:
                 f"{self.warning_count} warning(s)"
             )
         if not self.complete:
-            title_text = f"Partial Rust screening, {self.error_count} error(s), {self.warning_count} warning(s)"
+            title_text = f"{self._partial_label}, {self.error_count} error(s), {self.warning_count} warning(s)"
         table = Table(
             title=title_text if title else None, title_justify="left", show_lines=False
         )
@@ -864,7 +917,6 @@ def _print_report(
     link: str,
     result: ValidationResult,
     options: ValidationOptions,
-    comp: bool,
     seconds: float,
 ) -> None:
     """Print the report of a validation on the console of the package.
@@ -879,7 +931,6 @@ def _print_report(
         link: the URI the title links to, used when it is a URI
         result: the result of the validation
         options: the options of the validation
-        comp: whether the document uses comp, which adds a check
         seconds: how long the checks took
     """
     console = package_console
@@ -887,12 +938,16 @@ def _print_report(
     if not result.complete:
         console.print(
             Text.assemble(
-                ("Partial Rust screening", "bold"),
+                (result._partial_label, "bold"),
                 " ",
                 location,
                 f"  {result.error_count} error(s), {result.warning_count} warning(s), {seconds:.3f} s",
             )
         )
+        if result.backend == "libsbml" and result.skipped_checks:
+            console.print(
+                f"disabled checks: {', '.join(result.skipped_checks)}", style="dim"
+            )
         if result.is_perfect():
             return
     elif result.is_perfect():
@@ -914,14 +969,6 @@ def _print_report(
                 f"checked in {seconds:.3f} s",
             )
         )
-        disabled = [name for name, _, enabled in options._categories() if not enabled]
-        if not options.internal_consistency:
-            disabled.append("internal")
-        if comp and not options.comp_flat_model:
-            disabled.append("comp flat model")
-        if disabled:
-            console.print(f"disabled checks: {', '.join(disabled)}", style="dim")
-
     if options.log_errors:
         result.show(max_per_error=options.max_findings_per_error, console=console)
     # the table pays off where the findings are not all printed one by one or
@@ -956,11 +1003,16 @@ def validate_doc(
     doc: libsbml.SBMLDocument,
     options: ValidationOptions | None = None,
     title: str | None = None,
+    *,
+    validation_options: ValidationOptions | None = None,
+    max_bytes: int | None = None,
+    allow_external_models: bool = True,
 ) -> ValidationResult:
     """Validate SBMLDocument.
 
-    Rust checks a snapshot of the current Core model. Documents with reader
-    diagnostics or packages retain the libSBML checks. During those checks
+    Rust checks a snapshot of the current document, including supported
+    extensions. If the reader reported errors, libSBML retains the original
+    diagnostics rather than validating a repaired snapshot. During its checks
     the error log of the document is cleared and restored,
     so an `SBMLError` proxy obtained from `doc.getError()` before the call is
     invalid afterwards; take a new one from the document (or use the snapshots
@@ -968,29 +1020,31 @@ def validate_doc(
 
     :param doc: SBMLDocument to check
     :param title: identifier or path for validation report
-    :param options: validation options and settings.
+    :param max_bytes: optional limit on decompressed external dependency bytes
+    :param allow_external_models: allow resolution of local comp references
+    :param options: original spelling of `validation_options`, retained for compatibility
+    :param validation_options: checks and reporting options, as in `validate_sbml`
 
     :return: ValidationResult
     """
+    if validation_options is not None:
+        if options is not None:
+            raise TypeError("Pass either options or validation_options, not both")
+        options = validation_options
     if options is None:
         options = ValidationOptions()
 
     if not title:
         title = str(doc)
     title = str(title)
-    if (
-        options._rust_enabled()
-        and doc.getLevel() == 3
-        and doc.isSetModel()
-        and not doc.getNumErrors()
-        and (
-            options.rust_packages
-            or all(
-                doc.getPlugin(i).getPackageName() == "l3v2extendedmath"
-                for i in range(doc.getNumPlugins())
-            )
-        )
-    ):
+    if max_bytes is not None and max_bytes < 0:
+        raise ValueError("max_bytes must be nonnegative")
+    if not allow_external_models:
+        from sbmlutils.io.sbml import _check_external_models
+
+        _check_external_models(doc, False)
+
+    if options._rust_enabled() and doc.getLevel() == 3 and not doc.getNumErrors():
         from sbmlutils._native import current_core
         from sbmlutils._native.validation import try_validate
 
@@ -1000,7 +1054,9 @@ def validate_doc(
                 libsbml.writeSBMLToString(doc),
                 options,
                 title,
-                None if options.rust_packages else doc.getVersion(),
+                location=doc.getLocationURI(),
+                max_bytes=max_bytes,
+                allow_external_models=allow_external_models,
             )
             if result is not None:
                 return result
@@ -1008,36 +1064,77 @@ def validate_doc(
     return _validate_libsbml(doc, options, title)
 
 
+def _comp_prefix_snapshot(
+    doc: libsbml.SBMLDocument,
+    plugin: libsbml.CompSBMLDocumentPlugin,
+    target: str = "comp",
+) -> libsbml.SBMLDocument:
+    """Give the libSBML flattener its expected prefix without changing the caller.
+
+    libSBML 5.22 can crash in CompModelPlugin.flattenModel when the main
+    document uses an alias. Rename XML names by namespace so attribute values,
+    text and unrelated prefixes are preserved.
+    """
+    from defusedxml.minidom import parseString
+
+    uri = plugin.getURI()
+    with parseString(libsbml.writeSBMLToString(doc), forbid_dtd=True) as dom:
+        for element in dom.getElementsByTagName("*"):
+            if element.getAttribute(f"xmlns:{target}") not in ("", uri):
+                raise ValueError("Conflicting comp prefix prevents libSBML flattening")
+            if element.namespaceURI == uri:
+                dom.renameNode(element, uri, f"{target}:{element.localName}")
+            for attribute in list(element.attributes.values()):
+                if attribute.namespaceURI == uri:
+                    dom.renameNode(attribute, uri, f"{target}:{attribute.localName}")
+        root = dom.documentElement
+        prefix = plugin.getPrefix()
+        if prefix and root.hasAttribute(f"xmlns:{prefix}"):
+            root.removeAttribute(f"xmlns:{prefix}")
+        root.setAttribute(f"xmlns:{target}", uri)
+        xml = dom.toxml(encoding="UTF-8").decode()
+    snapshot = libsbml.readSBMLFromString(xml)
+    snapshot.setLocationURI(doc.getLocationURI())
+    comp = snapshot.getPlugin("comp")
+    if comp is None or comp.getPrefix() != target:
+        raise ValueError("Could not normalize the comp prefix for libSBML flattening")
+    return snapshot
+
+
 def _validate_libsbml(
     doc: libsbml.SBMLDocument, options: ValidationOptions, title: str
 ) -> ValidationResult:
     """Run the reference checks once, preserving any read diagnostics."""
+    if options.backend != "libsbml":
+        from sbmlutils._native import current_session
+
+        if (session := current_session()) is not None:
+            session.fallback("validate: requested checks or input unsupported by Rust")
     uri = _file_uri(title)
 
     # the checks append to the error log of the document, validating leaves the
     # log as it found it: the entries are copied here and restored below (a
     # clone of the document is not an option, it is checked differently)
     results_read = _errors_to_result(doc, 0)
+    if (
+        options.comp_flat_model
+        and (plugin := doc.getPlugin("comp")) is not None
+        and plugin.getPrefix() != "comp"
+    ):
+        doc = _comp_prefix_snapshot(doc, plugin)
     saved_log = libsbml.SBMLErrorLog(doc.getErrorLog())
 
-    for _, category, enabled in options._categories():
-        doc.setConsistencyChecks(category, enabled)
-
-    # libsbml copies the setting into the documents it validates on the way,
-    # the copies of the model definitions and the flat model
+    saved_validators = doc.getApplicableValidators()
     comp_doc: libsbml.CompSBMLDocumentPlugin | None = doc.getPlugin("comp")
-    override_flattening = None
-    if comp_doc is not None:
-        override_flattening = comp_doc.getOverrideCompFlattening()
-        comp_doc.setOverrideCompFlattening(not options.comp_flat_model)
-
-    # time
+    override_flattening = (
+        comp_doc.getOverrideCompFlattening() if comp_doc is not None else None
+    )
     current = time.perf_counter()
-
-    # the errors in the log of `doc`, i.e. the ones of reading it, are part of
-    # the result exactly once; every check below reports only what it added
-    # check the document
     try:
+        for _, category, enabled in options._categories():
+            doc.setConsistencyChecks(category, enabled)
+        if comp_doc is not None:
+            comp_doc.setOverrideCompFlattening(not options.comp_flat_model)
         results_internal: ValidationResult
         if options.internal_consistency:
             results_internal = _check_consistency(doc, internal_consistency=True)
@@ -1048,23 +1145,24 @@ def _validate_libsbml(
             doc, internal_consistency=False, units_consistency=options.units_consistency
         )
     finally:
+        doc.setApplicableValidators(saved_validators)
         doc.getErrorLog().clearLog()
         for i in range(saved_log.getNumErrors()):
             doc.getErrorLog().add(saved_log.getError(i))
         if comp_doc is not None:
             comp_doc.setOverrideCompFlattening(override_flattening)
 
-    # sum up
-    vresults = ValidationResult.from_results(
-        [results_read, results_internal, results_not_internal]
-    )
+    vresults = results_read
+    for stage in (results_internal, results_not_internal):
+        vresults.errors.extend(stage.errors)
+        vresults.warnings.extend(stage.warnings)
+    vresults._set_coverage(options, comp_doc is not None)
 
     _print_report(
         title=title,
         link=uri,
         result=vresults,
         options=options,
-        comp=comp_doc is not None,
         seconds=time.perf_counter() - current,
     )
 

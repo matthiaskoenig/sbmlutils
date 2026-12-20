@@ -1,6 +1,7 @@
 """Validation of the annotations of a model against the registry."""
 
 import logging
+from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
     import pandas as pd
 
 logger = logging.getLogger(__name__)
+_COLUMNS = ("id", "object", "name", "resource")
 
 
 def validate_sbml_annotations(source: Path | str) -> "pd.DataFrame":
@@ -33,7 +35,7 @@ def validate_sbml_annotations(source: Path | str) -> "pd.DataFrame":
 
     element: libsbml.SBase
     invalid_annotations: list = []
-    for element in all_elements(doc):
+    for element in chain((doc,), all_elements(doc)):
         if element.isSetAnnotation():
             cvterm: libsbml.CVTerm
             cvterms = element.getCVTerms()
@@ -54,7 +56,7 @@ def validate_sbml_annotations(source: Path | str) -> "pd.DataFrame":
                                 "resource": resource_uri,
                             }
                         )
-    df = pd.DataFrame(invalid_annotations)
+    df = pd.DataFrame(invalid_annotations, columns=_COLUMNS)
     _print_invalid_annotations(source, invalid_annotations)
     return df
 
@@ -85,10 +87,8 @@ def _print_invalid_annotations(
         ),
         title_justify="left",
     )
-    for column in ("id", "object", "name", "resource"):
+    for column in _COLUMNS:
         table.add_column(column, overflow="fold")
     for row in invalid_annotations:
-        table.add_row(
-            *(Text(row[column]) for column in ("id", "object", "name", "resource"))
-        )
+        table.add_row(*(Text(row[column]) for column in _COLUMNS))
     console.print(table)

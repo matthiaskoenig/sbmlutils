@@ -117,7 +117,7 @@ The Rust engine writes vCard 3 for Level 3 Version 1 and vCard 4 for Version 2. 
 
 ## From a spreadsheet
 
-Annotating an existing model, or keeping the annotations of a large model outside the code, is done with an annotation file - an Excel sheet, a csv or a tsv - with one annotation per row:
+Use one row per annotation in an Excel workbook, CSV or TSV file. You can apply the same table to several models.
 
 | pattern | sbml_type | annotation_type | qualifier | resource | name |
 | --- | --- | --- | --- | --- | --- |
@@ -127,10 +127,14 @@ Annotating an existing model, or keeping the annotations of a large model outsid
 | `^glc$` | species | formula | | C6H12O6 | |
 | `^atp$` | species | charge | | -4 | |
 
-- `pattern` selects IDs with a regular expression. Use `^glc$` for an exact match or `^glc` for all IDs starting with `glc`. Leave the pattern empty for the document.
-- `sbml_type` narrows the search to a `document`, `model`, `unit`, `reaction`, `species`, `compartment`, `parameter`, `rule` or `fbc:geneproduct`. Use `reaction` for a transport reaction. For a rule, match the variable it sets.
+- `pattern` selects IDs with a regular expression. Use `^glc$` for an exact match or `^glc` for all IDs starting with `glc`. Leave it empty only for the document. Use `.*` for all IDs of one type. Exact patterns such as `^glc$` use the ID index, so they work well in large tables.
+- `sbml_type` narrows the search to a `document`, `model`, `unit`, `reaction`, `species`, `compartment`, `parameter`, `event`, `rule` or `fbc:geneproduct`. Use `reaction` for a transport reaction. For a rule, match the variable it sets.
 - `annotation_type` selects the operation. Use `rdf` for a MIRIAM annotation. Use `formula` or `charge` to set the corresponding FBC species attribute.
 - `name` helps people read the table. The writer leaves it out of the model.
+
+A hash at the start of the first cell marks a comment row. A hash within a URL stays part of that URL. The reader keeps identifiers such as `NA` as text. In Excel, format cells as text before entering values with leading zeros.
+
+If a pattern matches nothing, the warning identifies the row, target type and pattern. Use `create_model(..., strict=True)` to catch those misses before writing. Each annotated element needs a unique `metaId`. The writer reserves the IDs you supply and adds a numeric suffix to a generated ID if needed. Two explicit copies of the same ID cause an error.
 
 To annotate an existing file, call `annotate_sbml`.
 
@@ -156,11 +160,11 @@ create_model(
 )
 ```
 
-With Rust, `create_model` applies supported table entries to the native definition before validation. Patterns can select models, units, compartments, species, reactions and parameters. Formula and charge entries require FBC species. The input model stays unchanged. Document, rule and gene product targets use the reference annotator, as do calls returning a mutable libSBML document.
+With Rust, `create_model` applies supported table entries to the native definition before validation. Patterns can select models, units, compartments, species, reactions and parameters. Formula and charge entries require FBC species. The input model stays unchanged. Document, event, rule and gene product targets use the reference annotator, as do calls returning a mutable libSBML document.
 
 ## Validating annotations
 
-`validate_sbml_annotations` checks every annotation of a model against the identifiers.org registry and returns the ones which do not resolve:
+`validate_sbml_annotations` checks CV terms on the document and its elements against the identifiers.org registry. The result has the columns `id`, `object`, `name` and `resource`, even when every resource passes.
 
 ```python
 from sbmlutils.metadata.validator import validate_sbml_annotations
@@ -169,4 +173,4 @@ df = validate_sbml_annotations("model.xml")
 print(df)
 ```
 
-This queries the registry, so it needs network access on the first run; pymetadata caches the responses.
+The first registry lookup needs network access. pymetadata caches the responses.

@@ -192,3 +192,30 @@ def test_layout_metadata(tmp_path: Path) -> None:
     assert parsed.layouts
     assert parsed.layouts[0].species_glyphs[0].annotations == [term]
     assert not parsed.species[0].annotations
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_layout_reusable_after_3d_write(tmp_path: Path, strict: bool) -> None:
+    """Both writers place connectors at depth midpoints and leave no SWIG state."""
+    model = _model()
+    assert model.layouts is not None
+    diagram = model.layouts[0]
+    diagram.depth = 60
+    reaction = diagram.reaction_glyphs[0]
+    reaction.z, reaction.depth = 40, 5
+    for glyph in diagram.species_glyphs:
+        glyph.z, glyph.depth = 10, 4
+    path = tmp_path / "diagram.xml"
+    with use_rust():
+        f.create_model(model, path, strict=strict, validate=False)
+    merged = f.Model.merge_definitions([model, f.Model("other")])
+    assert merged.layouts is not None
+    assert len(merged.layouts) == 2
+    doc = libsbml.readSBMLFromFile(str(path))
+    rg = doc.getModel().getPlugin("layout").getLayout(0).getReactionGlyph(0)
+    assert rg.getNumSpeciesReferenceGlyphs() == 3
+    for i in range(3):
+        link = rg.getSpeciesReferenceGlyph(i)
+        line = link.getCurve().getCurveSegment(0)
+        expected = (12, 42.5) if link.getSpeciesGlyphId() == "ge" else (42.5, 12)
+        assert (line.getStart().getZOffset(), line.getEnd().getZOffset()) == expected

@@ -20,6 +20,7 @@ import libsbml
 from sbmlutils.metadata import BQB, BQM, SBO, annotator
 from sbmlutils.metadata.annotator import Annotation
 from sbmlutils.notes import Notes, NotesFormat, detect_format
+from sbmlutils.utils import allocate_metaid, register_metaid
 from sbmlutils.validation import (
     ScopedLossCollector,
     check,
@@ -787,11 +788,14 @@ type OptionalAnnotationsType = Sequence[AnnotationType] | None
 
 
 class _ParsedAnnotations(list[AnnotationType]):
-    """Carry unrecognized XML through the existing factory constructors."""
+    """Carry additional parsed metadata through the existing factory constructors."""
 
-    def __init__(self, extra: str) -> None:
+    def __init__(
+        self, extra: str | None = None, lists: dict[str, Sbase] | None = None
+    ) -> None:
         super().__init__()
         self.extra = extra
+        self.lists = lists
 
 
 def set_notes(
@@ -931,7 +935,7 @@ def _comp_plugin(sbase: libsbml.SBase, what: str) -> Any:
     Raises:
         ValueError: if the object has no comp plugin, which `create_model`
             gives every model with comp content, see
-            `Model._has_comp_content`
+            `Model._required_packages`
     """
     return _package_plugin(sbase, "comp", what)
 
@@ -960,6 +964,15 @@ def _fbc_plugin(sbase: libsbml.SBase, what: str) -> Any:
 class Sbase:
     """Base class of all SBML objects."""
 
+    _list_metadata: dict[str, Sbase] | None = None
+
+    @property
+    def list_metadata(self) -> dict[str, Sbase]:
+        """Fields on the XML lists owned by this element, keyed by SBML list name."""
+        if self._list_metadata is None:
+            self._list_metadata = {}
+        return self._list_metadata
+
     def __init__(
         self,
         sid: str | None = None,
@@ -985,6 +998,8 @@ class Sbase:
         self._annotation_extra = (
             annotations.extra if isinstance(annotations, _ParsedAnnotations) else None
         )
+        if isinstance(annotations, _ParsedAnnotations) and annotations.lists:
+            self._list_metadata = annotations.lists
         self.annotations: list[AnnotationType] = (
             list(annotations) if annotations else []
         )
@@ -1187,6 +1202,7 @@ class Sbase:
         if Sbase._authoring_hints.get():
             self._report_missing_fields()
         if self.metaId is not None:
+            register_metaid(self.metaId)
             _check_attribute(
                 sbase.setMetaId(self.metaId), sbase, "metaid", self.metaId, self
             )
@@ -1215,6 +1231,12 @@ class Sbase:
 
         if self.keyValuePairs is not None:
             self.create_key_value_pairs(sbase, model)
+
+        if self._list_metadata:
+            from sbmlutils.factory._lists import write_list_fields
+
+            for tag, fields in self._list_metadata.items():
+                write_list_fields(sbase, tag, fields, model)
 
     @classmethod
     def _port_reference_for(
@@ -1302,7 +1324,7 @@ class Sbase:
 
         The one predicate which decides whether a port is written. Both users
         ask it: `create_port`, which reports the reason and writes nothing,
-        and `Model._has_comp_content`, which does not count such a port as
+        and `Model._required_packages`, which does not count such a port as
         comp content, so that a model whose only comp construct is a port
         which cannot be written declares no comp package and leaves no empty
         comp namespace behind. Both hand over the SBML level and version of
@@ -1381,7 +1403,7 @@ class Sbase:
         A port which references nothing of its own is made to reference this
         element, by the reference `_port_reference_for` names for the
         document being written: its id, its unit id or its metaid. A port which cannot be written is
-        reported here, once, and `Model._has_comp_content` asks the same
+        reported here, once, and `Model._required_packages` asks the same
         predicate so that it does not declare comp for it, see `_port_loss`.
 
         Args:
@@ -1433,7 +1455,7 @@ class Sbase:
                 # its id where it has one, even when the port references it
                 # by its metaid
                 p.setName(f"Port of {self.sid if self.sid is not None else target}")
-                p.setMetaId(port_sid)
+                p.setMetaId(allocate_metaid(port_sid))
                 sbo = SBO.PORT.curie
                 p.setSBOTerm(sbo)
 

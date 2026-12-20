@@ -88,18 +88,13 @@ def test_model_keys_pinned() -> None:
 
 
 def test_strict_merge_takes_the_last_model() -> None:
-    """Test that `merge_definitions` overwrites `strict` with the value of the last model that sets it.
-
-    `strict` is a scalar in `Model._keys` (`None`, not `list`), like
-    `conversionFactor`: `merge_definitions` does not concatenate it, it takes the
-    value of the last model of the sequence which sets it, `None` included.
-    """
+    """An explicit False overrides True, while an omitted strict flag inherits it."""
     m1 = Model("m1", strict=True)
     m2 = Model("m2", strict=False)
 
     assert Model.merge_definitions(models=[m1, m2]).strict is False
     assert Model.merge_definitions(models=[m2, m1]).strict is True
-    assert Model.merge_definitions(models=[m1, Model("m3")]).strict is None
+    assert Model.merge_definitions(models=[m1, Model("m3")]).strict is True
 
 
 def test_creator_merge() -> None:
@@ -237,3 +232,44 @@ def test_units_merge_copies_unit_definitions(tmp_path: Path) -> None:
     create_model(model=m1, filepath=sbml_path)
     doc: libsbml.SBMLDocument = libsbml.readSBMLFromFile(str(sbml_path))
     assert doc.getModel().getUnitDefinition("mM").getName() == "millimolar"
+
+
+def test_merge_keeps_defaults_and_equivalent_units(tmp_path: Path) -> None:
+    """Compare the written units as well as the Python definitions."""
+    first = Model(
+        "first",
+        name="original",
+        model_units=ModelUnits(time="tick"),
+        conversionFactor="k",
+        units=[UnitDefinition("tick", "ms")],
+        parameters=[Parameter("k", 3, unit="tick")],
+    )
+    second = Model(
+        "second",
+        model_units=ModelUnits(volume="litre"),
+        units=[UnitDefinition("tick", units=[Unit("second", scale=-3)])],
+    )
+    path = tmp_path / "combined.xml"
+    merged = create_model([first, second], path, strict=True, validate=False).model
+    assert merged.model_units is not first.model_units
+    doc = libsbml.readSBMLFromFile(str(path))
+    model = doc.getModel()
+    assert model.getName() == "original"
+    assert model.getTimeUnits() == "tick"
+    assert model.getVolumeUnits() == "litre"
+    assert model.getConversionFactor() == "k"
+    assert model.getNumUnitDefinitions() == 1
+    assert model.getParameter("k").getUnits() == "tick"
+
+
+def test_merge_rejects_rescaling_before_write(tmp_path: Path) -> None:
+    """Conflicting definitions could silently change the meaning of parameters."""
+    path = tmp_path / "combined.xml"
+    path.write_bytes(b"keep")
+    models = [
+        Model(name, units=[UnitDefinition("tick", name)])
+        for name in ("second", "minute")
+    ]
+    with pytest.raises(ValueError, match=r"tick.*second.*minute"):
+        create_model(models, path, strict=True)
+    assert path.read_bytes() == b"keep"

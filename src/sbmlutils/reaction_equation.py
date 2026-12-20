@@ -287,32 +287,3 @@ def _legacy_equation(text: str) -> ReactionEquation:
         ],
         arrow.startswith("<"),
     )
-
-
-# -----------------------------------------------------------------------------
-if __name__ == "__main__":
-    examples = [
-        # constant stoichiometry
-        "1.0 S1 + 2 S2 => 2.0 P1 + 2 P2 [M1, M2]",
-        "c__gal1p => c__gal + c__phos",
-        "e__h2oM <-> c__h2oM",
-        "3 atp + 2.0 phos + ki <-> 16.98 tet",
-        "c__gal1p => c__gal + c__phos [c__udp, c__utp]",
-        "A_ext => A []",
-        "=> cit",
-        "acoa =>",
-        # variable stoichiometry
-        "fS1 S1 + 2 S2 => 2.0 P1 + 2 P2 [M1, M2]",
-        "f1 c__gal1p => f1 c__gal + f1 c__phos",
-        "f1 * e__h2oM <-> f1 * c__h2oM",
-        "3 atp + 2.0 phos + ki <-> stet tet",
-        "f * c__gal1p => f * c__gal + f * c__phos [c__udp, c__utp]",
-        "A_ext => f * A []",
-        "=> f * cit",
-        "f * acoa =>",
-    ]
-
-    for equation_str in examples:
-        console.rule(Text(equation_str), style="white")
-        eq = ReactionEquation.from_str(equation_str)
-        eq.info()

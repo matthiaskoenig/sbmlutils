@@ -202,7 +202,7 @@ class _CraftedOmex:
 
         pymetadata validates the location of a `ManifestEntry` and refuses an
         absolute or escaping one, so the hostile entry a crafted archive could
-        carry is built without validation: `_contained_path` of sbmlutils is
+        carry is built without validation: `contained_path` of sbmlutils is
         what the tests below exercise, not the validation of pymetadata.
         """
         return [
@@ -272,7 +272,7 @@ def test_manifest_entry_rejects_hostile_location(location: str) -> None:
     """The validation of pymetadata refuses an absolute or escaping location.
 
     This is the first line of defense and the reason the tests above build the
-    entry without validation; `_contained_path` stays as the second one for an
+    entry without validation; `contained_path` stays as the second one for an
     entry which did not come through the validation.
     """
     with pytest.raises(ValueError, match="location"):

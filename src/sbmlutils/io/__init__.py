@@ -12,18 +12,36 @@ __all__ = [
     "create_report",
     "export_ode",
     "read_sbml",
+    "read_sbml_checked",
     "sbml_to_antimony",
+    "validate_doc",
     "validate_sbml",
     "write_sbml",
+    "write_sbml_checked",
 ]
 
 if TYPE_CHECKING:
-    from .sbml import read_sbml, validate_sbml, write_sbml
+    from sbmlutils.validation import validate_doc
+
+    from .sbml import (
+        read_sbml,
+        read_sbml_checked,
+        validate_sbml,
+        write_sbml,
+        write_sbml_checked,
+    )
 
 
 def __getattr__(name: str) -> Any:
     """Load the libSBML document API only when requested."""
-    if name in {"read_sbml", "validate_sbml", "write_sbml"}:
+    if name in {
+        "read_sbml",
+        "read_sbml_checked",
+        "validate_doc",
+        "validate_sbml",
+        "write_sbml",
+        "write_sbml_checked",
+    }:
         from . import sbml
 
         value = getattr(sbml, name)

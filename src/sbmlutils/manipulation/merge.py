@@ -7,6 +7,7 @@ a single model.
 import logging
 from collections.abc import Mapping
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import libsbml
 
@@ -16,6 +17,28 @@ from sbmlutils.utils import contained_path
 from sbmlutils.validation import ValidationOptions, log_sbml_errors_for_doc
 
 logger = logging.getLogger(__name__)
+
+
+def _check_merge_paths(
+    inputs: Mapping[str, Path | str], outputs: Mapping[str, Path]
+) -> None:
+    """Reject overlapping files before writing, including links to inputs."""
+    paths: dict[Path, str] = {}
+    files: dict[tuple[int, int], str] = {}
+    for is_input, entries in ((True, inputs), (False, outputs)):
+        for name, value in entries.items():
+            path = Path(value).resolve()
+            role = f"input '{name}'" if is_input else name
+            other = paths.setdefault(path, role)
+            if path.exists():
+                stat = path.stat()
+                other = files.setdefault((stat.st_dev, stat.st_ino), other)
+            elif is_input:
+                raise OSError(f"Path for SBML file does not exist: {path}")
+            if not is_input and other != role:
+                raise ValueError(
+                    f"Merge path collision between {other} and {role} at '{path}'."
+                )
 
 
 def merge_sbml_files(
@@ -39,6 +62,8 @@ def merge_sbml_files(
         ...
     }
     The model ids are used as ids for the ExternalModelDefinitions.
+    File names are checked before conversion. If a generated path would
+    overwrite an input or a different output, the merge raises ValueError.
     Every model is converted to the SBML level and version of the merged model
     and written as `<model_id>_L3.xml` next to the merged model, which names
     it by its file name. A relative path is relative to the working directory,
@@ -86,33 +111,37 @@ def merge_sbml_files(
     merged_path = contained_path(output_dir, f"{merged_id}.xml")
     flat_path = contained_path(output_dir, f"{merged_id}_flat.xml") if flatten else None
 
-    # the source of an external model definition is resolved relative to the
-    # merged document, which is written into the same directory
-    sources: dict[str, str] = {}
-    for model_id, model_path in model_paths.items():
-        path = Path(model_path)
-        if not path.exists():
-            raise OSError(f"Path for SBML file does not exist: {path}")
+    outputs = {f"converted '{sid}'": path for sid, path in converted_paths.items()}
+    outputs["merged model"] = merged_path
+    if flat_path is not None:
+        outputs["flat model"] = flat_path
+    _check_merge_paths(model_paths, outputs)
 
-        doc = read_sbml(path)
-        if doc.getModel() is None:
-            raise ValueError(f"SBML file has no model to merge: {path}")
-        if not doc.setLevelAndVersion(sbml_level, sbml_version):
-            log_sbml_errors_for_doc(doc)
-            raise ValueError(
-                f"SBML file cannot be converted to SBML "
-                f"L{sbml_level}V{sbml_version}: {path}"
-            )
-        path_converted = converted_paths[model_id]
-        write_sbml(doc, path_converted)
-        sources[model_id] = path_converted.name
+    # Finish every conversion before publishing any of them. Only validate
+    # at the final location so relative external references resolve correctly.
+    with TemporaryDirectory(dir=output_dir) as staging:
+        for model_id, model_path in model_paths.items():
+            doc = read_sbml(Path(model_path))
+            if doc.getModel() is None:
+                raise ValueError(f"SBML file has no model to merge: {model_path}")
+            if not doc.setLevelAndVersion(sbml_level, sbml_version):
+                log_sbml_errors_for_doc(doc)
+                raise ValueError(
+                    f"SBML file cannot be converted to SBML "
+                    f"L{sbml_level}V{sbml_version}: {model_path}"
+                )
+            write_sbml(doc, Path(staging) / f"{model_id}_L3.xml")
+        for model_id, path in converted_paths.items():
+            (Path(staging) / f"{model_id}_L3.xml").replace(path)
 
-        if validate_input:
+    if validate_input:
+        for model_id, path in converted_paths.items():
             validate_sbml(
-                source=path_converted,
-                title=str(path),
+                source=path,
+                title=str(model_paths[model_id]),
                 validation_options=validation_options,
             )
+    sources = {sid: path.name for sid, path in converted_paths.items()}
 
     # create comp model
     merged_doc: libsbml.SBMLDocument = _create_merged_doc(
@@ -128,13 +157,9 @@ def merge_sbml_files(
     # the document as written: libsbml resolves the external model definitions
     # of a document it has read against its location, but the consistency
     # check of the document built in memory does not
-    merged_doc = read_sbml(merged_path)
-    if validate:
-        validate_sbml(
-            source=merged_path,
-            validation_options=validation_options,
-            title=str(merged_path),
-        )
+    merged_doc = read_sbml(
+        merged_path, validate=validate, validation_options=validation_options
+    )
 
     if flat_path is not None:
         comp.flatten_sbml(sbml_path=merged_path, sbml_flat_path=flat_path)

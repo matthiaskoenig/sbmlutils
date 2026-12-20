@@ -11,74 +11,105 @@ from sbmlutils.validation import ValidationOptions
 result = validate_sbml("model.xml")
 print(result.backend, result.complete)
 print(result.error_count, result.warning_count)
-if result.rust_report is not None:
-    print(result.rust_report["skipped"])
+print(result.enabled_checks, result.skipped_checks)
 ```
 
-Check `result.backend` and `result.complete` together. If you see `rust` and `False`, a clean result means the requested Rust checks found no errors. Some SBML rules may still be unchecked.
+Check `result.backend` and `result.complete` together. A clean result means the selected checks found no errors. Rust checks a subset of SBML rules, so it always reports `complete=False`. A libSBML run also reports `False` if you disabled applicable categories or requested additional specification checks that only Rust provides. Use `enabled_checks` to see the selected categories and `skipped_checks` to see the limits of this run.
 
 ### Choose a validation profile
 
 | When to use it | Options to pass to `validate_sbml` |
 | --- | --- |
-| Check a model as you edit it | Omit the options for the default Rust checks on supported Level 3 Core files. |
+| Check Level 3 Core and supported packages | Omit the options. The default enables all categories, including the additional specification rules. |
 | Skip dimensional analysis while iterating | `ValidationOptions.fast()` |
-| Include supported packages and all consistency categories | `ValidationOptions.full()` |
-| Check additional Level 3 specification rules | `ValidationOptions.specification()` |
-| Run the libSBML reference validator | `ValidationOptions(backend="libsbml")` |
+| Request the default checks explicitly | `ValidationOptions.full()` or `ValidationOptions.specification()` |
+| Compare the common rule set with libSBML | `ValidationOptions(specification_checks=False)` |
+| Run the libSBML reference validator | `ValidationOptions.reference()` |
 
 For example, to check a file with libSBML before sending it to a collaborator, run the following.
 
 ```python
-reference = validate_sbml("model.xml", ValidationOptions(backend="libsbml"))
+reference = validate_sbml("model.xml", ValidationOptions.reference())
+if not reference.complete or not reference.is_valid():
+    raise ValueError("Check the validation report before sharing the model")
 ```
 
 `validate_sbml` accepts a path or an SBML string. Malformed input produces a result with read errors. A missing path raises `FileNotFoundError`. The `max_bytes` limit applies to UTF-8 input or decompressed file bytes. Set `allow_external_models=False` to reject external comp references.
 
+### Choose how to handle errors
+
+| Function in `sbmlutils.io` | What you get |
+| --- | --- |
+| `validate_sbml`, `validate_doc` | A `ValidationResult` for a file, XML string or libSBML document. |
+| `read_sbml`, `write_sbml` | The document, XML string or `None` for file output. Set `validate=True` to print findings or `raise_on_error=True` to validate and stop on errors. |
+| `read_sbml_checked`, `write_sbml_checked` | A pair containing the usual return value and the `ValidationResult`. |
+
+For example, to inspect the input and then check the exact XML that you will send to another tool, use the checked functions. The document can still contain errors when reading succeeds. An unreadable input raises `ValueError`.
+
+```python
+from sbmlutils.io import read_sbml_checked, write_sbml_checked
+from sbmlutils.validation import ValidationOptions
+
+doc, initial = read_sbml_checked("model.xml")
+if initial.is_valid():
+    xml, final = write_sbml_checked(
+        doc, validation_options=ValidationOptions.reference()
+    )
+    print(final.backend, final.error_count)
+```
+
+All six functions accept `validation_options=`. The original `validate_doc(doc, options=...)` spelling and positional arguments still work. Supply only one spelling. The read and write functions use the selected checks when raising. A failed `write_sbml` validation leaves the file in place. To protect an existing destination while building a factory model, use [atomic output](#while-the-model-is-created).
+
+To summarize a batch, call `ValidationResult.from_results(results)`. Its `components` preserve each result and its native report. The aggregate backend is `mixed` if both engines contributed. A check can appear in both lists if it ran on one input and was skipped on another.
+
 ## Rust validation
 
-The default `backend="rust"` and the older `"auto"` setting follow the same policy. Both use Rust on supported Level 3 Version 1 and Version 2 inputs. If the reader reports a problem, a package is unsupported, an external model needs resolution or a native limit is reached, sbmlutils falls back to libSBML. Failed flattening, truncated reports and unavailable bindings also trigger this fallback. The `use_python()` context selects the reference path directly.
+The default `backend="rust"` and the older `"auto"` setting use Rust for supported Level 3 Version 1 and Version 2 inputs. Unsupported formats or packages, existing reader diagnostics, truncated reports and unavailable bindings can trigger a libSBML fallback. The `use_python()` context selects the reference path directly. To catch an unexpected fallback in tests, use `with use_rust(allow_fallback=False):`.
 
 When you pass a mutable document to `validate_doc`, the reported line numbers refer to a serialized snapshot. To locate a problem in the original file, pass its path to `validate_sbml`.
 
 ### Inspect individual Rust findings
 
-Use `validate_sbml_rust` when you need the native report without automatic fallback. It raises `ValueError` on malformed XML or unsupported inputs.
+Use `validate_document` when you need the native report without automatic fallback. It raises `ValueError` on malformed XML or unsupported inputs.
 
 ```python
-from sbmlutils.native import validate_sbml_rust
+from sbmlutils.native import validate_document
 
-report = validate_sbml_rust("model.xml")
+report = validate_document("model.xml")
 for finding in report["findings"]:
     print(finding["line"], finding["code"], finding["message"])
 ```
 
-Each finding includes a severity, libSBML rule ID, element, optional element ID, message and one-based source coordinates. Check `skipped` for omitted checks. The report sets `complete` to `False`. If there are more than 1,024 findings, it prioritizes errors and sets `truncated` to `True`.
+Each finding includes a severity, libSBML rule ID, element, optional element ID, message and one-based source coordinates. Check `skipped` for omitted checks. The report sets `complete` to `False`. The direct API returns up to 1,024 findings, prioritizing errors. The high-level API requests up to 16,384 findings on engines exposing `VALIDATION_EXTENDED_REPORT`. If a report is still truncated, the high-level API falls back to libSBML.
 
 ### What Rust checks
 
+The [standard installation](performance.md#installation) includes the expanded package and unit checks.
+
 - **Structure and identifiers.** The validator checks where elements appear, how many items a list contains, attributes, numbers, references and initial values. It checks SBO terms and their placement against the libSBML 5.22.0 ontology snapshot.
-- **Math.** Checks include function arguments, scope, operator arity, dependency cycles, species in kinetic laws and selected Version 1 Boolean and numeric types. The validator distinguishes ordinary feedback in a rate rule from circular derivative references through `rateOf`.
-- **Units.** The unit pass tracks scales, multipliers and fractional powers through expressions such as piecewise functions, delays and `rateOf`. It also checks conversion factors, triggers, constraints, event assignments and algebraic rules. It infers units through user-defined functions up to a nesting limit.
-- **Packages.** Checks include FBC bounds, objectives, strict stoichiometries and gene associations, comp references and distrib uncertainty types and numeric attributes. Internal model definitions get their own FBC and distrib checks. See [consistency checks](#consistency-checks) for package versions.
+- **Math.** Checks include function arguments, scope, operator arity, dependency cycles, species in kinetic laws and Version 1 Boolean and numeric types. The validator follows arguments through nested function calls, including functions that return one of their arguments. It checks MathML inside distrib parameters, Qual function terms and Spatial analytic volumes. The validator distinguishes ordinary feedback in a rate rule from circular derivative references through `rateOf`.
+- **Units.** The unit pass tracks scales, multipliers and fractional powers through expressions such as piecewise functions, delays and `rateOf`. It also checks conversion factors, triggers, constraints, event assignments and algebraic rules. It follows user-defined functions and constant expressions in exponents. When the validator cannot resolve dimensions or reaches its work limit, it lists the reason in `skipped_checks`.
+- **Packages.** Rust checks FBC bounds, objectives, strict stoichiometries and gene associations. It resolves distrib references within each model and checks duplicate statistics, conflicting values and interval bounds. Multi reactions inherit Core reaction checks. Spatial checks include compressed sample grids, triangle indices and mesh topology. See [consistency checks](#consistency-checks) for package versions.
 
 For algebraic rules the validator builds a bipartite graph of equations and variables. Rule 10601 indicates that the equations cannot be matched to distinct variables. This checks structure, without solving the equations. For example, three algebraic equations involving only x and y remain structurally overdetermined when the model also declares an unrelated z. Rust flags this case even when libSBML accepts it.
 
-An empty list cannot certify validity. Complete XML and package schemas, general MathML type inference, external model digests and unrestricted unit conversion remain outside the profile. Extreme unit scales and secondary diagnostics on malformed input can differ from libSBML. See the [differential checks](performance.md#rust-validation-against-libsbml).
+An empty findings list cannot certify validity. Rust does not check every XML schema constraint, package interaction or ontology term. Recursive functions can leave MathML types unresolved. Extreme unit scales and secondary diagnostics on malformed input can differ from libSBML. See the [differential checks](performance.md#rust-validation-against-libsbml).
 
-The specification profile is tested against 4,358 Level 3 validator fixtures from libSBML 5.22.0. The comparison checks the rule targeted by each fixture. One positive fixture omits required species feature values, which the Rust profile flags under [Multi rule 21407](https://sbml.org/specifications/sbml-level-3/version-1/multi/sbml-multi-version-1-release-2.pdf#page=69). These checks do not establish full specification coverage.
+The specification profile is tested against 4,358 Level 3 validator fixtures from libSBML 5.22.0. The comparison checks the rule targeted by each fixture. One positive fixture omits required species feature values, which the Rust profile flags under [Multi rule 21407](https://sbml.org/specifications/sbml-level-3/version-1/multi/sbml-multi-version-1-release-2.pdf#page=69). The test also restores the two missing lists in memory, then removes each in turn. It expects no violations on the repaired model and one for each individual omission.
 
 ### Hierarchical models
 
-The Rust checker indexes each internal model definition independently. It checks submodel cycles, nested references, ports, replacements and deletions, then validates the flattened model. The `sources` argument maps source names to XML strings or trusted paths. Only paths you pass directly are read. An XML reference never triggers a network request or a file read. Supply nested names relative to the main document after resolving each reference against the directory containing it.
+Rust checks each internal model definition, follows submodel references and checks the flattened model. The specification profile checks supplied external documents and verifies any declared `comp:md5` against the original UTF-8 bytes. A checksum mismatch is an error. Strict dimensional findings in a dependency appear as warnings on the parent because replacements can supply units. Invalid unit references remain errors. When you give `validate_sbml` a file, it resolves local sources relative to each referring file. For untrusted files, pass `allow_external_models=False`. XML strings have no implicit base directory. A missing source or failed flattening makes the result invalid.
+
+The lower-level `validate_document` reads only the inputs you supply. Its `sources` argument maps source names to XML strings, open documents or trusted paths. Resolve each nested reference relative to its referring document and use the resulting name relative to the main document.
 
 ```python
 from pathlib import Path
 
-from sbmlutils.native import validate_sbml_rust
+from sbmlutils.native import validate_document
 from sbmlutils.validation import ValidationOptions
 
-report = validate_sbml_rust(
+report = validate_document(
     Path("main.xml"),
     sources={"parts/liver.xml": Path("parts/liver.xml")},
     validation_options=ValidationOptions.specification(),
@@ -96,15 +127,15 @@ if hierarchy:
 
 Source findings include definition diagnostics and structural problems introduced by composition. For example, deleting a parameter referenced by a rule produces 1090105 and 10215. Generated model diagnostics use line numbers in the flattened XML. This view also includes a separate strict unit check. Some findings appear in both views, so keep the two lists separate. Always inspect the hierarchy status. A failed or unresolved composition has no flattened report.
 
-`create_model`, `build_document` and `edit_sbml` use the same Rust default. Pass `validation_options=ValidationOptions(backend="libsbml")` for reference validation. The two XML helpers raise on errors from the selected checks and return only XML. For strict factory output, `create_model(..., raise_on_error=True)` always uses libSBML. See the [validation benchmark](performance.md#rust-validation-against-libsbml) for measured coverage.
+`create_model`, `build_document` and `edit_document` use the same Rust default. The two XML helpers raise on errors from the selected checks and return only XML. Pass `validation_options=ValidationOptions.reference()` for libSBML. See the [validation benchmark](performance.md#rust-validation-against-libsbml) for measured coverage.
 
 ## Consistency checks
 
-The default uses Rust for supported Core documents and sends package models to libSBML. `ValidationOptions.full()` selects all reference consistency categories and opts into native package checks. On a wheel exposing `VALIDATION_SPECIFICATION`, `ValidationOptions.specification()` also enables additional Level 3 rules. The latter reports `sbml-specification/1` in `result.rust_report["profile"]`. The two profiles can disagree when libSBML omits a check or stops after an earlier error.
+The default profile, `sbml-specification/1`, enables all implemented Rust checks. It can report additional findings when libSBML omits a check or stops after an earlier error. For a direct comparison, use `ValidationOptions(specification_checks=False)` to select `sbml-core/1`, then run `ValidationOptions.reference()` on the same input. Both Rust profiles report their limits in `result.skipped_checks`.
 
 The new engine recognizes comp, distrib, FBC, Groups, Layout, Multi, Qual, Render, Spatial and Extended Math. FBC supports versions 1 to 3 and the other packages support version 1. Supported namespaces depend on the installed wheel. The checks include qualitative transition references, membership cycles, species features, glyph and style references, spatial geometry, sampled array lengths and triangle connectivity. Coverage varies by package.
 
-Older wheels without the specification profile trigger the libSBML fallback in `validate_sbml`. Inspect `result.backend` before relying on native checks. Use `validate_sbml_rust` to require Rust and receive a `ValueError` when the selected profile is unavailable. Levels 1 and 2 still require the reference backend.
+Older wheels without the specification profile trigger the libSBML fallback in `validate_sbml`. Inspect `result.backend` before relying on native checks. Use `validate_document` to require Rust and receive a `ValueError` when the selected profile is unavailable. Levels 1 and 2 still require the reference backend.
 
 `ValidationOptions.fast()` skips dimensional analysis. Unit identifiers and MathML references remain checked. Customize either preset with `dataclasses.replace` or construct the options directly.
 
@@ -113,7 +144,7 @@ from sbmlutils.validation import ValidationOptions
 
 options = ValidationOptions(
     backend="rust",
-    rust_packages=True,  # opt into supported package checks
+    rust_packages=True,  # check supported packages with Rust
     specification_checks=True,  # include additional Level 3 rules
     general_consistency=True,  # the SBML language constructs
     identifier_consistency=True,  # the identifiers used in the model
@@ -129,9 +160,9 @@ options = ValidationOptions(
 )
 ```
 
-The standard installation includes the configurable validator through sbmlsim-core 0.98.0. For a standalone wheel, use sbmlutils-core 0.3.0 or later. With an older standalone wheel, customized categories and package inputs use libSBML in the high-level API. The direct Rust API rejects unsupported category overrides.
+The standard installation includes the configurable validator through sbmlsim-core 0.99.0. For a standalone wheel, use sbmlutils-core 0.4.0 or later. With an older standalone wheel, customized categories and package inputs use libSBML in the high-level API. The direct Rust API rejects unsupported category overrides.
 
-Pass `validation_options=ValidationOptions(comp_flat_model=False)` to `validate_sbml_rust` to check the source and internal definitions without instantiating the hierarchy. When enabled, flattened models inherit the same category settings. XML reader diagnostics remain active when consistency checks are disabled. The internal pass can report a persisted invalid field a second time.
+Pass `validation_options=ValidationOptions(comp_flat_model=False)` to `validate_document` to check the source and internal definitions without instantiating the hierarchy. When enabled, flattened models inherit the same category settings. XML reader diagnostics remain active when consistency checks are disabled. The internal pass can report a persisted invalid field a second time.
 
 `modeling_practice` controls recommendations such as a missing initial parameter value. Missing units belong to unit consistency.
 
@@ -154,7 +185,16 @@ result = create_model(
 
 The check runs after spreadsheet annotations have been applied. By default, you can inspect errors and warnings in `result.validation` and keep working. Pass `validate=False` to skip this step and leave `result.validation` as `None`.
 
-If a script should stop on validation errors, set `raise_on_error=True`. This enables validation even if you also passed `validate=False`. The resulting `SBMLValidationError` is a subclass of `ValueError`. Its `result` holds the findings. You can inspect the saved SBML file, but the optional Antimony and Markdown exports are skipped.
+Set `raise_on_error=True` to stop on validation errors. It enables validation even with `validate=False`. Catch `SBMLValidationError` (a subclass of `ValueError`) and inspect its `result` for details. The saved SBML file remains available for diagnosis and optional exports are skipped.
+
+If you already have a good file at the destination, use `atomic=True`. The factory writes a temporary file in the same directory so relative comp references still resolve. It validates that file and replaces the destination only on success. A validation error raises `SBMLValidationError` and leaves the previous file intact.
+
+```python
+result = create_model(model=model, filepath="model.xml", atomic=True)
+print(result.validation.backend, result.validation.complete)
+```
+
+Neither `atomic=True` nor `raise_on_error=True` changes the validation backend. Pass `reference_validation=True` to require libSBML with your chosen categories, or `validation_options=ValidationOptions.reference()` for all reference checks.
 
 ## The report
 
@@ -258,4 +298,4 @@ Catch `sbmlutils.validation.ConstructionError` and inspect its `diagnostics` tup
 
 These diagnostics cover checks in the factory writers. To check for losses during parsing, inspect [preservation diagnostics](io.md#round-tripping) separately.
 
-The stable codes are `unsupported_attribute`, `unsupported_content`, `libsbml_operation_failed`, `implicit_parameter` and `annotation_resource_fallback`. Hints about missing optional metadata or constant parameters remain log messages and never block strict creation.
+The stable codes are `unsupported_attribute`, `unsupported_content`, `libsbml_operation_failed`, `implicit_parameter`, `annotation_resource_fallback` and `annotation_no_match`. Hints about missing optional metadata or constant parameters remain log messages and never block strict creation.

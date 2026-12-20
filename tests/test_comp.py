@@ -267,10 +267,9 @@ def test_port_in_a_kinetic_law_declares_comp() -> None:
     )
     # the answer depends on the document, so it is asked for one: SBML
     # L3V1, which `create_model` writes by default
-    assert model._has_comp_content(3, 1)
-    assert not _reaction_model(
-        "plain", Reaction("r1", "S1 -> S2", formula="k * S1")
-    )._has_comp_content(3, 1)
+    assert Package.COMP_V1 in model._required_packages(3, 1)
+    plain = _reaction_model("plain", Reaction("r1", "S1 -> S2", formula="k * S1"))
+    assert Package.COMP_V1 not in plain._required_packages(3, 1)
 
 
 def _event_model(sid: str, event: Event) -> Model:
@@ -309,17 +308,19 @@ def test_port_on_an_event_child_is_comp_content(kwargs: dict[str, Any]) -> None:
     """Test that a port on a trigger, priority or delay is found.
 
     They are held by the `Event`, which is walked like every other element
-    of the model, see `Model._has_comp_content`. Each of the three states a
+    of the model, see `Model._required_packages`. Each of the three states a
     metaid, which its port names it by in the SBML L3V1 document
-    `_has_comp_content` answers for by default: a `<trigger>`, a
+    being checked here: a `<trigger>`, a
     `<priority>` and a `<delay>` have no id below L3V2, see
     `Sbase._port_id_needs_l3v2`.
     """
     event = Event("e1", assignments={"p1": 1.0}, **kwargs)
-    assert _event_model("event_child_port", event)._has_comp_content(3, 1)
-    assert not _event_model(
+    model = _event_model("event_child_port", event)
+    assert Package.COMP_V1 in model._required_packages(3, 1)
+    plain = _event_model(
         "plain", Event("e1", trigger="time >= 10", priority="1", delay="2")
-    )._has_comp_content(3, 1)
+    )
+    assert Package.COMP_V1 not in plain._required_packages(3, 1)
 
 
 def test_replaced_by_on_a_trigger_is_written() -> None:
@@ -1152,7 +1153,7 @@ def test_flatten_leaves_the_working_directory_where_it_was(
     working_dir = Path.cwd()
     with (
         caplog.at_level(logging.ERROR, logger="sbmlutils"),
-        pytest.raises(ValueError, match="could not be flattend"),
+        pytest.raises(ValueError, match="could not be flattened"),
     ):
         comp.flatten_sbml(
             sbml_path=sbml_path, sbml_flat_path=tmp_path / "unflattenable_flat.xml"
@@ -2557,7 +2558,7 @@ def test_a_port_which_cannot_be_written_declares_no_comp(
 ) -> None:
     """Test that a port which is not written leaves no empty comp namespace.
 
-    `Model._has_comp_content` used to see the `port` field alone, so a model
+    Package detection used to see the `port` field alone, so a model
     whose only comp construct was a port which no writer could produce
     declared the comp package and wrote no `<comp:port>` at all. The writer
     and the package detection now ask the same predicate,
@@ -3098,3 +3099,21 @@ def test_create_ports_rejects_bad_groups_before_writing() -> None:
     with pytest.raises(ValueError, match="exactly one"):
         comp.create_ports(model, idRefs=["A"], unitRefs=["time"])
     assert model.getPlugin("comp").getNumPorts() == 0
+
+
+def test_atomic_write_resolves_relative_sources(tmp_path: Path) -> None:
+    """Rust validation must see submodels next to the destination."""
+    create_model(Model("sub"), tmp_path / "sub.xml", validate=False)
+    parent = Model(
+        "parent",
+        external_model_definitions=[
+            ExternalModelDefinition(sid="emd", source="sub.xml", modelRef="sub")
+        ],
+        submodels=[Submodel(sid="child", modelRef="emd")],
+    )
+    path = tmp_path / "parent.xml"
+    result = create_model(parent, path, atomic=True)
+    assert result.validation is not None
+    assert result.validation.is_valid()
+    assert result.validation.backend == "rust"
+    assert 'comp:source="sub.xml"' in path.read_text()

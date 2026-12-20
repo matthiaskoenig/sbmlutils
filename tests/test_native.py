@@ -211,3 +211,90 @@ def test_integrated_authoring_without_standalone_wheel(
         assert inspect_sbml(edited)["parameters"][0]["value"] == 7
         assert sbml_to_model(edited).parameters[0].value == 7
         assert backend.reads == 1
+
+
+def test_backend_observability_and_required_rust(tmp_path: Path) -> None:
+    """Fallback reasons are scoped to one call and strict dispatch is opt-in."""
+    implicit = Model("implicit", rules=[AssignmentRule(variable="p", value="3")])
+    path = tmp_path / "out.xml"
+    legacy = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4">
+<model id="m"/></sbml>"""
+    with use_rust() as session:
+        delegated = sbml_to_model(legacy)
+        assert delegated.reader_backend == "libsbml"
+        assert delegated.reader_fallbacks == tuple(session.fallbacks)
+        assert delegated.reader_fallbacks
+        first = create_model(implicit, path, validate=False)
+        assert first.writer_backend == "libsbml"
+        assert len(first.writer_fallbacks) == 1
+        assert first.writer_fallbacks[0].startswith("write:")
+        model = sbml_to_model(SOURCE)
+        assert model.reader_backend == "rust"
+        assert model.reader_fallbacks == ()
+        second = create_model(model, path, validate=False)
+        assert second.writer_backend == "rust"
+        assert second.writer_fallbacks == ()
+    before = path.read_bytes()
+    with use_rust(allow_fallback=False):
+        with pytest.raises(ValueError, match="fallback disabled: read"):
+            sbml_to_model(legacy)
+        with pytest.raises(ValueError, match="fallback disabled: write"):
+            create_model(implicit, path)
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("suffix", [".xml", ".xml.gz", ".xml.bz2", ".zip"])
+def test_atomic_validated_output(tmp_path: Path, suffix: str) -> None:
+    """Publish only good SBML, preserve archive names and display decompressed XML."""
+    from zipfile import ZipFile
+
+    path = tmp_path / ("published" + suffix)
+    path.write_text("keep")
+    invalid = Model("bad", parameters=[Parameter("p", 1, unit="unknown_unit")])
+    with pytest.raises(SBMLValidationError):
+        create_model(invalid, path, validate=False, atomic=True)
+    assert path.read_text() == "keep"
+    assert list(tmp_path.iterdir()) == [path]
+    result = create_model(Model("good"), path, atomic=True, show_sbml=True)
+    assert result.validation is not None
+    assert result.validation.backend == "rust"
+    assert result.sbml_path == path
+    assert list(tmp_path.iterdir()) == [path]
+    doc = read_sbml(path)
+    assert doc.getModel().getId() == "good"
+    if suffix == ".zip":
+        with ZipFile(path) as archive:
+            assert archive.namelist() == ["published.xml"]
+
+
+def test_select_backend_separately_from_raise(tmp_path: Path) -> None:
+    """Callers can request reference findings or enforce the selected screening."""
+    with use_rust():
+        result = create_model(
+            Model("m"), tmp_path / "ref.xml", reference_validation=True
+        )
+        assert result.validation is not None
+        assert result.validation.backend == "libsbml"
+        result = create_model(
+            Model("m"),
+            tmp_path / "rust.xml",
+            raise_on_error=True,
+            reference_validation=False,
+        )
+        assert result.validation is not None
+        assert result.validation.backend == "rust"
+        assert not result.validation.complete
+
+
+def test_core_writes_do_not_walk_package_graph(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plain Core encoding discovers extension use during its usual traversal."""
+
+    def unexpected(*_args: object) -> None:
+        pytest.fail("A plain model should not require a separate package walk")
+
+    monkeypatch.setattr(Model, "_required_packages", unexpected)
+    with use_rust(allow_fallback=False):
+        create_model(sbml_to_model(SOURCE), tmp_path / "core.xml", validate=False)

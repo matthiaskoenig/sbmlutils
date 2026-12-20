@@ -36,7 +36,7 @@ LAYOUT_ROLE_ACTIVATOR = "activator"
 LAYOUT_ROLE_INHIBITOR = "inhibitor"
 LAYOUT_ROLE_UNDEFINED = "undefined"
 
-type _Point = tuple[float, float]
+type _Point = tuple[float, float, float]
 _SUBSTRATES = {LAYOUT_ROLE_SUBSTRATE, LAYOUT_ROLE_SIDESUBSTRATE}
 _PRODUCTS = {LAYOUT_ROLE_PRODUCT, LAYOUT_ROLE_SIDEPRODUCT}
 _MODIFIERS = {LAYOUT_ROLE_MODIFIER, LAYOUT_ROLE_ACTIVATOR, LAYOUT_ROLE_INHIBITOR}
@@ -234,8 +234,6 @@ class ReactionGlyph(Sbase):
         self.text: str | None = text
         self.species_glyphs: dict[str, str] = species_glyphs if species_glyphs else {}
 
-        self.layout = None
-
     def _set_glyph_fields(
         self,
         obj: libsbml.ReactionGlyph,
@@ -244,7 +242,6 @@ class ReactionGlyph(Sbase):
         species: dict[str, SpeciesGlyph],
     ) -> None:
         super()._set_fields(obj, model)
-        self.layout = layout
         obj.setReactionId(self.reaction)
         bb = _create_bounding_box(
             layout,
@@ -274,8 +271,8 @@ class ReactionGlyph(Sbase):
             srg.setSpeciesGlyphId(sg_id)
             srg.setRole(role)
             line = srg.createLineSegment()
-            line.setStart(*start, 0)
-            line.setEnd(*end, 0)
+            line.setStart(*start)
+            line.setEnd(*end)
 
     def _segments(
         self, species: dict[str, SpeciesGlyph]
@@ -328,8 +325,10 @@ class ReactionGlyph(Sbase):
 
 def _edge(glyph: SpeciesGlyph | ReactionGlyph, nx: int, ny: int) -> _Point:
     """Get the midpoint of the rectangle edge facing the given unit vector."""
-    return glyph.x + glyph.width * ((1 + nx) / 2), glyph.y + glyph.height * (
-        (1 + ny) / 2
+    return (
+        glyph.x + glyph.width * ((1 + nx) / 2),
+        glyph.y + glyph.height * ((1 + ny) / 2),
+        glyph.z + glyph.depth / 2,
     )
 
 

@@ -71,6 +71,13 @@ result = create_model(model=model, filepath=Path("glycolysis.xml"))
 
 `create_model` returns a `FactoryResult` with the output path (`sbml_path`) and the created `Model`. It [validates the model](validation.md) by default. See [How it works](architecture.md#creating-a-model) for the construction steps and tips for large models.
 
+To protect a previous version of your model, write with `atomic=True`. The factory validates the new file with your selected checks (Rust by default) before replacing the old one. If validation fails, catch `SBMLValidationError` and inspect its `result`. [Validation options](validation.md#while-the-model-is-created) let you choose a different profile.
+
+```python
+result = create_model(model, Path("glycolysis.xml"), atomic=True)
+print(result.writer_backend, result.writer_fallbacks)
+```
+
 ### Optional output files
 
 By default, `create_model` writes only SBML. Choose additional outputs independently. Each uses the final SBML file, including any annotations applied from a spreadsheet.
@@ -198,7 +205,11 @@ contents = Model(
 create_model(model=[space, contents], filepath=Path("model.xml"))
 ```
 
-`create_model` calls `Model.merge_definitions` to concatenate element lists and deduplicate units and creators. For scalar fields, the last model that sets a value wins. Call `Model.merge_definitions` directly to inspect the combined definition before writing. Its original name, `Model.merge_models`, remains available. To combine existing files as submodels, use [`merge_sbml_files`](comp.md#merging-models).
+`create_model` calls `Model.merge_definitions` to concatenate element lists and deduplicate units and creators. For scalar fields, the last model that sets a value wins. An omitted value leaves the earlier value in place. This applies to each dimension of `ModelUnits` separately. You can override `strict=True` with `strict=False`, or clear an inherited field on the merged definition by assigning `None` to it.
+
+If two definitions use the same unit ID, their factors must agree after accounting for order and decimal scale. For example, defining `tick` as a second in one model and a minute in another raises `ValueError` before writing. Give the units distinct IDs and update the references in their respective models.
+
+Call `Model.merge_definitions` directly to inspect the combined definition before writing. Its original name, `Model.merge_models`, remains available. To combine existing files as submodels, use [`merge_sbml_files`](comp.md#merging-models).
 
 ## Examples
 

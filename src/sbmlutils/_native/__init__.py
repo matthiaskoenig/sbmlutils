@@ -16,6 +16,13 @@ class Session:
     reads: int = 0
     writes: int = 0
     fallbacks: list[str] = field(default_factory=list)
+    allow_fallback: bool = True
+
+    def fallback(self, reason: str) -> None:
+        """Report a delegated operation or reject it before executing it."""
+        self.fallbacks.append(reason)
+        if not self.allow_fallback:
+            raise ValueError(f"Rust fallback disabled: {reason}")
 
 
 active: ContextVar[Session | Literal["auto"] | None] = ContextVar(
@@ -39,7 +46,7 @@ def _core() -> ModuleType:
             and hasattr(core, "decode_document")
         ):
             return core
-    raise ImportError("Install sbmlsim-core>=0.98.0 or sbmlutils-core>=0.3.0")
+    raise ImportError("Install sbmlsim-core>=0.99.0 or sbmlutils-core>=0.4.0")
 
 
 @cache

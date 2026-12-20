@@ -75,9 +75,9 @@ print(model.species[0].sid)
 
 ## Rust backend
 
-With the [standard installation](performance.md#installation), `sbml_to_model` and `create_model` use Rust automatically for supported Core models, including newly authored definitions. The factory keeps its authoring hints. See [backend selection](performance.md#python-api) for `use_rust()` and `use_python()`. For a small set of changes, `sbmlutils.native.edit_sbml` applies a batch directly to XML and uses [Rust validation](validation.md#rust-validation) on supported Core documents.
+With the [standard installation](performance.md#installation), `sbml_to_model` and `create_model` use Rust automatically for supported Core models, including newly authored definitions. The factory keeps its authoring hints. See [backend selection](performance.md#python-api) for `use_rust()` and `use_python()`. For a small set of changes, `sbmlutils.native.edit_document` applies a batch directly to XML and uses [Rust validation](validation.md#rust-validation) on supported Core documents.
 
-The functions [decode_document and build_document](rust-coverage.md#editing-a-package-document) expose native package definitions without converting through factory classes.
+The [native API](api/native.md) accepts paths, XML strings and open Rust documents. The functions [decode_document and build_document](rust-coverage.md#editing-a-package-document) expose native package definitions without converting through factory classes.
 
 ## Round tripping
 
@@ -97,6 +97,12 @@ create_model(
 ```
 
 The factory preserves Core units and unit references, functions, compartments, species, parameters, initial assignments, rules and constraints. Reactions retain their species references, modifiers, kinetic laws and local parameters. Events retain their triggers, priorities, delays and assignments. The factory also keeps element metadata such as `id`, `name`, `metaid`, `sboTerm`, notes and annotations where the target version supports them.
+
+Lists can have metadata of their own. For example, `model.list_metadata["listOfParameters"]` holds the fields of the parameter list, including any distrib uncertainties attached to it. Package lists use qualified names such as `model.list_metadata["fbc:listOfGeneProducts"]` or `parameter.list_metadata["distrib:listOfUncertainties"]`. In Level 3 Version 2, the Rust reader also records explicit empty lists so that the writer can distinguish them from missing lists.
+
+Nested lists stay with their owners when you reorder them. Look for reactant list fields on `reaction.list_metadata["listOfReactants"]` and local parameter list fields on `reaction.formula.list_metadata["listOfLocalParameters"]`.
+
+When you pass a Level 2 document to `sbml_to_model`, libSBML converts it to Level 3 before the factory reads it. Parameters declared inside a kinetic law stay local even when a global parameter has the same ID. A missing Level 2 coefficient becomes an explicit one. A `stoichiometryMath` expression becomes an assignment rule targeting the species reference. The converter keeps an existing reference ID or assigns an unused one. Use `read_sbml` if you need to edit a document at its original level.
 
 L3V2 allows some elements to omit math. For example, an event can lack a trigger, and a rule or kinetic law can lack a formula. The factory leaves those fields empty. It suppresses authoring hints such as `'name' should be set` for parsed models. Use [validation](validation.md) to check the source.
 
@@ -149,6 +155,7 @@ The comparison accepts three equivalent forms. It ignores redundant parentheses 
 
 ### What is not preserved
 
+- **Unsupported lists.** Fields on a list that has no counterpart in the output, such as the Level 2 `listOfSpeciesTypes`, produce a `list_metadata` finding. Use `strict_preservation=True` to stop before losing these fields.
 - **Edited math is parsed as text.** Parsed formulas behave like strings and retain the original MathML or an owned libSBML syntax tree. Writing an unchanged formula preserves the distinction between an identifier named `pi` and the constant `<pi/>`. Replacing a formula with plain text, including the result of `str(formula)`, parses it again in the target model. Infix text alone can be ambiguous for `pi`, `INF`, `NaN`, `time` and `avogadro`.
 - **Package coverage.** The mutable factory omits Groups, Render, Qual, Multi, Spatial and Arrays. The Rust engine reads factory-authored Layout geometry, generated labels and reaction curves. Unsupported diagrams use the reference parser and can produce a preservation finding. The [portable document API](rust-coverage.md) supports additional package trees.
 - **External models stay external.** The factory keeps `source`, `modelRef` and `md5` without opening the referenced file. [Preserve relative paths](comp.md#what-round-trips) when moving the output.

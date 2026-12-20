@@ -139,7 +139,7 @@ def test_matches_reference(body: str, code: int) -> None:
 
 def _compare_options(xml: str) -> None:
     """Compare every check individually, including counts and their severity."""
-    full = ValidationOptions.full(log_errors=False)
+    full = ValidationOptions(log_errors=False, specification_checks=False)
     for options in (
         full,
         replace(full, internal_consistency=False),
@@ -376,11 +376,13 @@ def test_truncated_report_falls_back_to_reference(
     """Never use truncated findings as a verdict, even when they are empty."""
     xml = _model(BASE.replace('units="second"', 'units="litre"', 1))
     clean = validate_sbml_rust(_model(BASE))
-    monkeypatch.setattr(core, "validate", lambda _source: {**clean, "truncated": True})
+    monkeypatch.setattr(
+        core, "validate", lambda _source, **_kwargs: {**clean, "truncated": True}
+    )
     with quiet():
         result = validate_sbml(xml)
     assert result.backend == "libsbml"
-    assert result.complete
+    assert "specification" in result.skipped_checks
     assert not result.is_valid()
 
 
@@ -402,7 +404,12 @@ def test_explicit_reference_does_not_run_rust(
                 [{"op": "set_name", "id": "k", "name": "rate"}],
                 validation_options=ValidationOptions(backend="libsbml"),
             )
-        checked = create_model(Model("m"), tmp_path / "strict.xml", raise_on_error=True)
+        checked = create_model(
+            Model("m"),
+            tmp_path / "strict.xml",
+            raise_on_error=True,
+            reference_validation=True,
+        )
         assert checked.validation is not None
         assert checked.validation.backend == "libsbml"
 
@@ -421,7 +428,13 @@ def test_reference_fallbacks() -> None:
         assert validate_sbml(level2).backend == "libsbml"
         expected = "rust" if getattr(core, "VALIDATION_OPTIONS", False) else "libsbml"
         assert validate_sbml(_model(BASE), ValidationOptions.fast()).backend == expected
-        assert validate_sbml(FBC_ECOLI_CORE_SBML).backend == "libsbml"
+        assert validate_sbml(FBC_ECOLI_CORE_SBML).backend == "rust"
+        assert (
+            validate_sbml(
+                FBC_ECOLI_CORE_SBML, ValidationOptions(rust_packages=False)
+            ).backend
+            == "libsbml"
+        )
         with pytest.raises(ValueError, match="External comp"):
             validate_sbml(_composition(""), allow_external_models=False)
 
@@ -443,8 +456,14 @@ def test_invalid_or_unsupported_input() -> None:
     """A rejected input cannot be treated as a successful validation."""
     with pytest.raises(ValueError, match="invalid SBML"):
         validate_sbml_rust("<sbml>")
+    inconsistent = _model(BASE).replace('level="3"', 'level="2"')
+    assert 20102 in {
+        item["code"] for item in validate_sbml_rust(inconsistent)["findings"]
+    }
     with pytest.raises(ValueError, match="unsupported SBML"):
-        validate_sbml_rust(_model(BASE).replace('level="3"', 'level="2"'))
+        validate_sbml_rust(
+            inconsistent.replace("level3/version2/core", "level2/version2")
+        )
 
 
 def test_power_dimension_and_final_validation() -> None:
@@ -469,7 +488,9 @@ def test_utility_wheel_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
         pytest.skip("Requires the utilities wheel")
     monkeypatch.delattr(simulation, "sbml", raising=False)
     monkeypatch.delattr(simulation, "validate_sbml", raising=False)
-    assert validate_sbml_rust(_model(BASE)) == core.validate(_model(BASE))
+    assert validate_sbml_rust(_model(BASE)) == core.validate(
+        _model(BASE), options={"specification": True}
+    )
 
 
 @pytest.mark.parametrize(
@@ -496,7 +517,7 @@ def test_package_reference(path: Path, attribute: str, code: int) -> None:
     assert code in {e.error_id for e in reference.errors}
     actual = validate_sbml_rust(xml)
     assert code in {e["code"] for e in actual["findings"] if e["severity"] == "error"}
-    assert actual == core.validate(xml)
+    assert actual == core.validate(xml, options={"specification": True})
 
 
 @pytest.mark.parametrize(
@@ -551,7 +572,7 @@ def test_dependency_reference(
     assert code in {e.error_id for e in reference.errors}
     result = validate_sbml_rust(xml)
     assert code in {e["code"] for e in result["findings"] if e["severity"] == "error"}
-    assert core.validate(xml) == result
+    assert core.validate(xml, options={"specification": True}) == result
 
 
 def test_rust_checks_numeric_syntax() -> None:
@@ -613,8 +634,10 @@ def test_invalid_composition_matches_reference(xml: str, code: int) -> None:
         (e.error_id, e.severity_string.lower())
         for e in reference.errors + reference.warnings
     )
-    report = validate_sbml_rust(xml)
-    assert code in {f["code"] for f in report["findings"]}
+    assert code in {f["code"] for f in validate_sbml_rust(xml)["findings"]}
+    report = validate_sbml_rust(
+        xml, validation_options=ValidationOptions(specification_checks=False)
+    )
     assert Counter((f["code"], f["severity"]) for f in report["findings"]) == expected
     assert all(1 <= f["line"] <= len(xml.splitlines()) for f in report["findings"])
     if (1090105, "error") in expected:
@@ -650,6 +673,7 @@ def test_external_validation_is_explicit(tmp_path: Path) -> None:
     if core:
         assert report == core.validate(
             path.read_bytes(),
+            options={"specification": True},
             sources={
                 "nested/child.xml": child.read_text(),
                 "leaf.xml": leaf.read_text(),
@@ -771,7 +795,7 @@ def test_old_provider_preserves_custom_options(monkeypatch: pytest.MonkeyPatch) 
     reason="requires a wheel with Level 3 specification checks",
 )
 def test_specification_profile() -> None:
-    """Check explicit opt-in, package dispatch and a required Groups attribute."""
+    """Check default coverage, package dispatch and a required Groups attribute."""
     options = ValidationOptions.specification(log_errors=False)
     xml = _model('<g:listOfGroups><g:group g:id="g1"/></g:listOfGroups>').replace(
         "<sbml ",
@@ -790,7 +814,13 @@ def test_specification_profile() -> None:
         == {e.error_id for e in reference.errors}
         == {4020303}
     )
-    assert validate_sbml_rust(xml)["profile"] == "sbml-core/1"
+    assert validate_sbml_rust(xml)["profile"] == "sbml-specification/1"
+    assert (
+        validate_sbml_rust(
+            xml, validation_options=ValidationOptions(specification_checks=False)
+        )["profile"]
+        == "sbml-core/1"
+    )
 
 
 def test_specification_requires_capable_binding(
@@ -803,3 +833,103 @@ def test_specification_requires_capable_binding(
         validate_sbml_rust(_model(""), validation_options=options)
     with quiet():
         assert validate_sbml(_model(""), options).backend == "libsbml"
+
+
+def test_checked_workflows_use_native_validation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Raising, staging and checked I/O must not change the selected engine."""
+    from sbmlutils.factory import Model, create_model
+    from sbmlutils.io import read_sbml_checked, write_sbml_checked
+
+    def unexpected(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("unexpected libSBML consistency check")
+
+    monkeypatch.setattr("sbmlutils.validation._check_consistency", unexpected)
+    with quiet(), use_rust(allow_fallback=False) as session:
+        for path in (FBC_ECOLI_CORE_SBML, DISTRIB_UNCERTAINTIES_SBML, COMP_ICG_LIVER):
+            assert validate_sbml(path).backend == "rust"
+            doc, checked = read_sbml_checked(path)
+            assert checked.backend == "rust"
+            _, written = write_sbml_checked(doc)
+            assert written.backend == "rust"
+        for atomic in (False, True):
+            created = create_model(
+                Model("checked"),
+                tmp_path / "model.xml",
+                strict=True,
+                raise_on_error=True,
+                atomic=atomic,
+            )
+            assert created.validation is not None
+            assert created.validation.backend == "rust"
+        assert not session.fallbacks
+
+
+def test_strict_rust_context_disallows_implicit_validation_fallback() -> None:
+    """An explicit reference check is independent of implicit fallback policy."""
+    level2 = (
+        _model("")
+        .replace('level="3"', 'level="2"')
+        .replace("level3/version2/core", "level2/version2")
+    )
+    with quiet(), use_rust(allow_fallback=False):
+        with pytest.raises(ValueError, match="Rust fallback disabled: validate"):
+            validate_sbml(level2)
+        assert validate_sbml(level2, ValidationOptions.reference()).backend == "libsbml"
+
+
+def test_large_reports_keep_diagnostic_multiplicity() -> None:
+    """The direct limit stays bounded while high-level callers receive every finding."""
+    params = "".join(f'<parameter id="p{i}" constant="true"/>' for i in range(1100))
+    xml = _model(f"<listOfParameters>{params}</listOfParameters>")
+    assert validate_sbml_rust(xml)["truncated"]
+    with quiet():
+        actual = validate_sbml(xml, ValidationOptions(log_errors=False))
+        reference = validate_sbml(xml, ValidationOptions.reference(log_errors=False))
+    if getattr(core, "VALIDATION_EXTENDED_REPORT", False):
+        assert actual.backend == "rust"
+        assert actual.rust_report is not None
+        assert not actual.rust_report["truncated"]
+    else:
+        assert actual.backend == "libsbml"
+    assert Counter(
+        (e.error_id, e.severity) for e in actual.errors + actual.warnings
+    ) == Counter(
+        (e.error_id, e.severity) for e in reference.errors + reference.warnings
+    )
+
+
+@pytest.mark.skipif(
+    not getattr(core, "VALIDATION_PACKAGE_CORE_IDS", False),
+    reason="requires the updated package validator",
+)
+def test_rust_uncertainty_scope_and_conflicting_fields() -> None:
+    """Check the default backend on package XML that libSBML can silently accept."""
+    xml = _model(
+        """<listOfParameters>
+        <parameter id="p" constant="true" units="second" value="2">
+          <d:listOfUncertainties><d:uncertainty>
+            <d:uncertParameter d:type="mean" d:var="q"/>
+            <d:uncertParameter d:type="distribution">
+              <math xmlns="http://www.w3.org/1998/Math/MathML"><ci>q</ci></math>
+            </d:uncertParameter>
+          </d:uncertainty></d:listOfUncertainties>
+        </parameter>
+        <parameter id="q" constant="true" units="second" value="3"/>
+        </listOfParameters>"""
+    ).replace(
+        "<sbml ",
+        '<sbml xmlns:d="http://www.sbml.org/sbml/level3/version1/distrib/version1" '
+        'd:required="true" ',
+    )
+    invalid = xml.replace('d:var="q"', 'd:var="missing" d:value="2"').replace(
+        "<ci>q</ci>", "<ci>absent</ci>"
+    )
+    with quiet(), use_rust(allow_fallback=False):
+        valid = validate_sbml(xml)
+        result = validate_sbml(invalid)
+    assert valid.backend == result.backend == "rust"
+    assert valid.is_valid(), valid.errors
+    assert "required package semantics" not in valid.skipped_checks
+    assert {e.error_id for e in result.errors} == {10215, 1520307, 1520350}

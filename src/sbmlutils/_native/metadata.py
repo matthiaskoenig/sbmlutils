@@ -1,19 +1,18 @@
 """Map editable factory fields to the native annotation representation."""
 
+from collections.abc import Iterator
 from typing import Any
 
-import libsbml
-
-from sbmlutils._native import current_core, packages
+from sbmlutils._native import current_core
 from sbmlutils.factory import Creator, KeyValuePair, Model, Sbase
 from sbmlutils.factory._core import AnnotationType, _ParsedAnnotations
 from sbmlutils.metadata import BQB, BQM
 from sbmlutils.metadata.annotator import (
     Annotation,
     ExternalAnnotation,
-    ModelAnnotator,
     _resource_for_cvterm,
 )
+from sbmlutils.utils import allocate_metaid
 
 
 def _name(q: BQB | BQM) -> str:
@@ -23,47 +22,42 @@ def _name(q: BQB | BQM) -> str:
 
 
 _QUALIFIERS = {_name(q): q for q in (*BQB, *BQM) if q.name != "UNKNOWN"}
+_QUALIFIER_NAMES = {q: name for name, q in _QUALIFIERS.items()}
 
 
 def read_metadata(row: dict[str, Any], *, model: bool) -> dict[str, Any]:
     """Decode fields for this subject only. Preserve unmodeled XML separately."""
-    xml = row.get("extensions", {}).get("annotation")
-    if not xml:
+    if not (extensions := row.get("extensions")) or not (
+        xml := extensions.get("annotation")
+    ):
         return {"annotations": [], "keyValuePairs": []}
     core = current_core()
     meta_id = row.get("meta_id") or ""
     result: dict[str, Any] = {}
     annotations: list[AnnotationType] = []
-    if core is not None and hasattr(core, "decode_annotation"):
-        data = core.decode_annotation(xml, meta_id)
-        if extra := data.get("extra"):
-            annotations = _ParsedAnnotations(extra)
-        if history := data.get("history"):
-            if not model:
-                raise ValueError("history on a non-model element")
-            result.update(
-                creators=[
-                    Creator(
-                        familyName=c["family_name"],
-                        givenName=c["given_name"],
-                        email=c["email"],
-                        organization=c["organization"],
-                    )
-                    for c in history["creators"]
-                ],
-                created=history["created"],
-                modified=history["modified"],
-            )
-        pairs = [KeyValuePair(**item) for item in data["key_value_pairs"]]
-        terms = data["cv_terms"]
-    else:
-        pairs = packages.read_pairs(row)
-        if pairs:
-            terms = []
-        elif not meta_id or core is None or not hasattr(core, "annotation_terms"):
-            raise ValueError("unrecognized annotation")
-        else:
-            terms = core.annotation_terms(xml, meta_id)
+    if core is None or not hasattr(core, "decode_annotation"):
+        raise ValueError("requires native metadata support")
+    data = core.decode_annotation(xml, meta_id)
+    if extra := data.get("extra"):
+        annotations = _ParsedAnnotations(extra)
+    if history := data.get("history"):
+        if not model:
+            raise ValueError("history on a non-model element")
+        result.update(
+            creators=[
+                Creator(
+                    familyName=c["family_name"],
+                    givenName=c["given_name"],
+                    email=c["email"],
+                    organization=c["organization"],
+                )
+                for c in history["creators"]
+            ],
+            created=history["created"],
+            modified=history["modified"],
+        )
+    pairs = [KeyValuePair(**item) for item in data["key_value_pairs"]]
+    terms = data["cv_terms"]
     for term in terms:
         qualifier = _QUALIFIERS.get(term["qualifier"])
         if qualifier is None:
@@ -80,10 +74,38 @@ def _terms(obj: Any) -> list[dict[str, Any]]:
         qualifier = annotation.qualifier
         if not isinstance(qualifier, BQB | BQM) or qualifier.name == "UNKNOWN":
             raise ValueError("unsupported RDF qualifier")
-        groups.setdefault(_name(qualifier), []).append(_resource_for_cvterm(annotation))
+        groups.setdefault(_QUALIFIER_NAMES[qualifier], []).append(
+            _resource_for_cvterm(annotation)
+        )
     return [
         {"qualifier": key, "resources": resources} for key, resources in groups.items()
     ]
+
+
+def _pair_definitions(pairs: list[KeyValuePair]) -> Iterator[dict[str, str]]:
+    """Decline pair metadata that the FBC annotation vocabulary cannot encode."""
+    for pair in pairs:
+        if (
+            type(pair) is not KeyValuePair
+            or any(
+                (
+                    pair.notes,
+                    pair.name,
+                    pair.annotations,
+                    pair.sid,
+                    pair.metaId,
+                    pair.sboTerm,
+                    pair.port,
+                )
+            )
+            or not pair.key
+            or pair.value is None
+        ):
+            raise ValueError("unsupported FBC key-value entry")
+        attrs = {"key": pair.key, "value": pair.value}
+        if pair.uri:
+            attrs["uri"] = pair.uri
+        yield attrs
 
 
 def write_metadata(obj: Any, row: dict[str, Any], version: int) -> None:
@@ -112,7 +134,7 @@ def write_metadata(obj: Any, row: dict[str, Any], version: int) -> None:
     if (history or obj.annotations) and "meta_id" not in row:
         if not row.get("id"):
             raise ValueError("anonymous annotation requires a generated metaid")
-        row["meta_id"] = f"meta_{row['id']}"
+        row["meta_id"] = allocate_metaid(f"meta_{row['id']}")
     ext = row.setdefault("extensions", {})
     terms = _terms(obj) if obj.annotations else []
     if not (extra or history or pairs):
@@ -120,18 +142,16 @@ def write_metadata(obj: Any, row: dict[str, Any], version: int) -> None:
         return
     core = current_core()
     if core is None or not hasattr(core, "build_annotation"):
-        if history or extra:
-            raise ValueError("requires native metadata support")
-        if terms:
-            ext["cv_terms"] = terms
-        packages.write_pairs(obj, row)
-        return
-    definition = {
-        "extra": extra,
-        "history": history,
-        "cv_terms": terms,
-        "key_value_pairs": list(packages.pair_definitions(pairs or [])),
-    }
+        raise ValueError("requires native metadata support")
+    definition: dict[str, Any] = {}
+    if extra:
+        definition["extra"] = extra
+    if history:
+        definition["history"] = history
+    if terms:
+        definition["cv_terms"] = terms
+    if pairs:
+        definition["key_value_pairs"] = list(_pair_definitions(pairs))
     ext["annotation"] = core.build_annotation(
         definition, row.get("meta_id", ""), version=version
     )
@@ -164,18 +184,15 @@ def apply_external(data: dict[str, Any], entries: list[ExternalAnnotation]) -> N
                 raise ValueError("ambiguous external annotation target")
             indices[kind] = index
         index = indices[kind]
-        if not index:
+        matches = entry.matching_ids(index)
+        if not matches:
             continue
-        matches = ModelAnnotator._get_matching_ids(index, entry.pattern)
         if entry.annotation_type != "rdf":
             if kind != "species" or "fbc" not in data.get("packages", {}):
                 raise ValueError("FBC species required for formula and charge")
             if entry.annotation_type == "charge":
                 key, value = "fbc:charge", str(int(entry.resource))
-            elif (
-                entry.annotation_type == "formula"
-                and libsbml.FbcSpeciesPlugin.isWellFormedChemicalFormula(entry.resource)
-            ):
+            elif entry.annotation_type == "formula":
                 key, value = "fbc:chemicalFormula", entry.resource
             else:
                 raise ValueError("unsupported species annotation")
@@ -183,8 +200,6 @@ def apply_external(data: dict[str, Any], entries: list[ExternalAnnotation]) -> N
                 index[sid].setdefault("extensions", {}).setdefault("attributes", {})[
                     key
                 ] = value
-            continue
-        if not matches:
             continue
         if entry.qualifier is None:
             raise ValueError("missing RDF qualifier")
@@ -195,16 +210,21 @@ def apply_external(data: dict[str, Any], entries: list[ExternalAnnotation]) -> N
             row = index[sid]
             if annotation.collection == "sbo":
                 row["sbo_term"] = int(str(annotation.term).removeprefix("SBO:"))
-            meta = row.setdefault("meta_id", f"meta_{sid}")
+            if "meta_id" not in row:
+                row["meta_id"] = allocate_metaid(f"meta_{sid}")
             ext = row.setdefault("extensions", {})
             target = (kind, sid)
-            if target not in pending:
-                pending[target] = (
-                    core.decode_annotation(ext.pop("annotation"), meta)
-                    if "annotation" in ext
-                    else {"cv_terms": ext.pop("cv_terms", [])}
+            if "annotation" in ext:
+                pending[target] = core.decode_annotation(
+                    ext.pop("annotation"), row["meta_id"]
                 )
-            terms = pending[target]["cv_terms"]
+            # Plain CV terms are already part of the native writer contract.
+            # Only mixed annotations need an XML decode and rebuild.
+            terms = (
+                pending[target]["cv_terms"]
+                if target in pending
+                else ext.setdefault("cv_terms", [])
+            )
             term = next((t for t in terms if t["qualifier"] == qualifier), None)
             if term is None:
                 terms.append({"qualifier": qualifier, "resources": [resource]})

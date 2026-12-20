@@ -15,7 +15,7 @@ from sbmlsim_core import flatten_comp
 from sbmlutils.console import console, quiet
 from sbmlutils.factory.comp import flatten_sbml_doc
 from sbmlutils.io import files, read_sbml, validate_sbml
-from sbmlutils.native import RustValidationReport, _core, validate_sbml_rust
+from sbmlutils.native import RustValidationReport, validate_document
 from sbmlutils.resources import GALACTOSE_TISSUE_SBML, SBML_TESTSUITE_DIR
 from sbmlutils.validation import ValidationOptions, ValidationResult
 
@@ -41,12 +41,8 @@ def _reference(xml: str) -> ValidationResult:
     return _validate(xml, ValidationOptions(backend="libsbml"))
 
 
-def _full(xml: str) -> ValidationResult:
-    return _validate(xml, ValidationOptions.full())
-
-
-def _specification(xml: str) -> ValidationResult:
-    return _validate(xml, ValidationOptions.specification())
+def _shared(xml: str) -> ValidationResult:
+    return _validate(xml, ValidationOptions(specification_checks=False))
 
 
 def _fast(xml: str) -> ValidationResult:
@@ -56,14 +52,12 @@ def _fast(xml: str) -> ValidationResult:
 def _benchmark(model: Path, repeat: int) -> None:
     xml = files.read_text(model)
     calls = [
-        ("Rust partial", validate_sbml_rust),
+        ("Rust default", validate_document),
         ("API default", _validate),
-        ("API full", _full),
+        ("API shared", _shared),
         ("API fast", _fast),
         ("libSBML full", _reference),
     ]
-    if getattr(_core(), "VALIDATION_SPECIFICATION", False):
-        calls.insert(-1, ("API spec", _specification))
     engines: dict[str, str] = {}
     times: dict[str, list[float]] = {label: [] for label, _ in calls}
     baseline: dict[str, Findings] = {}
@@ -80,11 +74,13 @@ def _benchmark(model: Path, repeat: int) -> None:
             if i:
                 times[label].append(1000 * elapsed)
         calls.reverse()
-    for label in ("API default", "API full"):
-        if baseline[label] != baseline["libSBML full"]:
-            raise RuntimeError(f"{label} disagrees with libSBML")
-    if baseline["API fast"] != _findings(
-        _validate(xml, replace(ValidationOptions.fast(), backend="libsbml"))
+    if baseline["API default"] != baseline["Rust default"]:
+        raise RuntimeError("The high-level API lost specification findings")
+    if baseline["API shared"] != baseline["libSBML full"]:
+        raise RuntimeError("Common checks disagree with libSBML")
+    quick = replace(ValidationOptions.fast(), specification_checks=False)
+    if _findings(_validate(xml, quick)) != _findings(
+        _validate(xml, replace(quick, backend="libsbml"))
     ):
         raise RuntimeError("Fast validation disagrees with the same libSBML checks")
     console.print(f"{model.name}  {repeat} measured repetitions after warm-up")
@@ -140,8 +136,11 @@ def _sweep(*, check: bool) -> None:
     incomplete: list[str] = []
     flat_differences: list[str] = []
     flattener_differences: list[str] = []
-    configurable = getattr(_core(), "VALIDATION_OPTIONS", False)
-    native_full = native_fast = 0
+    # Compare diagnostic multiplicities on the common rule set. Keep the
+    # stricter default in the sweep and check its verdict independently.
+    shared = ValidationOptions(specification_checks=False)
+    fast = replace(shared, units_consistency=False)
+    native_fast = additional = 0
     fast_reference = replace(ValidationOptions.fast(), backend="libsbml")
     flattened = external = native_defaults = 0
     for path in paths:
@@ -149,44 +148,49 @@ def _sweep(*, check: bool) -> None:
         case = path.stem
         sources: dict[str, str] = {}
         reference_flat = None
-        default = None
         if "listOfSubmodels" in xml or "listOfModelDefinitions" in xml:
             sources = _fixture_sources(path, xml)
             reference, reference_flat = _composition_reference(xml, sources)
             external += bool(sources)
-            result = validate_sbml_rust(xml, sources=sources or None)
-            rust = _findings(result)
         else:
             reference = _findings(_reference(xml))
+
+        if sources:
+            result = validate_document(xml, sources=sources, validation_options=shared)
+            strict = validate_document(xml, sources=sources)
+        else:
+            common = _shared(xml)
             default = _validate(xml)
-            if default.rust_report is None:
-                # A fallback must never compare libSBML against itself.
-                result = validate_sbml_rust(xml)
-                rust = _findings(result)
+            if common.rust_report is None or default.rust_report is None:
+                incomplete.append(f"{case} (native validation fell back)")
+                continue
+            native_defaults += 1
+            result = common.rust_report
+            strict = default.rust_report
+            if _findings(default) != _findings(strict) or _findings(
+                common
+            ) != _findings(result):
+                raise RuntimeError(f"Lost Rust findings in the Python API for {case}")
+            quick = _validate(xml, fast)
+            if quick.backend != "rust":
+                incomplete.append(f"{case} (unit checks disabled)")
             else:
-                native_defaults += 1
-                result = default.rust_report
-                rust = _findings(default)
-                if rust != _findings(result):
-                    raise RuntimeError(
-                        f"Lost Rust findings in the Python API for {case}"
-                    )
-        if configurable and not sources:
-            full = _full(xml)
-            if full.backend != "rust":
-                incomplete.append(f"{case} (full preset fell back)")
-            else:
-                native_full += 1
-                if _findings(full) != reference:
-                    differences.append(f"{case} (full preset)")
-            if default is not None and default.backend == "rust":
-                fast = _fast(xml)
-                if fast.backend != "rust":
-                    incomplete.append(f"{case} (fast preset fell back)")
-                else:
-                    native_fast += 1
-                    if _findings(fast) != _findings(_validate(xml, fast_reference)):
-                        differences.append(f"{case} (fast preset)")
+                native_fast += 1
+                if _findings(quick) != _findings(_validate(xml, fast_reference)):
+                    differences.append(f"{case} (unit checks disabled)")
+        rust = _findings(result)
+        extended = _findings(strict)
+        if extended != reference:
+            additional += 1
+        if (
+            strict["truncated"]
+            or (strict.get("hierarchy") or {}).get("status", "flattened") != "flattened"
+        ):
+            incomplete.append(f"{case} (specification)")
+        if any(severity == "error" for _, severity in reference) != any(
+            severity == "error" for _, severity in extended
+        ):
+            differences.append(f"{case} (specification verdict)")
         if rust != reference:
             differences.append(case)
         matched.update(rust & reference)
@@ -205,14 +209,14 @@ def _sweep(*, check: bool) -> None:
         # Run both validators on each flattener's output. Conversion factors
         # can be represented inline or as separate helper parameters.
         flat = flatten_comp(xml, sources=sources.__getitem__)
-        standalone = validate_sbml_rust(flat)
+        standalone = validate_document(flat, validation_options=shared)
         if _findings(hierarchy["report"]) != _findings(standalone):
             flattener_differences.append(case)
         if standalone["truncated"] or _findings(standalone) != _findings(
             _reference(flat)
         ):
             flat_differences.append(f"{case} (Rust XML)")
-        independent = validate_sbml_rust(reference_flat)
+        independent = validate_document(reference_flat, validation_options=shared)
         if independent["truncated"] or _findings(independent) != _findings(
             _reference(reference_flat)
         ):
@@ -222,10 +226,10 @@ def _sweep(*, check: bool) -> None:
         f"{len(differences)} with differing counts, {len(incomplete)} incomplete"
     )
     console.print(f"{native_defaults} documents validated through the default Rust API")
-    if configurable:
-        console.print(
-            f"Compared {native_full} full and {native_fast} fast Rust checks with libSBML"
-        )
+    console.print(f"{additional} documents with different specification findings")
+    console.print(
+        f"Compared {native_fast} Rust checks without unit analysis with libSBML"
+    )
     console.print(
         f"{matched.total()} matched by code and severity, "
         f"{missed.total()} libSBML only, {extra.total()} Rust only"
@@ -268,7 +272,7 @@ def main() -> None:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Fail on any diagnostic difference, truncation or unresolved composition",
+        help="Fail on differences in shared checks or default verdicts, truncation or unresolved composition",
     )
     args = parser.parse_args()
     if args.check and not args.semantic:

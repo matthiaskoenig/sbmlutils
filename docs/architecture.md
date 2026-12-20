@@ -6,7 +6,7 @@ When you open an SBML file, the best starting point depends on what you want to 
 
 | What you need | Start with | What you get |
 | --- | --- | --- |
-| Change a few values in an existing file | [`edit_sbml`](performance.md#python-api) | XML with targeted edits. Unrelated XML stays in place. |
+| Change a few values in an existing file | [`edit_document`](performance.md#python-api) | XML with targeted edits. Unrelated XML stays in place. |
 | Build, reuse or combine model definitions | [`Model`](creation.md) or [`sbml_to_model`](io.md) | Python objects you can inspect and change before writing. |
 | Work directly with package elements or custom XML | [`read_sbml`](io.md) | A mutable libSBML `SBMLDocument`. Keep it alive while using its elements. |
 | Check a file without editing it | [`validate_sbml`](validation.md) | A report with the checks that ran and the problems they found. |

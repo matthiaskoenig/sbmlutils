@@ -39,9 +39,10 @@ def test_automatic_roundtrip_and_python_override(tmp_path: Path) -> None:
         notes="**Model**",
         parameters=[Parameter("x", 1, unit="dimensionless", notes="A & B")],
     )
+    decoder = "decode_factory" if hasattr(core, "decode_factory") else "decode_document"
     with (
         patch.object(core, "build", wraps=core.build) as build,
-        patch.object(core, "decode_document", wraps=core.decode_document) as decode,
+        patch.object(core, decoder, wraps=getattr(core, decoder)) as decode,
     ):
         create_model(model, path, validate=False)
         build.assert_called_once()
@@ -61,8 +62,12 @@ def test_automatic_roundtrip_and_python_override(tmp_path: Path) -> None:
         assert parsed.preservation_diagnostics == reference.preservation_diagnostics
         assert parsed.preservation_diagnostics[0].code == "document_metadata"
         parsed.parameters[0].value = 42
-        create_model(parsed, output, raise_on_error=True)
-        build.assert_called_once()
+        result = create_model(parsed, output, raise_on_error=True)
+        assert result.writer_backend == "rust"
+        if hasattr(core, "Document"):
+            build.assert_not_called()
+        else:
+            build.assert_called_once()
         with pytest.raises(PreservationError):
             sbml_to_model(output, strict_preservation=True)
 
@@ -245,7 +250,7 @@ from sbmlutils.native import build_document, decode_document, merge_documents, v
 xml = build_document({"id": "m"}, validate=False)
 merged = merge_documents([xml], validate=False)
 assert decode_document(merged)["id"] == "m"
-assert validate_sbml_rust(merged)["profile"] == "sbml-core/1"
+assert validate_sbml_rust(merged)["profile"] == "sbml-specification/1"
 """,
         ],
         check=True,
@@ -388,3 +393,34 @@ def test_level_three_factory_coverage() -> None:
             xml = core.build(definition)
             assert core.decode_document(xml)["id"] == model.sid, path
         assert session.reads == len(paths)
+
+
+def test_factory_projection_reuses_formula_text_and_original_mathml(
+    tmp_path: Path,
+) -> None:
+    """Decode a rational expression once and preserve its numeric MathML type."""
+    raw = '<math xmlns="http://www.w3.org/1998/Math/MathML"><cn type="rational">3<sep/>4</cn></math>'
+    source = f"""<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+    <model id="m"><listOfParameters><parameter id="p" constant="false"/></listOfParameters>
+    <listOfRules><assignmentRule variable="p">{raw}</assignmentRule></listOfRules></model></sbml>"""
+    projected = core.decode_document(source)
+    projected["rules"][0]["math"] = {"mathml": raw, "formula": "(3/4)"}
+    with (
+        use_rust(allow_fallback=False) as session,
+        patch.object(
+            core, "decode_factory", return_value=projected, create=True
+        ) as decode,
+        patch.object(
+            core,
+            "mathml_formula",
+            side_effect=AssertionError("reparsed MathML"),
+            create=True,
+        ),
+    ):
+        model = sbml_to_model(source)
+        decode.assert_called_once_with(source)
+        assert session.reads == 1
+        assert model.rules[0].value == "(3/4)"
+        target = tmp_path / "rational.xml"
+        create_model(model, target, sbml_version=2, validate=False)
+    assert core.decode_document(files.read_text(target))["rules"][0]["math"] == raw

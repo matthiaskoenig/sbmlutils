@@ -8,6 +8,7 @@ Start with [factory](factory.md) to build a model, [io](io.md) to open a file, o
 | --- | --- |
 | [factory](factory.md) | model definitions, `create_model`, [composition](../comp.md) and [layout](../packages/layout.md) |
 | [io](io.md) | SBML and Antimony files, [ODE export](../ode.md) and [HTML reports](../reports.md) |
+| [native](native.md) | inspect, edit, merge, validate and flatten SBML with Rust |
 | [validation](validation.md) | validation of a document against the SBML specification |
 | [parser](parser.md) | SBML and Antimony into a model definition |
 | [notes](notes.md) | element documentation written as markdown |

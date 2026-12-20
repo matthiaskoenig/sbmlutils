@@ -9,7 +9,7 @@ from time import perf_counter
 
 from sbmlutils.console import console, quiet
 from sbmlutils.factory import create_model
-from sbmlutils.native import edit_sbml, use_python, use_rust
+from sbmlutils.native import edit_document, use_python, use_rust
 from sbmlutils.parser import sbml_to_model
 from sbmlutils.resources import GALACTOSE_TISSUE_SBML
 from sbmlutils.validation import ValidationOptions
@@ -19,13 +19,20 @@ def main() -> None:
     """Compare extraction and emission, alternating order after one warm-up."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeat", type=int, default=5)
-    parser.add_argument(
+    validation = parser.add_mutually_exclusive_group()
+    validation.add_argument(
         "--validate", action="store_true", help="Validate every output with libSBML"
+    )
+    validation.add_argument(
+        "--rust-validation",
+        action="store_true",
+        help="Measure the Rust factory workflow and require Rust validation",
     )
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error("--repeat must be positive")
-    reference = ValidationOptions(backend="libsbml")
+    validate = args.validate or args.rust_validation
+    options = ValidationOptions(backend="rust" if args.rust_validation else "libsbml")
     source = GALACTOSE_TISSUE_SBML.read_text(encoding="utf-8")
     samples: dict[str, list[float]] = {}
     edits = [
@@ -36,7 +43,7 @@ def main() -> None:
         path = Path(tmp) / "model.xml"
         for i in range(args.repeat + 1):
             order = (True, False) if i % 2 else (False, True)
-            for rust in order:
+            for rust in (True,) if args.rust_validation else order:
                 label = "Rust" if rust else "Python"
                 gc.collect()
                 with use_rust() if rust else use_python() as session:
@@ -47,26 +54,28 @@ def main() -> None:
                     params["r_h2oM"].value = 2e-10
                     params["nu_f"].value = 11
                     changed = perf_counter()
-                    create_model(
+                    result = create_model(
                         model,
                         path,
                         sbml_version=1,
-                        validate=args.validate,
-                        validation_options=reference,
-                        raise_on_error=args.validate,
+                        validate=validate,
+                        validation_options=options,
+                        raise_on_error=validate,
                     )
                     done = perf_counter()
                     if session and (session.reads, session.writes) != (1, 1):
                         raise RuntimeError(session.fallbacks)
-                    del params, model
+                    if args.rust_validation and (
+                        result.validation is None or result.validation.backend != "rust"
+                    ):
+                        raise RuntimeError("Rust validation was unavailable")
+                    del params, model, result
                 if i:
                     samples.setdefault(f"{label} read", []).append(parsed - start)
                     samples.setdefault(f"{label} write", []).append(done - changed)
                     samples.setdefault(f"{label} total", []).append(done - start)
             start = perf_counter()
-            edit_sbml(
-                source, edits, validate=args.validate, validation_options=reference
-            )
+            edit_document(source, edits, validate=validate, validation_options=options)
             elapsed = perf_counter() - start
             if i:
                 samples.setdefault("Rust batch in memory", []).append(elapsed)

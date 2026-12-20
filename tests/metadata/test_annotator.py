@@ -659,3 +659,32 @@ def test_bulk_species_annotations_avoid_model_search(
         assert plugin.isSetCharge()
         assert plugin.getCharge() == 0
     assert not model.getSpecies("other").getPlugin("fbc").isSetCharge()
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "CHEBI:15377",
+        "chebi/CHEBI:15377",
+        "pubmed:123",
+        "obo.go:GO_123",
+        "biomodels.sbo/SBO_12",
+        "ec-code:1.2.3.4",
+        "unknown_namespace/abc-2",
+        "unknown_namespace:X.y",
+        "go/0001/",
+        "chebi/term%3Fpart",
+        "go:term#fragment",
+        "go:term?option",
+        "go:α",
+        "/missing",
+    ],
+)
+def test_canonical_probe_agrees_with_pymetadata(tail: str) -> None:
+    """Simple terms and URLs requiring the full parser retain the same meaning."""
+    uri = f"https://identifiers.org/{tail}"
+    reference = Annotation(BQB.IS, uri, validate=False)
+    assert annotator._parse_collection_term(BQB.IS, uri) == (
+        reference.collection,
+        reference.term,
+    )

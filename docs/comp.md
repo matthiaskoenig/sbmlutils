@@ -96,6 +96,8 @@ model.replaced_elements = [
 ]
 ```
 
+If a parameter and a unit definition share an ID, pass `unit_owner=True` to `ReplacedElement` to attach the replacement to the unit definition. For example, `ReplacedElement(elementRef="x", unit_owner=True, submodelRef="s", unitRef="y")` attaches to unit `x` in the parent and points to unit `y` in submodel `s`. The parser sets this flag when it reads a replacement on a unit definition.
+
 Use `metaId` to annotate a replacement. If you also need a core `id` or `name`, write [Level 3 Version 2](#what-round-trips).
 
 Use `ReplacedBy` when the submodel supplies the element that should survive flattening. Use `Deletion` to remove an element from the submodel.
@@ -177,9 +179,9 @@ flatten_sbml(sbml_path="model_comp.xml", sbml_flat_path="model_flat.xml")
 
 Set `leave_ports=False` to remove ports from the flat model. If you already have an `SBMLDocument`, use `flatten_sbml_doc`.
 
-**Pass `validate=True` for a model you haven't validated yet.** Flattening skips the full consistency check by default because it can be expensive and `create_model` normally runs it when writing. An invalid replacement can produce a valid but incorrect flat model. For example, replacing a species with a parameter can silently remove the species.
+**Pass `validate=True` for a model you haven't validated yet.** The default skips this step because `create_model` already validates its output. An invalid replacement can produce a valid but incorrect flat model. For example, replacing a species with a parameter can silently remove the species.
 
-With `validate=True`, flattening stops if validation fails. Unresolved submodels or replacement targets raise `ValueError` even when validation is off.
+With `validate=True`, Rust checks supported models before conversion. To compare with libSBML, pass `validation_options=ValidationOptions.reference()` as well. If the check fails, `SBMLValidationError.result` holds the findings and the document stays unchanged. Unresolved submodels or replacement targets raise `ValueError` even when validation is off.
 
 ### External files
 
@@ -212,6 +214,14 @@ from sbmlutils.factory import create_model
 create_model(model=model, filepath=Path("model_comp.xml"), sbml_level=3, sbml_version=1)
 ```
 
+When you call `validate_sbml(path)`, the Rust validator checks the assembled model. Each relative source is resolved from the directory of the file that declares it, including nested references. Local file URIs, percent-encoded spaces and compressed files are supported. `validate_doc(doc)` uses the document's local file URI, so you can edit a model after reading it and validate those edits against its dependencies.
+
+For untrusted models, pass `allow_external_models=False` to reject external references before reading dependencies. By default, local sources can point outside the model directory. The Rust validator never downloads remote models. A missing or unsupported source prevents successful validation of the assembled model.
+
+The `max_bytes` limit applies separately to the input file and to the combined decompressed size of its dependencies. The Rust engine also limits the composition to 4,096 dependencies and 64 MiB in total, including the parent XML and source names. For a `comp:md5` check, the input is the decompressed XML as stored, including any UTF-8 byte order mark and original line endings. Older Rust wheels such as `sbmlsim-core` 0.98.0 only check the checksum syntax.
+
+An XML string has no implicit base directory. To supply the dependencies yourself, use `validate_document(xml, sources={"cell.xml": cell_xml})` from `sbmlutils.native`. This lower-level API only uses the files or XML strings you supply, even if you pass a path for the parent.
+
 ### Version-specific attributes
 
 `ReplacedElement`, `ReplacedBy` and nested `sBaseRef` can carry core `id` and `name` attributes from Level 3 Version 2 onward. At Version 1 the factory omits these attributes and reports each omission once per element kind and attribute per document. `Port` and `Deletion` have their own `comp:id` and `comp:name` at both versions.
@@ -231,7 +241,11 @@ model_paths = {
     "BIOMD0000000001": Path("BIOMD0000000001.xml"),
     "BIOMD0000000002": Path("BIOMD0000000002.xml"),
 }
-doc = merge_sbml_files(model_paths, output_dir=Path("merged"))
+output = Path("merged")
+output.mkdir(exist_ok=True)
+doc = merge_sbml_files(model_paths, output_dir=output)
 ```
+
+Each input key determines a filename. For example, the key `liver` produces `liver_L3.xml` in the output directory. The merge checks every generated path before writing and rejects collisions with source files or other outputs, including links to the same file. It finishes converting all inputs before replacing earlier conversions.
 
 `merge_sbml_files` writes a hierarchical model and, by default, a flattened copy. Its original name, `sbmlutils.manipulation.merge_models`, remains available. To combine Python definitions in memory, use [`Model.merge_definitions`](creation.md#several-models-at-once).

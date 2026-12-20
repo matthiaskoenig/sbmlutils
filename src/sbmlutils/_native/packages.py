@@ -2,10 +2,8 @@
 
 from collections.abc import Callable, Iterator
 from typing import Any
-from xml.etree import ElementTree as ET
 
 from defusedxml import minidom
-from defusedxml.ElementTree import fromstring
 
 from sbmlutils import factory as f
 from sbmlutils._native import current_core
@@ -18,89 +16,6 @@ _PACKAGES = {
     ("fbc", 2): f.Package.FBC_V2,
     ("fbc", 3): f.Package.FBC_V3,
 }
-_KVP = "http://sbml.org/fbc/keyvaluepair"
-
-
-def read_pairs(row: Row) -> list[f.KeyValuePair]:
-    """Extract libSBML's FBC key-value annotation before generic RDF parsing."""
-    ext = row.get("extensions", {})
-    xml = ext.get("annotation", "")
-    if _KVP not in xml:
-        return []
-    root = fromstring(xml)
-    pairs = []
-    for group in root.findall(f"{{{_KVP}}}listOfKeyValuePairs"):
-        if (
-            pairs
-            or group.attrib
-            or not len(group)
-            or (group.text or "").strip()
-            or (group.tail or "").strip()
-        ):
-            raise ValueError("unsupported FBC key-value list")
-        for item in group:
-            if (
-                item.tag != f"{{{_KVP}}}keyValuePair"
-                or len(item)
-                or item.attrib.keys() - {"key", "value", "uri"}
-                or "key" not in item.attrib
-                or (item.text or "").strip()
-                or (item.tail or "").strip()
-            ):
-                raise ValueError("unsupported FBC key-value metadata")
-            pairs.append(
-                f.KeyValuePair(
-                    key=item.attrib["key"],
-                    value=item.get("value", ""),
-                    uri=item.get("uri"),
-                )
-            )
-        root.remove(group)
-    if pairs:
-        if len(root) or root.attrib or (root.text or "").strip():
-            raise ValueError("mixed key-value and other annotations")
-        del ext["annotation"]
-    return pairs
-
-
-def write_pairs(obj: Any, row: Row) -> None:
-    """Encode the key-value vocabulary only for simple, unannotated entries."""
-    if not getattr(obj, "keyValuePairs", None):
-        return
-    ext = row.setdefault("extensions", {})
-    if "annotation" in ext or "cv_terms" in ext:
-        raise ValueError("mixed FBC annotations")
-    root = ET.Element("annotation")
-    group = ET.SubElement(root, "listOfKeyValuePairs", xmlns=_KVP)
-    for attrs in pair_definitions(obj.keyValuePairs):
-        ET.SubElement(group, "keyValuePair", attrs)
-    ext["annotation"] = ET.tostring(root, encoding="unicode")
-
-
-def pair_definitions(pairs: list[f.KeyValuePair]) -> Iterator[dict[str, str]]:
-    """Decline pair metadata that the FBC annotation vocabulary cannot encode."""
-    for pair in pairs:
-        if (
-            type(pair) is not f.KeyValuePair
-            or any(
-                (
-                    pair.notes,
-                    pair.name,
-                    pair.annotations,
-                    pair.sid,
-                    pair.metaId,
-                    pair.sboTerm,
-                    pair.port,
-                )
-            )
-            or not pair.key
-            or pair.value is None
-        ):
-            raise ValueError("unsupported FBC key-value entry")
-        attrs = {"key": pair.key, "value": pair.value}
-        if pair.uri:
-            attrs["uri"] = pair.uri
-        yield attrs
 
 
 def _rows(model: f.Model, data: Row) -> Iterator[tuple[Any, Row]]:
@@ -182,6 +97,7 @@ def _as_model[T: f.Model](model: f.Model, cls: type[T], packages: list[f.Package
     }
     copy = cls(**fields, packages=packages)
     copy._annotation_extra = model._annotation_extra
+    copy._list_metadata = model._list_metadata
     copy.parsed = model.parsed
     return copy
 

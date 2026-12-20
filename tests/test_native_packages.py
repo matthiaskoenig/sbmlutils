@@ -142,3 +142,21 @@ def test_package_cv_terms(tmp_path: Path) -> None:
     assert parsed.parameters[0].uncertainties
     assert parsed.parameters[0].uncertainties[0].annotations == [term]
     assert 'rdf:about="#uid"' in path.read_text()
+
+
+def test_provider_without_annotation_support(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An incomplete provider delegates the whole document without losing FBC data."""
+    source = RESOURCES_DIR / "examples/fbc/fbc_key_value_pair.xml"
+    output = tmp_path / "kv.xml"
+    with use_rust() as session:
+        monkeypatch.delattr(session.core, "decode_annotation")
+        monkeypatch.delattr(session.core, "build_annotation")
+        parsed = sbml_to_model(source)
+        result = f.create_model(parsed, output, validate=False)
+        assert parsed.reader_backend == result.writer_backend == "libsbml"
+        assert len(session.fallbacks) == 2
+    before = libsbml.readSBMLFromString(files.read_text(source))
+    after = libsbml.readSBMLFromString(files.read_text(output))
+    assert not structural_diff(before, after)

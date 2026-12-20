@@ -11,6 +11,7 @@ from paths import NON_ASCII_DIR, NON_ASCII_DIR_WITH_EXTERNALS, SPACE_DIR
 from sbmlutils.factory.comp import flatten_sbml, flatten_sbml_doc
 from sbmlutils.io import read_sbml
 from sbmlutils.resources import COMP_DEX_BODY, COMP_ICG_BODY, COMP_ICG_LIVER
+from sbmlutils.validation import SBMLValidationError, ValidationOptions
 
 
 def write_icg_body(model_dir: Path, liver_dir: str = "") -> Path:
@@ -137,7 +138,7 @@ def test_flatten_sbml_error_keeps_working_directory(forbid_chdir: Path) -> None:
     body_path = write_icg_body(forbid_chdir / "models")
     (body_path.parent / "icg_liver.xml").unlink()
 
-    with pytest.raises(ValueError, match="could not be flattend"):
+    with pytest.raises(ValueError, match="could not be flattened"):
         flatten_sbml(Path("models/icg_body.xml"), Path("icg_body_flat.xml"))
 
     assert Path.cwd() == forbid_chdir
@@ -195,7 +196,7 @@ def test_flatten_sbml_doc_reports_errors_of_the_document(
 
     with (
         caplog.at_level(logging.ERROR),
-        pytest.raises(ValueError, match="could not be flattend"),
+        pytest.raises(ValueError, match="could not be flattened"),
     ):
         flatten_sbml_doc(doc)
 
@@ -253,16 +254,16 @@ def test_flatten_sbml_doc_does_not_validate_by_default() -> None:
     assert model.getParameter("sub__k") is not None
 
 
-def test_flatten_sbml_doc_validate(caplog: pytest.LogCaptureFixture) -> None:
-    """With `validate=True` an invalid model is not flattened."""
-    doc: libsbml.SBMLDocument = libsbml.readSBMLFromString(_SBML_COMP_UNDEFINED_ID)
-
-    with (
-        caplog.at_level(logging.ERROR),
-        pytest.raises(ValueError, match="could not be flattend"),
-    ):
-        flatten_sbml_doc(doc, validate=True)
-
+@pytest.mark.parametrize("backend", ["rust", "libsbml"])
+def test_flatten_sbml_doc_validate(
+    caplog: pytest.LogCaptureFixture, backend: str
+) -> None:
+    """Check before mutating, with the same backend as other validation calls."""
+    doc = libsbml.readSBMLFromString(_SBML_COMP_UNDEFINED_ID)
+    options = ValidationOptions.reference() if backend == "libsbml" else None
+    with caplog.at_level(logging.ERROR), pytest.raises(SBMLValidationError) as exc:
+        flatten_sbml_doc(doc, validate=True, validation_options=options)
+    assert exc.value.result.backend == backend
     assert any("undefined" in message for message in caplog.messages)
     assert doc.getPlugin("comp").getNumModelDefinitions() == 1
 
@@ -292,7 +293,7 @@ def test_flatten_sbml_doc_raises_for_an_unresolved_replacement(
 
     with (
         caplog.at_level(logging.ERROR),
-        pytest.raises(ValueError, match="could not be flattend"),
+        pytest.raises(ValueError, match="could not be flattened"),
     ):
         flatten_sbml_doc(doc)
 
