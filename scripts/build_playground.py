@@ -11,20 +11,34 @@ import subprocess
 import tarfile
 import tempfile
 import tomllib
+from functools import cache
 from pathlib import Path
+from typing import Any
 from urllib.request import urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from sbmlutils.console import console
 
 ROOT = Path(__file__).resolve().parents[1]
-PYODIDE = "314.0.8"
-# npm integrity of the pyodide distribution. The Python ABI goes with this pin.
-INTEGRITY = "74Wq1kXOC+CCEzAfxuRAO701nAcCMLjf8NrwvWpu8S41dVMXwXmLQ05dYB+F4e46AdnGo0oq7YHSVUpHsoarLQ=="
-ABI = "cp314-cp314-pyemscripten_2026_0_wasm32.whl"
+PYODIDE = "315.0.0-alpha.3"
+PYODIDE_TAG = "315.0.0a3"
+INTEGRITY = "i6VkYJ6UWVFbo5VO2NHPIcCGrXyLjyl6180sSe1SbkgxrMxiuL3s4kk621PVIwvBuqaSQyi6pTC8CXTcOsc93Q=="
+# The npm tarball names the licence but does not include licence texts.
+LICENSES = {
+    "pyodide-LICENSE.txt": (
+        f"pyodide/pyodide/{PYODIDE_TAG}/LICENSE",
+        "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
+    ),
+    "cpython-LICENSE.txt": (
+        "python/cpython/v3.15.2/LICENSE",
+        "b0e25a78cffb43f4d92de8b61ccfa1f1f98ecbc22330b54b5251e7b6ba010231",
+    ),
+}
+CORE = "0.4.0"
+CORE_SHA256 = "9372736e717dae0d10aa51a533cf399147a527f52ee4e8eff8423136cf473664"
+LEGACY_ABI = "cp315-cp315-pyemscripten_2026_5_wasm32.whl"
 # The authoring, parsing and validation imports. Desktop-only backends stay lazy.
 PACKAGES = (
-    "python-libsbml",
     "pymetadata",
     "httpx2",
     "httpx2-jsfetch",
@@ -40,6 +54,7 @@ PACKAGES = (
     "pygments",
     "defusedxml",
 )
+EXAMPLE_MODULES = ("templates.py", "repressilator.py")
 EXAMPLES = {
     "Decay": "tutorial/decay",
     "Minimal model": "tutorial/minimal_model",
@@ -59,32 +74,66 @@ RUNTIME_FILES = (
 )
 
 
+CORE_FILES = ("index.mjs", "runtime/sbmlutils-core.wasm", "LICENSE")
+
+
+def _extract(directory: Path, data: bytes, files: tuple[str, ...]) -> None:
+    """Extract only the required regular files from an authenticated archive."""
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+        for name in files:
+            member = archive.extractfile(f"package/{name}")
+            if member is None:
+                raise ValueError(f"Missing runtime file: {name}")
+            path = directory / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(member.read())
+
+
 def runtime(directory: Path) -> None:
-    """Extract the browser files of the verified npm distribution."""
+    """Bundle the pinned browser runtime and the matching Rust SBML engine."""
     url = f"https://registry.npmjs.org/pyodide/-/pyodide-{PYODIDE}.tgz"
     with urlopen(url, timeout=60) as response:
         data = response.read()
     if hashlib.sha512(data).digest() != base64.b64decode(INTEGRITY):
         raise ValueError(f"Unexpected digest for {url}")
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
-        for name in RUNTIME_FILES:
-            member = archive.extractfile(f"package/{name}")
-            if member is None:
-                raise ValueError(f"Missing runtime file: {name}")
-            (directory / name).write_bytes(member.read())
+    _extract(directory, data, RUNTIME_FILES)
+    for name, (path, sha256) in LICENSES.items():
+        license_url = f"https://raw.githubusercontent.com/{path}"
+        with urlopen(license_url, timeout=60) as response:
+            license_text = response.read()
+        if hashlib.sha256(license_text).hexdigest() != sha256:
+            raise ValueError(f"Unexpected digest for {license_url}")
+        (directory / name).write_bytes(license_text)
+    core_url = (
+        "https://github.com/matthiaskoenig/sbmlsim-core/releases/download/"
+        f"sbmlutils-core-v{CORE}/sbmlutils-core-{CORE}.tgz"
+    )
+    with urlopen(core_url, timeout=60) as response:  # noqa: S310
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != CORE_SHA256:
+        raise ValueError(f"Unexpected digest for {core_url}")
+    _extract(directory / "core", data, CORE_FILES)
+
+
+@cache
+def _locked_packages() -> list[dict[str, Any]]:
+    return tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
+
+
+def _wheel(package: str, suffix: str) -> dict[str, Any]:
+    """Select a PyPI wheel and hash from the lock file."""
+    (entry,) = [p for p in _locked_packages() if p["name"] == package]
+    (wheel,) = [w for w in entry["wheels"] if w["url"].endswith(suffix)]
+    if not wheel["url"].startswith("https://files.pythonhosted.org/"):
+        raise ValueError(f"Unexpected wheel source for {package}")
+    return wheel
 
 
 def wheels(directory: Path) -> list[str]:
     """Build the current checkout and verify each browser dependency against uv.lock."""
-    packages = {
-        p["name"]: p for p in tomllib.loads((ROOT / "uv.lock").read_text())["package"]
-    }
     names = []
     for package in PACKAGES:
-        suffix = ABI if package == "python-libsbml" else "-none-any.whl"
-        (wheel,) = [w for w in packages[package]["wheels"] if w["url"].endswith(suffix)]
-        if not wheel["url"].startswith("https://files.pythonhosted.org/"):
-            raise ValueError(f"Unexpected wheel source for {package}")
+        wheel = _wheel(package, "-none-any.whl")
         name = wheel["url"].rsplit("/", 1)[1]
         path = directory / name
         if not path.exists() or path.stat().st_size != wheel["size"]:
@@ -106,13 +155,17 @@ def wheels(directory: Path) -> list[str]:
 
 def examples() -> dict[str, str]:
     """Load editable example definitions without their command-line entry points."""
-    return {
+    snippets = {
         label: (ROOT / f"examples/{path}.py")
         .read_text(encoding="utf-8")
         .partition('if __name__ == "__main__":')[0]
         .strip()
         for label, path in EXAMPLES.items()
     }
+    snippets["Repressilator"] = (
+        "from examples.repressilator import repressilator\n\nmodel = repressilator()"
+    )
+    return snippets
 
 
 def build(directory: Path) -> None:
@@ -126,10 +179,25 @@ def build(directory: Path) -> None:
     )
     runtime(directory)
     names = wheels(directory)
-    manifest = {"pyodide": PYODIDE, "wheels": names, "commit": os.getenv("GITHUB_SHA")}
+    legacy = _wheel("python-libsbml", LEGACY_ABI)
+    manifest = {
+        "pyodide": PYODIDE,
+        "pyodideVersion": PYODIDE_TAG,
+        "core": CORE,
+        "wheels": names,
+        "commit": os.getenv("GITHUB_SHA"),
+        "legacy": {
+            "url": legacy["url"],
+            "sha256": legacy["hash"].removeprefix("sha256:"),
+        },
+    }
+    shutil.copyfile(
+        ROOT / "scripts/playground_bridge.py", directory / "sbmlutils_core.py"
+    )
     (directory / "runtime.json").write_text(json.dumps(manifest), encoding="utf-8")
     (directory / "examples.json").write_text(json.dumps(examples()), encoding="utf-8")
-    shutil.copyfile(ROOT / "examples/templates.py", directory / "templates.py")
+    for name in EXAMPLE_MODULES:
+        shutil.copyfile(ROOT / "examples" / name, directory / name)
     shutil.copyfile(ROOT / "scripts/playground_runner.py", directory / "runner.py")
     # Distribute exactly the same files as the online scratchpad. Never include
     # an old wheel left behind by a previous build in the output directory.
@@ -147,16 +215,21 @@ def build(directory: Path) -> None:
             "execution.mjs",
             "scratchpad.mjs",
             "scratchpad.css",
+            "footer.mjs",
+            "footer.css",
         ):
             bundle.write(ROOT / "docs/playground" / name, name)
         for name in (
             *RUNTIME_FILES,
+            *(f"core/{name}" for name in CORE_FILES),
+            "sbmlutils_core.py",
+            *LICENSES,
             *names,
             "runtime.json",
             "editor.mjs",
             "editor-licenses.txt",
             "examples.json",
-            "templates.py",
+            *EXAMPLE_MODULES,
             "runner.py",
         ):
             bundle.write(directory / name, name)

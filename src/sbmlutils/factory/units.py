@@ -14,8 +14,7 @@ import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypedDict, Unpack, cast
 
-import libsbml
-
+from sbmlutils._libsbml import libsbml
 from sbmlutils._native import current_core
 from sbmlutils.factory._core import (
     KeyValuePair,
@@ -229,12 +228,63 @@ class Unit:
         return unit
 
 
+# UnitDefinition.definition has historically used libSBML's UnitKind_t integer
+# values for built-ins. Preserve those values in saved definitions regardless
+# of the installed backend. The parity test checks every entry and both L3
+# versions against libSBML.
+_KIND_NAMES = (
+    "ampere",
+    "avogadro",
+    "becquerel",
+    "candela",
+    "Celsius",
+    "coulomb",
+    "dimensionless",
+    "farad",
+    "gram",
+    "gray",
+    "henry",
+    "hertz",
+    "item",
+    "joule",
+    "katal",
+    "kelvin",
+    "kilogram",
+    "liter",
+    "litre",
+    "lumen",
+    "lux",
+    "meter",
+    "metre",
+    "mole",
+    "newton",
+    "ohm",
+    "pascal",
+    "radian",
+    "second",
+    "siemens",
+    "sievert",
+    "steradian",
+    "tesla",
+    "volt",
+    "watt",
+    "weber",
+)
+_KIND_IDS = {name.lower(): i for i, name in enumerate(_KIND_NAMES)}
+_L3_KINDS = frozenset(_KIND_NAMES) - {"liter", "meter", "Celsius"}
+
+
+def _is_l3_kind(kind: str, version: int) -> bool:
+    """Check a canonical literal kind for the strict Level 3 writer."""
+    return kind in _L3_KINDS or (version == 1 and kind == "Celsius")
+
+
 def _pint_kind(name: str) -> str | None:
-    """Map Pint spellings to canonical SBML kinds using libSBML's catalog."""
+    """Map Pint spellings to canonical SBML kinds."""
     kind = {"meter": "metre", "liter": "litre", "degree_Celsius": "Celsius"}.get(
         name, name
     )
-    return None if libsbml.UnitKind_forName(kind) == libsbml.UNIT_KIND_INVALID else kind
+    return kind if kind.lower() in _KIND_IDS else None
 
 
 class UnitDefinition(Sbase):
@@ -314,10 +364,9 @@ class UnitDefinition(Sbase):
         """
         if self.units is not None:
             return f"UnitDefinition({self.sid!r}, units={self.units!r})"
-        if isinstance(self.definition, int):
-            constant = f"UNIT_KIND_{libsbml.UnitKind_toString(self.definition).upper()}"
-            if getattr(libsbml, constant, None) == self.definition:
-                return f"UnitDefinition({self.sid!r}, libsbml.{constant})"
+        if isinstance(self.definition, int) and 0 <= self.definition < len(_KIND_NAMES):
+            name = _KIND_NAMES[self.definition].upper()
+            return f"UnitDefinition({self.sid!r}, libsbml.UNIT_KIND_{name})"
         return f"UnitDefinition({self.sid!r}, {self.definition!r})"
 
     def create_sbml(self, model: libsbml.Model) -> libsbml.UnitDefinition | None:
@@ -499,6 +548,13 @@ def unit(
     return _UnitDeclaration(definition, options)
 
 
+def _base_unit(
+    sid: str, *, name: str | None = None, kind: str | None = None
+) -> UnitDefinition:
+    """Build a standard unit reference without loading a document backend."""
+    return UnitDefinition(sid, _KIND_IDS[kind or sid], name=name or sid)
+
+
 class Units:
     """Base class for reusable unit definitions."""
 
@@ -509,35 +565,28 @@ class Units:
             if isinstance(value, str) and not sid.startswith("__"):
                 setattr(cls, sid, UnitDefinition(sid, value))
 
-    # libsbml units
-    dimensionless = UnitDefinition(
-        "dimensionless", libsbml.UNIT_KIND_DIMENSIONLESS, name="dimensionless"
-    )
-    ampere = UnitDefinition("ampere", libsbml.UNIT_KIND_AMPERE, name="ampere")
-    becquerel = UnitDefinition(
-        "becquerel", libsbml.UNIT_KIND_BECQUEREL, name="becquerel"
-    )
-    candela = UnitDefinition("candela", libsbml.UNIT_KIND_CANDELA, name="candela")
-    degree_Celsius = UnitDefinition(
-        "degree_Celsius", libsbml.UNIT_KIND_CELSIUS, name="degree_Celsius"
-    )
-    coulomb = UnitDefinition("coulomb", libsbml.UNIT_KIND_COULOMB, name="coulomb")
-    farad = UnitDefinition("farad", libsbml.UNIT_KIND_FARAD, name="farad")
-    gram = UnitDefinition("gram", libsbml.UNIT_KIND_GRAM, name="gram")
-    gray = UnitDefinition("gray", libsbml.UNIT_KIND_GRAY, name="gray")
-    hertz = UnitDefinition("hertz", libsbml.UNIT_KIND_HERTZ, name="hertz")
-    item = UnitDefinition("item", libsbml.UNIT_KIND_ITEM, name="item")
-    kelvin = UnitDefinition("kelvin", libsbml.UNIT_KIND_KELVIN, name="kelvin")
-    kilogram = UnitDefinition("kilogram", libsbml.UNIT_KIND_KILOGRAM, name="kilogram")
-    liter = UnitDefinition("litre", libsbml.UNIT_KIND_LITRE, name="liter")
-    litre = UnitDefinition("litre", libsbml.UNIT_KIND_LITRE, name="liter")
-    meter = UnitDefinition("metre", libsbml.UNIT_KIND_METRE, name="meter")
-    metre = UnitDefinition("metre", libsbml.UNIT_KIND_METRE, name="metre")
-    mole = UnitDefinition("mole", libsbml.UNIT_KIND_MOLE, name="mole")
-    newton = UnitDefinition("newton", libsbml.UNIT_KIND_NEWTON, name="newton")
-    ohm = UnitDefinition("ohm", libsbml.UNIT_KIND_OHM, name="ohm")
-    second = UnitDefinition("second", libsbml.UNIT_KIND_SECOND, name="second")
-    volt = UnitDefinition("volt", libsbml.UNIT_KIND_VOLT, name="volt")
+    dimensionless = _base_unit("dimensionless")
+    ampere = _base_unit("ampere")
+    becquerel = _base_unit("becquerel")
+    candela = _base_unit("candela")
+    degree_Celsius = _base_unit("degree_Celsius", kind="celsius")
+    coulomb = _base_unit("coulomb")
+    farad = _base_unit("farad")
+    gram = _base_unit("gram")
+    gray = _base_unit("gray")
+    hertz = _base_unit("hertz")
+    item = _base_unit("item")
+    kelvin = _base_unit("kelvin")
+    kilogram = _base_unit("kilogram")
+    liter = _base_unit("litre", name="liter")
+    litre = _base_unit("litre", name="liter")
+    meter = _base_unit("metre", name="meter")
+    metre = _base_unit("metre")
+    mole = _base_unit("mole")
+    newton = _base_unit("newton")
+    ohm = _base_unit("ohm")
+    second = _base_unit("second")
+    volt = _base_unit("volt")
 
     @classmethod
     def attributes(cls) -> list[tuple[str, str | UnitDefinition]]:
@@ -739,7 +788,7 @@ def udef_to_string(
     ud: libsbml.UnitDefinition
     if isinstance(udef, str):
         # check for internal unit
-        if libsbml.UnitKind_forName(udef) != libsbml.UNIT_KIND_INVALID:
+        if udef.lower() in _KIND_IDS:
             return _SHORT_NAMES.get(udef, udef)
         if model is None:
             raise ValueError(

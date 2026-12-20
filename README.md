@@ -11,7 +11,7 @@
 [![MIT License](https://img.shields.io/pypi/l/sbmlutils.svg)](https://opensource.org/licenses/MIT)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.597149.svg)](https://doi.org/10.5281/zenodo.597149)
 
-`sbmlutils` is a collection of python utilities for working with models in the [Systems Biology Markup Language](https://sbml.org) (SBML), built on [libsbml](https://sbml.org/software/libsbml/).
+`sbmlutils` is a collection of python utilities for working with models in the [Systems Biology Markup Language](https://sbml.org) (SBML), with a Rust engine for SBML Level 3.
 
 Features include
 
@@ -23,7 +23,7 @@ Features include
 - **reading and writing** - read and write SBML files and strings, convert between SBML and Antimony
 - **exports** - equations and executable code with [sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/odes/) and standalone HTML reports with [SBML4Humans](https://github.com/matthiaskoenig/sbml4humans)
 
-Install a release with `python -m pip install sbmlutils` or the current checkout with `python -m pip install .`. Both install the [Rust backend](https://matthiaskoenig.github.io/sbmlutils/performance/#installation) through sbmlsim-core. This checkout uses Rust by default for supported Level 3 Core validation. The Rust profile is partial. Use `ValidationOptions(backend="libsbml")` for full reference validation.
+Install a release with `python -m pip install sbmlutils` or the current checkout with `python -m pip install .`. Both install the [Rust backend](https://matthiaskoenig.github.io/sbmlutils/performance/#installation) through sbmlsim-core. This checkout uses Rust by default for supported Level 3 Core validation. The Rust profile is partial. In this checkout libSBML is optional. Install `python -m pip install ".[libsbml]"` for legacy conversion, direct libSBML APIs and reference checks with `ValidationOptions.reference()`. Install `".[antimony]"` for Antimony conversion.
 
 **Start with SBML Level 3.** For legacy Level 1 or Level 2 models, [convert and validate a Level 3 copy](https://matthiaskoenig.github.io/sbmlutils/io/#convert-legacy-models-to-level-3) before working with it in sbmlutils.
 

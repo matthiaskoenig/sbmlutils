@@ -9,6 +9,7 @@ elements share.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
@@ -16,8 +17,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, overload
 from weakref import ReferenceType
 
-import libsbml
-
+from sbmlutils._libsbml import libsbml
+from sbmlutils.factory import _constants as codes
 from sbmlutils.metadata import BQB, BQM, SBO, annotator
 from sbmlutils.metadata.annotator import Annotation
 from sbmlutils.notes import Notes, NotesFormat, merge_notes
@@ -34,22 +35,13 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+_XML_ID = re.compile(r"[^\W\d][\w.\-]*")
+_SID = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
+
 SBML_LEVEL = 3  # default SBML level
 SBML_VERSION = 1  # default SBML version
 PORT_SUFFIX = "_port"
 PORT_UNIT_SUFFIX = "_unit_port"
-
-#: libsbml types whose `setId` aliases another attribute, so that the id has to
-#: be set through `setIdAttribute`
-_ID_ATTRIBUTE_TYPECODES: frozenset[int] = frozenset(
-    {
-        libsbml.SBML_ASSIGNMENT_RULE,
-        libsbml.SBML_RATE_RULE,
-        libsbml.SBML_ALGEBRAIC_RULE,
-        libsbml.SBML_INITIAL_ASSIGNMENT,
-        libsbml.SBML_EVENT_ASSIGNMENT,
-    }
-)
 
 
 def _create_object(obj: Any, container: Any) -> libsbml.SBase | None:
@@ -685,7 +677,7 @@ def _set_variable_type(sbase: Any, variable_type: Any, element: Any) -> None:
             element,
         )
         return
-    if variable_type in (libsbml.FBC_VARIABLE_TYPE_LINEAR, "linear"):
+    if variable_type in (codes.FBC_VARIABLE_TYPE_LINEAR, "linear"):
         logger.debug(
             "The linear variableType of '%s' is not written: an fbc version "
             "%s document has no such attribute and is linear anyway.",
@@ -1220,7 +1212,13 @@ class Sbase:
             # the document, which one decision fixes for all of them, so it
             # is reported with every other such attribute, see
             # `collect_attribute_losses`
-            if sbase.getTypeCode() in _ID_ATTRIBUTE_TYPECODES:
+            if sbase.getTypeCode() in (
+                libsbml.SBML_ASSIGNMENT_RULE,
+                libsbml.SBML_RATE_RULE,
+                libsbml.SBML_ALGEBRAIC_RULE,
+                libsbml.SBML_INITIAL_ASSIGNMENT,
+                libsbml.SBML_EVENT_ASSIGNMENT,
+            ):
                 _check_attribute(
                     sbase.setIdAttribute(self.sid), sbase, "id", self.sid, self
                 )
@@ -1418,9 +1416,7 @@ class Sbase:
                 f"{name}{because}, which it does not state. Give it a {name}, "
                 f"or give the port a reference of its own."
             )
-        if isinstance(self.port, bool) and not libsbml.SyntaxChecker.isValidSBMLSId(
-            self._port_id(reference)
-        ):
+        if isinstance(self.port, bool) and not _SID.fullmatch(self._port_id(reference)):
             return (
                 f"{what} is not created: the id '{self._port_id(reference)}' "
                 f"derived from the metaid '{self.metaId}' is no valid SBML SId, "

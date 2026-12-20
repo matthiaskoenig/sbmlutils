@@ -1,16 +1,18 @@
 """Validation of the annotations of a model against the registry."""
 
+from __future__ import annotations
+
 import logging
 from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import libsbml
 from pymetadata.core.annotation import RDFAnnotation
 from pymetadata.core.miriam import BQB
 from rich.table import Table
 from rich.text import Text
 
+from sbmlutils._libsbml import libsbml
 from sbmlutils.console import console, path_text
 from sbmlutils.io.sbml import read_sbml
 from sbmlutils.utils import all_elements
@@ -22,7 +24,7 @@ logger = logging.getLogger(__name__)
 _COLUMNS = ("id", "object", "name", "resource")
 
 
-def validate_sbml_annotations(source: Path | str) -> "pd.DataFrame":
+def validate_sbml_annotations(source: Path | str) -> pd.DataFrame:
     """Validate annotations in a given SBML file.
 
     :param source: SBML to check

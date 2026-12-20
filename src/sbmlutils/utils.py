@@ -1,5 +1,7 @@
 """Utility functions."""
 
+from __future__ import annotations
+
 import hashlib
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
@@ -8,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import libsbml
+from sbmlutils._libsbml import libsbml
 
 if TYPE_CHECKING:
     from sbmlutils.factory import Document
@@ -51,9 +53,11 @@ class FrozenClass:
         self.__isfrozen = True
 
 
-def _existing_metaids(source: "Document | libsbml.SBMLDocument") -> Iterator[str]:
+def _existing_metaids(source: Document | libsbml.SBMLDocument) -> Iterator[str]:
     """Reserve explicit IDs even on elements that have yet to be serialized."""
-    if isinstance(source, libsbml.SBMLDocument):
+    from sbmlutils.factory.model import Document
+
+    if not isinstance(source, Document):
         if source.isSetMetaId():
             yield source.getMetaId()
         for element in all_elements(source):
@@ -80,7 +84,7 @@ def _existing_metaids(source: "Document | libsbml.SBMLDocument") -> Iterator[str
 class _MetaIds:
     """One reservation table per write, populated only for generated IDs."""
 
-    source: "Document | libsbml.SBMLDocument"
+    source: Document | libsbml.SBMLDocument
     written: set[str] = field(default_factory=set)
     reserved: set[str] | None = None
     next_suffix: dict[str, int] = field(default_factory=dict)
@@ -103,7 +107,7 @@ _metaids: ContextVar[_MetaIds | None] = ContextVar("sbmlutils_metaids", default=
 
 
 @contextmanager
-def metaid_scope(source: "Document | libsbml.SBMLDocument") -> Generator[None]:
+def metaid_scope(source: Document | libsbml.SBMLDocument) -> Generator[None]:
     """Keep generated RDF subject IDs unique within a single document."""
     token = _metaids.set(_MetaIds(source))
     try:

@@ -1,12 +1,12 @@
 # Reading and writing
 
-Use `read_sbml` and `write_sbml` to work directly with a libSBML document. To edit the model as a Python definition, use [`sbml_to_model` and `create_model`](#reading-a-model-definition-back). Before overwriting a source file, [check what the parser can preserve](#checking-round-trip-preservation).
+Use [`open_document`](rust-coverage.md#reusing-a-parsed-document) for an immutable Level 3 snapshot. The [optional libSBML extra](installation.md#extras) provides `read_sbml` and `write_sbml` for direct access to a mutable libSBML document. To edit the model as a Python definition, use [`sbml_to_model` and `create_model`](#reading-a-model-definition-back). Before overwriting a source file, [check what the parser can preserve](#checking-round-trip-preservation).
 
 ## Convert legacy models to Level 3
 
 **Use SBML Level 3 as your working format.** Convert each Level 1 or Level 2 input before editing, merging or exporting models. Keep the original files unchanged. If a model is already Level 3, you can work with it directly.
 
-`read_sbml` preserves the input level. Check `doc.getLevel()` and `doc.getVersion()` separately. For example, Level 2 Version 3 still needs conversion. The example below targets Level 3 Version 2 (L3V2). Use `(3, 1)` if a downstream tool requires L3V1.
+Install the [libSBML extra](installation.md#extras) for this one-time conversion. `read_sbml` preserves the input level. Check `doc.getLevel()` and `doc.getVersion()` separately. For example, Level 2 Version 3 still needs conversion. The example below targets Level 3 Version 2 (L3V2). Use `(3, 1)` if a downstream tool requires L3V1.
 
 ```python
 from pathlib import Path
@@ -218,7 +218,7 @@ Package versions also determine whether the writer can include key-value pairs o
 
 ## Antimony
 
-[Antimony](io/antimony.md) is a compact text notation which can be read as SBML or a Python model definition, and written from SBML.
+[Antimony](io/antimony.md) is a compact text notation available with the [Antimony extra](installation.md#extras). It can be read as SBML or a Python model definition, and written from SBML.
 
 ## Promoting local parameters
 

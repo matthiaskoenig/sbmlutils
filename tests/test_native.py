@@ -121,14 +121,15 @@ def test_scope_and_strict_fallback(tmp_path: Path) -> None:
     assert outer.reads == 1
 
 
-def test_implicit_target_uses_factory(tmp_path: Path) -> None:
+def test_implicit_target_in_rust_writer(tmp_path: Path) -> None:
     """A rule creating a parameter uses the original factory semantics."""
     model = Model("implicit", rules=[AssignmentRule(variable="p", value="3")])
     path = tmp_path / "implicit.xml"
     with use_rust() as session:
-        create_model(model, path, validate=False)
-    assert session.writes == 0
-    assert session.fallbacks
+        result = create_model(model, path, validate=False)
+    assert session.writes == 1
+    assert not session.fallbacks
+    assert any(d.code == "implicit_parameter" for d in result.diagnostics)
     doc = read_sbml(path)
     assert not doc.getModel().getParameter("p").getConstant()
 
@@ -245,7 +246,11 @@ def test_integrated_authoring_without_standalone_wheel(
 
 def test_backend_observability_and_required_rust(tmp_path: Path) -> None:
     """Fallback reasons are scoped to one call and strict dispatch is opt-in."""
-    implicit = Model("implicit", rules=[AssignmentRule(variable="p", value="3")])
+
+    class CustomParameter(Parameter):
+        pass
+
+    custom = Model("custom", parameters=[CustomParameter("p", 3)])
     path = tmp_path / "out.xml"
     legacy = """<?xml version="1.0" encoding="UTF-8"?>
 <sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4">
@@ -255,7 +260,7 @@ def test_backend_observability_and_required_rust(tmp_path: Path) -> None:
         assert delegated.reader_backend == "libsbml"
         assert delegated.reader_fallbacks == tuple(session.fallbacks)
         assert delegated.reader_fallbacks
-        first = create_model(implicit, path, validate=False)
+        first = create_model(custom, path, validate=False)
         assert first.writer_backend == "libsbml"
         assert len(first.writer_fallbacks) == 1
         assert first.writer_fallbacks[0].startswith("write:")
@@ -270,7 +275,7 @@ def test_backend_observability_and_required_rust(tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="fallback disabled: read"):
             sbml_to_model(legacy)
         with pytest.raises(ValueError, match="fallback disabled: write"):
-            create_model(implicit, path)
+            create_model(custom, path)
     assert path.read_bytes() == before
 
 

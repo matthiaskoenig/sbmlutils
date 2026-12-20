@@ -44,7 +44,7 @@ print(model.reader_backend, result.writer_backend)
 
 ## Working without libSBML
 
-The standalone wheel exposes `sbmlutils_core` directly. The `sbmlutils.native` module also supports inspecting, decoding, merging, building, editing, flattening and screening XML without importing libSBML. Pass `validate=False` on operations that normally run high-level validation and call `native.validate_document(xml)` for the raw Rust report. Inspect findings and truncation before accepting a document. The high-level distribution still depends on python-libsbml for factory objects, reference checks and formatted validation results.
+The standalone wheel exposes `sbmlutils_core` directly. The `sbmlutils.native` module also supports inspecting, decoding, merging, building, editing, flattening and screening XML without importing libSBML. Pass `validate=False` on operations that normally run high-level validation and call `native.validate_document(xml)` for the raw Rust report. Inspect findings and truncation before accepting a document. Factory objects, Rich plots and formatted validation reports also work without libSBML. Install the [libSBML extra](installation.md#extras) for reference checks, legacy conversion or compatibility paths.
 
 ## Reusing a parsed document
 

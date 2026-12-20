@@ -29,7 +29,7 @@ split along the SBML packages:
 # in them, which is the order of the API reference, and are therefore not
 # sorted. The API reference renders a re-exported class or function only when
 # `docs/api/factory.md` lists it in `members`, which a test keeps complete.
-from libsbml import (
+from sbmlutils.factory._constants import (
     DISTRIB_UNCERTTYPE_COEFFICIENTOFVARIATION as DISTRIB_UNCERTTYPE_COEFFICIENTOFVARIATION,
     DISTRIB_UNCERTTYPE_COEFFIENTOFVARIATION as DISTRIB_UNCERTTYPE_COEFFIENTOFVARIATION,
     DISTRIB_UNCERTTYPE_CONFIDENCEINTERVAL as DISTRIB_UNCERTTYPE_CONFIDENCEINTERVAL,

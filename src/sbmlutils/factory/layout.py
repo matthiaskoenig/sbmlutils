@@ -1,9 +1,10 @@
 """Utilities for the creation and work with layout models."""
 
+from __future__ import annotations
+
 from collections.abc import Iterator
 
-import libsbml
-
+from sbmlutils._libsbml import libsbml
 from sbmlutils.factory._core import (
     OptionalAnnotationsType,
     Sbase,

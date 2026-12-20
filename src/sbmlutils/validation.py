@@ -13,7 +13,6 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import quote
 
-import libsbml
 from rich.console import Console, Group
 from rich.markup import escape
 from rich.padding import Padding
@@ -21,6 +20,7 @@ from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 
+from sbmlutils._libsbml import libsbml
 from sbmlutils.console import console as package_console
 
 if TYPE_CHECKING:
@@ -28,6 +28,14 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+# SBMLErrorInfo exposes libSBML's numeric severity codes even when only
+# the Rust engine is installed. Keep these wire values independent of SWIG.
+_SEV_INFO = 0
+_SEV_WARNING = 1
+_SEV_ERROR = 2
+_SEV_FATAL = 3
+_SEV_NOT_APPLICABLE = 6
 
 
 # `K` is the key a loss is grouped under, constrained rather than unbounded so
@@ -271,8 +279,10 @@ class ValidationOptions:
     * `backend`: The default `rust` checks Level 3 Core and supported packages.
     The Rust profile is partial. Inspect `result.complete` or request
     `libsbml` for reference validation. `auto` is an alias for the default.
-    Unsupported inputs and older wheels without configurable checks use libSBML
-    when the requested checks cannot run in Rust.
+    Reference checks require the optional `sbmlutils[libsbml]` extra.
+    Unsupported inputs and older wheels without configurable checks use that
+    extra when the requested checks cannot run in Rust. Without it, those
+    requests raise `ImportError`.
 
     * `rust_packages`: Allow the Rust package checks in supported namespaces.
     File-based comp models resolve local dependencies relative to each file.
@@ -329,30 +339,30 @@ class ValidationOptions:
         """Select libSBML explicitly while keeping the requested consistency categories."""
         return replace(self, backend="libsbml", specification_checks=False)
 
-    def _categories(self) -> tuple[tuple[str, int, bool], ...]:
+    def _categories(self) -> tuple[tuple[str, str, bool], ...]:
         """Keep dispatch, libSBML configuration and the printed report in sync."""
         return (
             (
                 "general",
-                libsbml.LIBSBML_CAT_GENERAL_CONSISTENCY,
+                "LIBSBML_CAT_GENERAL_CONSISTENCY",
                 self.general_consistency,
             ),
             (
                 "identifier",
-                libsbml.LIBSBML_CAT_IDENTIFIER_CONSISTENCY,
+                "LIBSBML_CAT_IDENTIFIER_CONSISTENCY",
                 self.identifier_consistency,
             ),
-            ("mathml", libsbml.LIBSBML_CAT_MATHML_CONSISTENCY, self.mathml_consistency),
+            ("mathml", "LIBSBML_CAT_MATHML_CONSISTENCY", self.mathml_consistency),
             (
                 "overdetermined",
-                libsbml.LIBSBML_CAT_OVERDETERMINED_MODEL,
+                "LIBSBML_CAT_OVERDETERMINED_MODEL",
                 self.overdetermined_model,
             ),
-            ("sbo", libsbml.LIBSBML_CAT_SBO_CONSISTENCY, self.sbo_consistency),
-            ("units", libsbml.LIBSBML_CAT_UNITS_CONSISTENCY, self.units_consistency),
+            ("sbo", "LIBSBML_CAT_SBO_CONSISTENCY", self.sbo_consistency),
+            ("units", "LIBSBML_CAT_UNITS_CONSISTENCY", self.units_consistency),
             (
                 "modeling practice",
-                libsbml.LIBSBML_CAT_MODELING_PRACTICE,
+                "LIBSBML_CAT_MODELING_PRACTICE",
                 self.modeling_practice,
             ),
         )
@@ -495,21 +505,21 @@ class SBMLErrorInfo:
     def isInfo(self) -> bool:
         """Check if the severity is informational (libsbml `isInfo`)."""
         return self.severity in (
-            libsbml.LIBSBML_SEV_INFO,
-            libsbml.LIBSBML_SEV_NOT_APPLICABLE,
+            _SEV_INFO,
+            _SEV_NOT_APPLICABLE,
         )
 
     def isWarning(self) -> bool:
         """Check if the severity is warning (libsbml `isWarning`)."""
-        return self.severity == libsbml.LIBSBML_SEV_WARNING
+        return self.severity == _SEV_WARNING
 
     def isError(self) -> bool:
         """Check if the severity is error or fatal (libsbml `isError`)."""
-        return self.severity in (libsbml.LIBSBML_SEV_ERROR, libsbml.LIBSBML_SEV_FATAL)
+        return self.severity in (_SEV_ERROR, _SEV_FATAL)
 
     def isFatal(self) -> bool:
         """Check if the severity is fatal (libsbml `isFatal`)."""
-        return self.severity == libsbml.LIBSBML_SEV_FATAL
+        return self.severity == _SEV_FATAL
 
 
 @dataclass
@@ -539,18 +549,18 @@ class ValidationGroup:
 
 #: the log level of a libsbml severity
 _LOG_LEVELS: dict[int, int] = {
-    libsbml.LIBSBML_SEV_INFO: logging.INFO,
-    libsbml.LIBSBML_SEV_WARNING: logging.WARNING,
-    libsbml.LIBSBML_SEV_ERROR: logging.ERROR,
-    libsbml.LIBSBML_SEV_FATAL: logging.ERROR,
+    _SEV_INFO: logging.INFO,
+    _SEV_WARNING: logging.WARNING,
+    _SEV_ERROR: logging.ERROR,
+    _SEV_FATAL: logging.ERROR,
 }
 
 #: the rich style of a libsbml severity, see `sbmlutils.console`
 _SEVERITY_STYLES: dict[int, str] = {
-    libsbml.LIBSBML_SEV_INFO: "blue",
-    libsbml.LIBSBML_SEV_WARNING: "orange3",
-    libsbml.LIBSBML_SEV_ERROR: "red",
-    libsbml.LIBSBML_SEV_FATAL: "bold red",
+    _SEV_INFO: "blue",
+    _SEV_WARNING: "orange3",
+    _SEV_ERROR: "red",
+    _SEV_FATAL: "bold red",
 }
 
 
@@ -863,11 +873,13 @@ def error_string(
     if error.getColumn():
         position += f", column {error.getColumn()}"
     prefix = f"E{index} " if index is not None else ""
+    short = error.getShortMessage().strip()
+    detail = error.getMessage().strip()
     lines = [
         f"{prefix}[{error.getSeverityAsString()}] {error.getErrorId()} "
         f"{error.getCategoryAsString()} ({package}, {position})",
-        error.getShortMessage().strip(),
-        error.getMessage().strip(),
+        short,
+        detail if detail != short else "",
     ]
     return "\n".join(line for line in lines if line), severity
 
@@ -907,7 +919,8 @@ def finding_text(
     # libsbml separates the explanation, the reference and the detail by
     # newlines and indents the detail, the indentation is dropped
     lines = (line.strip() for line in error.getMessage().splitlines())
-    if message := "\n".join(line for line in lines if line):
+    message = "\n".join(line for line in lines if line)
+    if message and message != short:
         body.append(f"\n{message}" if body else message, style="dim")
     return Group(heading, Padding(body, (0, 0, 0, 4)))
 
@@ -1132,7 +1145,7 @@ def _validate_libsbml(
     current = time.perf_counter()
     try:
         for _, category, enabled in options._categories():
-            doc.setConsistencyChecks(category, enabled)
+            doc.setConsistencyChecks(getattr(libsbml, category), enabled)
         if comp_doc is not None:
             comp_doc.setOverrideCompFlattening(not options.comp_flat_model)
         results_internal: ValidationResult
@@ -1184,7 +1197,7 @@ def _errors_to_result(doc: libsbml.SBMLDocument, start: int) -> ValidationResult
     for i in range(start, doc.getNumErrors()):
         error = SBMLErrorInfo.from_error(doc.getError(i))
         severity = error.getSeverity()
-        if severity in (libsbml.LIBSBML_SEV_ERROR, libsbml.LIBSBML_SEV_FATAL):
+        if severity in (_SEV_ERROR, _SEV_FATAL):
             errors.append(error)
         else:
             warnings.append(error)

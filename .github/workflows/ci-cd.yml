@@ -119,7 +119,7 @@ jobs:
 
     - name: Compare Rust validation with libSBML on the semantic suite
       if: matrix.os == 'ubuntu-latest' && matrix.tox-env == 'py3.14'
-      run: uv run --locked python scripts/profile_rust_validation.py --semantic --check
+      run: uv run --locked --extra libsbml python scripts/profile_rust_validation.py --semantic --check
 
   tests:
     # the one check the branch protection requires; the names of the matrix
@@ -222,17 +222,28 @@ jobs:
     - name: Build the package
       # --no-sources: built the way a user builds it, without uv specific sources
       run: uv build --no-sources
-    - name: Check that pip installs the shared Rust backend
+    - name: Check the standard wheel without libSBML or libAntimony
       run: |
         uv venv --seed --python 3.14 .wheel-test
         .wheel-test/bin/python -m pip install dist/*.whl
         .wheel-test/bin/python - <<'PY'
+        from importlib.util import find_spec
+
+        assert find_spec("libsbml") is None
+        assert find_spec("antimony") is None
+
         from sbmlutils._native import current_core
+        from sbmlutils.factory import Model, Parameter
+        from sbmlutils.parser import sbml_to_model
 
         core = current_core()
         assert core is not None and core.__name__ == "sbmlsim_core.sbml"
         document = core.Document(core.build({"id": "m"}))
         assert document.validate()["findings"] == []
+        model = Model("demo")
+        model.add(Parameter("k", 1.0))
+        assert sbml_to_model(model.get_sbml())["k"].value == 1
+        assert model.plot().backend == "rust"
         PY
     - name: Check the package
       run: uvx "twine@${TWINE_VERSION}" check --strict dist/*

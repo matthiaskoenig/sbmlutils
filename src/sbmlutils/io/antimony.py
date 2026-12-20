@@ -22,7 +22,14 @@ def _antimony_session() -> Generator[ModuleType]:
     that access themselves or use separate processes.
     """
     with _lock:
-        import antimony
+        try:
+            import antimony
+        except ModuleNotFoundError as error:
+            if error.name != "antimony":
+                raise
+            raise ImportError(
+                "Install 'sbmlutils[antimony]' for Antimony conversion."
+            ) from error
 
         antimony.clearPreviousLoads()
         try:

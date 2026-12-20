@@ -12,7 +12,7 @@ Build, edit and validate [SBML](https://sbml.org/) models in Python. You can sta
 
 ## Try sbmlutils
 
-Change `k` from `0.1` to `0.25` and watch the model, SBML and console update as you edit. Open an example or your own file in **Full screen**. [Pyodide](pyodide.md) runs Python in your browser and downloads about 23 MB on first use.
+Change `k` from `0.1` to `0.25` and watch the model, SBML and console update as you edit. Open an example or your own file in **Full screen**. Use **Validation** to [choose which checks to run](playground.md#choose-validation-checks). [Pyodide](pyodide.md) runs Python in your browser and loads Python and the Rust engine on first use. Press Ctrl+Space for completion.
 
 <sbml-scratchpad>
   <noscript>Enable JavaScript to run the examples in your browser.</noscript>

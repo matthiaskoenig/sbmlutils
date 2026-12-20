@@ -1,21 +1,25 @@
 """Translate factory definitions into the typed Level 3 Core writer contract."""
 
+from __future__ import annotations
+
 from collections.abc import Callable
+from copy import copy
 from math import isfinite, isnan
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import libsbml
-
 from sbmlutils import factory as f
+from sbmlutils._libsbml import available as has_libsbml
+from sbmlutils._libsbml import libsbml
 from sbmlutils._native import Session, packages
 from sbmlutils._native.metadata import apply_external, write_metadata
-from sbmlutils.factory._core import _ParsedFormula, _sbo_term
+from sbmlutils.factory._core import _XML_ID, _ParsedFormula, _sbo_term
 from sbmlutils.factory.model import _collect_element_packages, _report_never_changed
 from sbmlutils.io import files
 from sbmlutils.metadata.annotator import ExternalAnnotation
 from sbmlutils.reaction_equation import SpeciesReference
-from sbmlutils.utils import metaid_scope, register_metaid
+from sbmlutils.utils import allocate_metaid, metaid_scope, register_metaid
+from sbmlutils.validation import allow_implicit_parameter
 
 if TYPE_CHECKING:
     from sbmlutils.native import RustDocument
@@ -32,11 +36,37 @@ def _number(value: float | str | None) -> float | str | None:
     return "NaN" if isnan(value) else "INF" if value > 0 else "-INF"
 
 
+def _expand_reactions(model: f.Model) -> f.Model:
+    """Expose reaction-scoped factory definitions as document-wide symbols."""
+    if not any(r.pars or r.rules for r in model.reactions):
+        return model
+    expanded = copy(model)
+    expanded.parameters = [*model.parameters]
+    expanded.rules = [*model.rules]
+    expanded.rate_rules = [*model.rate_rules]
+    expanded.algebraic_rules = [*model.algebraic_rules]
+    for reaction in model.reactions:
+        expanded.add(*reaction.pars, *reaction.rules)
+    return expanded
+
+
 def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, Any]:
+    ports: dict[int, f.Port] = {}
+
     def _named(obj: Any, *, core_value: bool = False) -> dict[str, Any]:
         """Decline any metadata that the portable writer cannot carry yet."""
         if getattr(obj, "port", None):
-            raise ValueError("unsupported metadata or automatic port")
+            if obj.port is not True or obj._port_loss(True, 3, version):
+                raise ValueError("unsupported automatic port")
+            reference = obj._port_reference_for(3, version)
+            sid = obj._port_id(reference)
+            target = obj._port_target(reference)
+            port = f.Port(
+                sid, name=f"Port of {obj.sid or target}", metaId=allocate_metaid(sid)
+            )
+            setattr(port, reference, target)
+            ports[id(port)] = port
+            required.add(f.Package.COMP_V1)
         if isinstance(obj, f.Sbase):
             if hints is not None:
                 hints.append(obj)
@@ -59,10 +89,11 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
         if obj.name is not None:
             row["name"] = obj.name
         if obj.metaId is not None:
-            if not libsbml.SyntaxChecker.isValidXMLID(obj.metaId):
+            if not _XML_ID.fullmatch(obj.metaId):
                 raise ValueError("invalid XML metaid")
             row["meta_id"] = obj.metaId
-            register_metaid(obj.metaId)
+            if id(obj) not in ports:
+                register_metaid(obj.metaId)
         if obj.sboTerm is not None:
             term = _sbo_term(obj.sboTerm)
             if (
@@ -97,10 +128,8 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
     m = document.model
     if type(m) is not f.Model or document.sbml_level != 3:
         raise ValueError("requires a Level 3 Core model")
-    if hints is not None and m.algebraic_rules:
-        # The full factory resolves the symbols targeted by algebraic rules.
-        raise ValueError("model-scoped algebraic authoring hints")
     m._check_fields()
+    m = _expand_reactions(m)
     version = document.sbml_version
     # Core owners already pass through _named. Only walk the whole graph
     # when there is package content, which can itself own more extensions.
@@ -242,11 +271,32 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
         return row
 
     data["functions"] = [_math_row(fn, fn.formula) for fn in m.functions]
+    implicit: list[dict[str, Any]] = []
+
+    def declare(
+        target: str, element: f.InitialAssignment | f.AssignmentRule | f.RateRule
+    ) -> None:
+        if target in target_is_constant_parameter:
+            return
+        if not allow_implicit_parameter(target, type(element).__name__):
+            raise ValueError("implicit parameter in strict construction")
+        constant = isinstance(element, f.InitialAssignment)
+        parameter = f.Parameter(
+            target, None, element.unit, name=element.name, constant=constant
+        )
+        fields = _named(parameter)
+        if parameter.unit is not None:
+            fields["units"] = _unit(parameter.unit)
+        fields["constant"] = constant
+        implicit.append(fields)
+        target_is_constant_parameter[target] = constant
+
     assignments = []
     assigned = set()
     for a in m.assignments:
-        if a.symbol not in target_is_constant_parameter or a.symbol in assigned:
-            raise ValueError("implicit target or duplicate assignment")
+        declare(a.symbol, a)
+        if a.symbol in assigned:
+            raise ValueError("duplicate assignment")
         assigned.add(a.symbol)
         row = _math_row(a, a.value)
         row["symbol"] = a.symbol
@@ -256,6 +306,7 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
     ruled = set()
     for rule in (*m.rules, *m.rate_rules):
         target = rule.variable
+        declare(target, rule)
         if target_is_constant_parameter.get(target, True) or target in ruled:
             raise ValueError("implicit target, constant parameter or duplicate rule")
         ruled.add(target)
@@ -271,8 +322,8 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
 
     reactions = []
     for r in m.reactions:
-        if type(r) is not f.Reaction or r.pars or r.rules:
-            raise ValueError("non-core reaction or nested definitions")
+        if type(r) is not f.Reaction:
+            raise ValueError("non-core reaction")
         eq = r.equation
         row = _named(r)
         if r.compartment is not None:
@@ -346,7 +397,12 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
         )
 
     if required or m.layouts:
+        if ports:
+            m = copy(m)
+            m.ports = [*m.ports, *ports.values()]
         packages.encode(m, data, named=_named, math=math, model_writer=model_writer)
+    # Implicit targets have no corresponding owner in the model's package lists.
+    parameters.extend(implicit)
     if document.metaId or document.sboTerm or document._annotation_extra:
         root = data.setdefault("document", {})
         if document.metaId:
@@ -369,6 +425,8 @@ def _report_hints(model: f.Model, elements: list[f.Sbase]) -> None:
     """Report only after a successful build, so fallback never doubles a hint."""
     for element in elements:
         element._report_missing_fields()
+    for child in model.model_definitions:
+        _report_hints(child, [])
     if model.model_units:
         for key in ("time", "extent", "substance", "length", "area", "volume"):
             if getattr(model.model_units, key) is None:
@@ -378,12 +436,17 @@ def _report_hints(model: f.Model, elements: list[f.Sbase]) -> None:
         action.variable for event in model.events for action in event.assignments
     )
     changed.update(packages.changed_ids(model))
+    if model.algebraic_rules:
+        # A symbol may be determined implicitly by the algebraic system.
+        return
     for kind, objects in (
         ("Parameter", model.parameters),
         ("Compartment", model.compartments),
     ):
         unused = [
-            obj.sid for obj in objects if not obj.constant and obj.sid not in changed
+            obj.sid
+            for obj in objects
+            if not obj.constant and not obj.port and obj.sid not in changed
         ]
         _report_never_changed(model.sid, kind, unused)
 
@@ -405,7 +468,7 @@ def _build(
     external: list[ExternalAnnotation] | None,
     *,
     prepare: bool,
-) -> tuple[str | None, "RustDocument | None"]:
+) -> tuple[str | None, RustDocument | None]:
     prepared = None
     hints: list[f.Sbase] | None = (
         [] if not document.model.parsed and f.Sbase._authoring_hints.get() else None
@@ -422,6 +485,11 @@ def _build(
                 xml = session.core.build(data)
     except (TypeError, ValueError) as error:
         session.fallback(f"write: {error}")
+        if not has_libsbml():
+            raise ValueError(
+                f"Rust could not write this definition: {error}. "
+                "Check the definition or install 'sbmlutils[libsbml]' for the reference writer."
+            ) from error
         return None, None
     if hints is not None:
         _report_hints(document.model, hints)
@@ -436,7 +504,7 @@ def try_write(
     prepare: bool,
     before_write: Callable[[], None] | None = None,
     external: list[ExternalAnnotation] | None = None,
-) -> tuple[bool, "RustDocument | None"]:
+) -> tuple[bool, RustDocument | None]:
     """Finish translation before touching the destination, or defer to libSBML."""
     xml, prepared = _build(session, document, external, prepare=prepare)
     if xml is None:

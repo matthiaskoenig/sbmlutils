@@ -15,30 +15,35 @@ if TYPE_CHECKING:
 
 def _screening_result(report: RustValidationReport, version: int) -> ValidationResult:
     """Expose the same diagnostic getters for the partial Core profile."""
-    import libsbml
-
-    from sbmlutils.validation import SBMLErrorInfo, ValidationResult
+    from sbmlutils._libsbml import available, libsbml
+    from sbmlutils.validation import (
+        _SEV_ERROR,
+        _SEV_WARNING,
+        SBMLErrorInfo,
+        ValidationResult,
+    )
 
     result = ValidationResult()
     # The reference library supplies display labels only. Convert each rule
     # once even when thousands of elements share the same diagnostic.
     labels: dict[int, tuple[int, str, str]] = {}
+    use_labels = bool(report["findings"]) and available()
     for item in report["findings"]:
         code = item["code"]
         error = item["severity"] == "error"
-        if code not in labels:
+        if use_labels and code not in labels:
             rule = libsbml.SBMLError(code, 3, version)
             labels[code] = (
                 rule.getCategory(),
                 rule.getCategoryAsString(),
                 rule.getShortMessage(),
             )
-        category, category_string, short_message = labels[code]
+        # Rust supplies the rule ID and explanation, but no consistency
+        # category. Use the generic SBML category (LIBSBML_CAT_SBML).
+        category, category_string, short_message = labels.get(code, (3, "SBML", ""))
         finding = SBMLErrorInfo(
             error_id=code,
-            severity=libsbml.LIBSBML_SEV_ERROR
-            if error
-            else libsbml.LIBSBML_SEV_WARNING,
+            severity=_SEV_ERROR if error else _SEV_WARNING,
             severity_string="Error" if error else "Warning",
             category=category,
             category_string=category_string,
@@ -232,9 +237,7 @@ def try_validate(
     ):
         # Some providers return only a hierarchy status. Never treat a missing
         # dependency or an uninstantiable model as a successful validation.
-        import libsbml
-
-        from sbmlutils.validation import SBMLErrorInfo
+        from sbmlutils.validation import _SEV_ERROR, SBMLErrorInfo
 
         if hierarchy["status"] == "unresolved":
             code, message = 1090101, f"Unresolved comp source: {hierarchy['source']}"
@@ -243,9 +246,9 @@ def try_validate(
         result.errors.append(
             SBMLErrorInfo(
                 error_id=code,
-                severity=libsbml.LIBSBML_SEV_ERROR,
+                severity=_SEV_ERROR,
                 severity_string="Error",
-                category=libsbml.LIBSBML_CAT_GENERAL_CONSISTENCY,
+                category=7,  # LIBSBML_CAT_GENERAL_CONSISTENCY
                 category_string="SBML component consistency",
                 line=0,
                 column=0,

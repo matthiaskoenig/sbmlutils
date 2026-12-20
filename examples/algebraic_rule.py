@@ -56,5 +56,6 @@ if __name__ == "__main__":
 
     create_model(
         model=model,
+        sbml_version=2,
         filepath=Path.cwd() / f"{model.sid}.xml",
     )

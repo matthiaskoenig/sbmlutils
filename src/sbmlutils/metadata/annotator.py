@@ -17,12 +17,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import libsbml
 from pymetadata.core.annotation import RDFAnnotation as Annotation
 from pymetadata.core.miriam import BQB, BQM
 from rich.text import Text
 
 from sbmlutils import utils
+from sbmlutils._libsbml import libsbml
 from sbmlutils.console import console, path_text
 from sbmlutils.io.files import is_file
 from sbmlutils.io.sbml import read_sbml, write_sbml
@@ -566,10 +566,9 @@ class ModelAnnotator:
         :param qualifier_type: BQB or BQM
         :return: SBML qualifier string
         """
-        if qualifier_str not in libsbml.__dict__:
+        qtype = getattr(libsbml, qualifier_str, None)
+        if qtype is None:
             raise ValueError(f"Qualifier not supported: {qualifier_str}")
-
-        qtype = libsbml.__dict__.get(qualifier_str)
 
         qualifier: str
         if qualifier_type == "BQB":

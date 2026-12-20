@@ -1,6 +1,6 @@
 # Validation
 
-Start with `validate_sbml` to check a file or an XML string. For a mutable libSBML document, use `validate_doc`. If you’re building a model, [`create_model` checks the saved file](#while-the-model-is-created) for you.
+Start with `validate_sbml` to check a file or an XML string. For a mutable libSBML document, use `validate_doc`. The [libSBML extra](installation.md#extras) is required for direct document APIs, reference checks and comparison with Rust. If you’re building a model, [`create_model` checks the saved file](#while-the-model-is-created) for you.
 
 ## Validating a file
 
