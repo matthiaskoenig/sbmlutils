@@ -22,6 +22,36 @@ Open `model.html` and inspect reaction `J0`. Follow its references to the reacta
 
 If you omit the output path, the report goes next to the input file with the suffix `.html`. When building a model, pass `create_report=True` to [`create_model`](creation.md) and read `result.report_path`.
 
+## Watch a model while editing
+
+In a local Python session or notebook, use `model.watch()` to open a live SBML4Humans report. Run the edits one at a time and inspect the parameter table after each change.
+
+```python
+from sbmlutils.factory import Model, Parameter
+
+model = Model(sid="experiment")
+model.add(Parameter("k", 1.0))
+viewer = model.watch()
+
+model.parameter.k.value = 2.0
+model.add(Parameter("dose", 5.0))
+model.parameters.pop()
+
+viewer.close()
+```
+
+The visible tab checks the in-memory definition about once per second. A change to the serialized SBML reloads the report and resets the view. If an edit cannot be serialized, the tab shows the error above the last report and retries automatically. Editing the report does not write back to Python.
+
+The watcher uses the Rust writer for a self-contained Level 3 Version 2 model. It serves the report on a private loopback URL while Python is running. It needs a local Python process and cannot run inside the Pyodide scratchpad. Use `create_report` for a permanent copy or to supply external files.
+
+In a script, keep the process alive until you finish inspecting the model. The context manager stops the server on exit. Use `open_browser=False` to choose a browser yourself.
+
+```python
+with model.watch(open_browser=False) as viewer:
+    print(viewer.url)
+    input("Press Enter to stop watching.")
+```
+
 ## Include external models
 
 A comp model can refer to files outside the main document. Supply these files explicitly or pass a [COMBINE archive](omex.md#reports-for-an-archive) that contains all of them.
