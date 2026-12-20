@@ -93,6 +93,7 @@ from sbmlutils.factory.layout import Layout
 from sbmlutils.factory.units import ModelUnits, Unit, UnitDefinition, Units
 from sbmlutils.io import exports, sbml_to_antimony, write_sbml
 from sbmlutils.io.files import check_output_path, read_text
+from sbmlutils.io.watch import ModelWatch
 from sbmlutils.metadata import annotator
 from sbmlutils.notes import Notes, merge_notes
 from sbmlutils.utils import FrozenClass, create_metaid, metaid_scope
@@ -1156,6 +1157,15 @@ class Model(Sbase, FrozenClass):
         if filepath is not None:
             doc.setLocationURI(f"file:{filepath.resolve()}")
         return doc
+
+    def watch(self, *, open_browser: bool = True) -> ModelWatch:
+        """Watch this model in a local SBML4Humans report.
+
+        The report refreshes as the definition changes. Keep Python running
+        and use a context manager or call `close()` on the returned handle
+        to stop serving. Pass `open_browser=False` to open its `url` manually.
+        """
+        return ModelWatch(self, open_browser=open_browser)
 
     def plot(
         self,

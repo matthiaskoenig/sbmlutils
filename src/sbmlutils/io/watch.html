@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Live model | sbmlutils</title>
+<style>
+  body { margin: 0; display: flex; flex-direction: column; height: 100dvh; font: 1rem system-ui; }
+  iframe { flex: 1; border: 0; }
+  output { padding: .8rem 1rem; background: #fff3da; color: #693300; overflow-wrap: anywhere; }
+  output:empty { display: none; }
+</style>
+<output>Loading SBML4Humans...</output>
+<iframe title="Live SBML4Humans report" referrerpolicy="no-referrer"></iframe>
+<script>
+  const frame = document.querySelector("iframe");
+  const message = document.querySelector("output");
+  let revision;
+  async function refresh() {
+    try {
+      if (document.hidden) return;
+      const response = await fetch("revision");
+      const next = await response.text();
+      if (response.status === 422) {
+        message.textContent = "Cannot update report. " + next;
+        return;
+      }
+      if (!response.ok) throw new Error();
+      if (revision !== next) {
+        frame.src = "report";
+        revision = next;
+      }
+      message.textContent = "";
+    } catch {
+      message.textContent = "Local model watcher unavailable.";
+    } finally {
+      setTimeout(refresh, 1000);
+    }
+  }
+  refresh();
+</script>
+</html>
