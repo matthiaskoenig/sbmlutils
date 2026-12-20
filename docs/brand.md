@@ -3,17 +3,17 @@
 The sbmlutils mark shows a reaction. Three reactants on the left connect through a single vermilion square to three products on the right. The two branches form brackets around the reaction node. The same square grid, colours and type link sbmlutils to [sbmlsim](https://matthiaskoenig.github.io/sbmlsim/brand/), whose abacus represents simulation over time.
 
 <div class="brand-board brand-board--wide">
-<figure class="brand-ground--light"><img src="../images/brand/logo.svg" width="358" alt="sbmlutils logo on a light background"><figcaption>Light background</figcaption></figure>
-<figure class="brand-ground--dark"><img src="../images/brand/logo-dark.svg" width="358" alt="sbmlutils logo on a dark background"><figcaption>Dark background</figcaption></figure>
+<figure class="brand-ground--light"><img src="images/brand/logo.svg" width="358" alt="sbmlutils logo on a light background"><figcaption>Light background</figcaption></figure>
+<figure class="brand-ground--dark"><img src="images/brand/logo-dark.svg" width="358" alt="sbmlutils logo on a dark background"><figcaption>Dark background</figcaption></figure>
 </div>
 
 ## The mark
 
 <div class="brand-board">
-<figure class="brand-ground--light"><img src="../images/brand/mark.svg" width="96" height="96" alt="Graphite reactants and slate products"><figcaption>Light</figcaption></figure>
-<figure class="brand-ground--dark"><img src="../images/brand/mark-dark.svg" width="96" height="96" alt="Frost reactants and mist products"><figcaption>Dark</figcaption></figure>
-<figure class="brand-ground--light"><span class="brand-row"><img src="../images/brand/favicon-16x16.png" width="16" height="16" alt="16 px favicon"><img src="../images/brand/favicon-32x32.png" width="32" height="32" alt="32 px favicon"></span><figcaption>16 and 32 px</figcaption></figure>
-<figure class="brand-ground--light"><img src="../images/brand/apple-touch-icon.png" width="96" height="96" alt="App icon on a graphite tile"><figcaption>App icon</figcaption></figure>
+<figure class="brand-ground--light"><img src="images/brand/mark.svg" width="96" height="96" alt="Graphite reactants and slate products"><figcaption>Light</figcaption></figure>
+<figure class="brand-ground--dark"><img src="images/brand/mark-dark.svg" width="96" height="96" alt="Frost reactants and mist products"><figcaption>Dark</figcaption></figure>
+<figure class="brand-ground--light"><span class="brand-row"><img src="images/brand/favicon-16x16.png" width="16" height="16" alt="16 px favicon"><img src="images/brand/favicon-32x32.png" width="32" height="32" alt="32 px favicon"></span><figcaption>16 and 32 px</figcaption></figure>
+<figure class="brand-ground--light"><img src="images/brand/apple-touch-icon.png" width="96" height="96" alt="App icon on a graphite tile"><figcaption>App icon</figcaption></figure>
 </div>
 
 Each species occupies a 3 × 3 square on a 15 × 15 grid. The branches are one unit wide. The reaction node occupies 4% of the field and carries the only accent. In one colour, the two branches still identify the reaction.

@@ -58,10 +58,13 @@ jobs:
           uv run python scripts/build_playground.py
       - name: Run the scratchpad in Chrome
         run: |
-          python -m http.server 8792 --bind 127.0.0.1 --directory site &
+          # Mirror the GitHub project URL so paths cannot escape the site root.
+          preview=$(mktemp -d)
+          ln -s "$PWD/site" "$preview/sbmlutils"
+          python -m http.server 8792 --bind 127.0.0.1 --directory "$preview" &
           server=$!
           trap 'kill "$server"' EXIT
-          npm test --prefix scripts/playground
+          npm test --prefix scripts/playground -- http://127.0.0.1:8792/sbmlutils/
       - name: Upload the site
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
         with:

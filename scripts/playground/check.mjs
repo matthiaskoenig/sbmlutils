@@ -121,6 +121,19 @@ try {
   await run.click();
   await result();
   assert.match(await xml.textContent(), /value="0.1"/);
+  // Only the docs site has a brand gallery. Also check the editor in the
+  // standalone ZIP, which serves its own logo from the archive root.
+  if (await page.locator(".md-header").count()) {
+    await page.goto(new URL("brand/", url).href);
+    const images = page.locator(".brand-board img");
+    assert.ok(await images.count() >= 7);
+    for (const image of await images.all()) {
+      const src = await image.evaluate(img => img.src);
+      assert.ok(src.startsWith(new URL("images/brand/", url).href), src);
+      await image.evaluate(img => img.decode());
+    }
+    console.log("Verified brand gallery images under the project URL.");
+  }
   assert.deepEqual(pageErrors, []);
   console.log("Verified live edits, highlighting, full screen, file handling and worker restart.");
 } finally {
