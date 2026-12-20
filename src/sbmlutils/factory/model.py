@@ -12,7 +12,7 @@ import datetime
 import inspect
 import logging
 import time
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import dataclass
@@ -32,6 +32,7 @@ from typing import (
     get_args,
     get_origin,
     get_type_hints,
+    overload,
 )
 
 import libsbml
@@ -53,6 +54,7 @@ from sbmlutils.factory._core import (
     _check_attribute,
     _comp_plugin,
     _create_object,
+    _sid_ref,
     _xhtml_body_content,
     collect_attribute_losses,
     collect_authoring_hints,
@@ -60,6 +62,7 @@ from sbmlutils.factory._core import (
     create_objects,
 )
 from sbmlutils.factory._lists import collect_replacement_lists
+from sbmlutils.factory._lookup import SIdList, _Alias, _Collection, _OptionalCollection
 from sbmlutils.factory.comp import (
     Deletion,
     ExternalModelDefinition,
@@ -89,7 +92,7 @@ from sbmlutils.factory.units import ModelUnits, Unit, UnitDefinition, Units
 from sbmlutils.io import exports, sbml_to_antimony, write_sbml
 from sbmlutils.io.files import check_output_path, read_text
 from sbmlutils.metadata import annotator
-from sbmlutils.notes import Notes
+from sbmlutils.notes import Notes, merge_notes
 from sbmlutils.utils import FrozenClass, create_metaid, metaid_scope
 from sbmlutils.validation import (
     ConstructionDiagnostic,
@@ -100,6 +103,7 @@ from sbmlutils.validation import (
     ValidationResult,
     check,
     collect_construction_diagnostics,
+    validate_doc,
 )
 
 if TYPE_CHECKING:
@@ -348,10 +352,10 @@ class ModelDict(TypedDict, total=False):
     created: str | None
     modified: list[str] | None
     model_units: ModelUnits | None
-    conversionFactor: str | None
-    objects: list[Sbase] | None
+    conversionFactor: str | Parameter | None
+    objects: Iterable[Sbase] | None
 
-    units: type[Units] | list[UnitDefinition] | None
+    units: type[Units] | list[UnitDefinition] | Mapping[str, str] | None
     functions: list[Function] | None
     compartments: list[Compartment] | None
     species: list[Species] | None
@@ -575,7 +579,10 @@ def _unit_signature(unit: UnitDefinition) -> int | list[tuple[str, float, Decima
 
 
 class Model(Sbase, FrozenClass):
-    """Model.
+    """An editable model with indexed element lists.
+
+    Use `model["cell"]` for a unique direct SId or `model.compartment.cell`
+    for a typed lookup. The collections support normal list operations.
 
     The field annotations below document the model structure. `Model` used to
     declare `pydantic.BaseModel` as a base, but `Model.__init__` never reached
@@ -600,25 +607,25 @@ class Model(Sbase, FrozenClass):
     modified: list[str] | None
     model_units: ModelUnits | None
     conversionFactor: str | None
-    units: list[UnitDefinition]
-    functions: list[Function]
-    compartments: list[Compartment]
-    species: list[Species]
-    parameters: list[Parameter]
-    assignments: list[InitialAssignment]
-    rules: list[AssignmentRule]
-    rate_rules: list[RateRule]
-    algebraic_rules: list[AlgebraicRule]
-    reactions: list[Reaction]
-    events: list[Event]
-    constraints: list[Constraint]
+    units: _Collection[UnitDefinition] = _Collection()
+    functions: _Collection[Function] = _Collection()
+    compartments: _Collection[Compartment] = _Collection()
+    species: _Collection[Species] = _Collection()
+    parameters: _Collection[Parameter] = _Collection()
+    assignments: _Collection[InitialAssignment] = _Collection()
+    rules: _Collection[AssignmentRule] = _Collection()
+    rate_rules: _Collection[RateRule] = _Collection()
+    algebraic_rules: _Collection[AlgebraicRule] = _Collection()
+    reactions: _Collection[Reaction] = _Collection()
+    events: _Collection[Event] = _Collection()
+    constraints: _Collection[Constraint] = _Collection()
     # comp
-    external_model_definitions: list[ExternalModelDefinition]
-    model_definitions: list[ModelDefinition]
-    submodels: list[Submodel]
-    ports: list[Port]
-    replaced_elements: list[ReplacedElement]
-    deletions: list[Deletion]
+    external_model_definitions: _Collection[ExternalModelDefinition] = _Collection()
+    model_definitions: _Collection[ModelDefinition] = _Collection()
+    submodels: _Collection[Submodel] = _Collection()
+    ports: _Collection[Port] = _Collection()
+    replaced_elements: _Collection[ReplacedElement] = _Collection()
+    deletions: _Collection[Deletion] = _Collection()
     # fbc
     #: `fbc:strict` of the model, `None` keeps today's default of writing it
     #: `False` when the model declares fbc, and unset otherwise (see
@@ -626,12 +633,33 @@ class Model(Sbase, FrozenClass):
     #: `merge_definitions` overwrites it with the value of the last model that
     #: sets it, like `conversionFactor` and every other scalar field.
     strict: bool | None
-    user_defined_constraints: list[UserDefinedConstraint]
-    objectives: list[Objective]
-    gene_products: list[GeneProduct]
+    user_defined_constraints: _Collection[UserDefinedConstraint] = _Collection()
+    objectives: _Collection[Objective] = _Collection()
+    gene_products: _Collection[GeneProduct] = _Collection()
     # layout
-    layouts: list[Layout] | None
+    layouts: _OptionalCollection[Layout] = _OptionalCollection()
     parsed: bool
+
+    # Species has the same singular and plural. Sbase already defines port.
+    unit = _Alias(units)
+    function = _Alias(functions)
+    compartment = _Alias(compartments)
+    parameter = _Alias(parameters)
+    assignment = _Alias(assignments)
+    rule = _Alias(rules)
+    rate_rule = _Alias(rate_rules)
+    algebraic_rule = _Alias(algebraic_rules)
+    reaction = _Alias(reactions)
+    event = _Alias(events)
+    constraint = _Alias(constraints)
+    external_model_definition = _Alias(external_model_definitions)
+    model_definition = _Alias(model_definitions)
+    submodel = _Alias(submodels)
+    replaced_element = _Alias(replaced_elements)
+    deletion = _Alias(deletions)
+    user_defined_constraint = _Alias(user_defined_constraints)
+    objective = _Alias(objectives)
+    gene_product = _Alias(gene_products)
 
     #: field name -> merge kind read by `merge_definitions` to decide whether a
     #: field of two models is concatenated (`list`) or overwritten (`None`).
@@ -676,9 +704,9 @@ class Model(Sbase, FrozenClass):
         packages: list[Package] | None = None,
         creators: list[Creator] | None = None,
         model_units: ModelUnits | None = None,
-        conversionFactor: str | None = None,
-        units: type[Units] | list[UnitDefinition] | None = None,
-        objects: list[Sbase] | None = None,
+        conversionFactor: str | Parameter | None = None,
+        units: type[Units] | list[UnitDefinition] | Mapping[str, str] | None = None,
+        objects: Iterable[Sbase] | None = None,
         external_model_definitions: list[ExternalModelDefinition] | None = None,
         model_definitions: list[ModelDefinition] | None = None,
         submodels: list[Submodel] | None = None,
@@ -727,48 +755,30 @@ class Model(Sbase, FrozenClass):
         self.created = created
         self.modified = list(modified) if modified is not None else None
         self.model_units = model_units
-        self.conversionFactor = conversionFactor
+        self.conversionFactor = _sid_ref(conversionFactor)
         self.units = Model._normalize_units(units)
-        self.external_model_definitions = (
-            list(external_model_definitions) if external_model_definitions else []
-        )
-        self.model_definitions = list(model_definitions) if model_definitions else []
-
-        self.submodels: list[Submodel] = list(submodels) if submodels else []
-        self.functions: list[Function] = list(functions) if functions else []
-        self.compartments: list[Compartment] = (
-            list(compartments) if compartments else []
-        )
-        self.species: list[Species] = list(species) if species else []
-        self.parameters: list[Parameter] = list(parameters) if parameters else []
-        self.assignments: list[InitialAssignment] = (
-            list(assignments) if assignments else []
-        )
-        self.rules: list[AssignmentRule] = list(rules) if rules else []
-        self.rate_rules: list[RateRule] = list(rate_rules) if rate_rules else []
-        self.algebraic_rules: list[AlgebraicRule] = (
-            list(algebraic_rules) if algebraic_rules else []
-        )
-        self.reactions: list[Reaction] = list(reactions) if reactions else []
-        self.events: list[Event] = list(events) if events else []
-        self.constraints: list[Constraint] = list(constraints) if constraints else []
-        self.ports: list[Port] = list(ports) if ports else []
-        self.replaced_elements: list[ReplacedElement] = (
-            list(replaced_elements) if replaced_elements else []
-        )
-        self.deletions: list[Deletion] = list(deletions) if deletions else []
+        self.functions = functions
+        self.compartments = compartments
+        self.species = species
+        self.parameters = parameters
+        self.assignments = assignments
+        self.rules = rules
+        self.rate_rules = rate_rules
+        self.algebraic_rules = algebraic_rules
+        self.reactions = reactions
+        self.events = events
+        self.constraints = constraints
+        self.external_model_definitions = external_model_definitions
+        self.model_definitions = model_definitions
+        self.submodels = submodels
+        self.ports = ports
+        self.replaced_elements = replaced_elements
+        self.deletions = deletions
         self.strict = strict
-        self.user_defined_constraints: list[UserDefinedConstraint] = (
-            list(user_defined_constraints) if user_defined_constraints else []
-        )
-        self.objectives: list[Objective] = list(objectives) if objectives else []
-        self.gene_products: list[GeneProduct] = (
-            list(gene_products) if gene_products else []
-        )
-
-        self.layouts: list[Layout] | None = (
-            list(layouts) if layouts is not None else None
-        )
+        self.user_defined_constraints = user_defined_constraints
+        self.objectives = objectives
+        self.gene_products = gene_products
+        self.layouts = layouts
 
         #: `True` when the model was created by `sbmlutils.parser`, which
         #: suppresses the authoring hints when it is written back out
@@ -782,11 +792,56 @@ class Model(Sbase, FrozenClass):
         self._document_sbo: str | None = None
         self._preservation_diagnostics: tuple[ConstructionDiagnostic, ...] = ()
 
-        if objects:
-            self._sort_objects(objects)
+        if objects is not None:
+            self._add_objects(objects)
 
         self._check_fields()
         self._freeze()  # no new attributes after this point
+
+    def _collections(self) -> Iterator[SIdList[Any]]:
+        """Iterate direct, nonempty collections without entering child scopes."""
+        for group in vars(self).values():
+            if isinstance(group, SIdList) and group:
+                yield group
+
+    def _ipython_key_completions_(self) -> list[str]:
+        """Offer current keys when completing bracket access in IPython."""
+        return sorted(
+            {sid for group in self._collections() for sid in group._entries()}
+        )
+
+    def get(self, sid: str) -> Sbase | None:
+        """Return the unique direct element with this SId, or None if absent.
+
+        Look up ambiguous IDs on their collection instead. Model definitions
+        have their own scope, as do local parameters within kinetic laws.
+        """
+        match = None
+        for group in self._collections():
+            element = group.get(sid)
+            if element is not None:
+                if match is not None:
+                    raise ValueError(
+                        f"Ambiguous SId '{sid}' in model '{self.sid}'. "
+                        "Look it up on a specific collection."
+                    )
+                match = element
+        return match
+
+    def __contains__(self, sid: object) -> bool:
+        """Check if a direct element has this SId."""
+        return isinstance(sid, str) and any(
+            sid in group for group in self._collections()
+        )
+
+    def __getitem__(self, sid: str) -> Sbase:
+        """Look up a direct element by SId, raising KeyError if absent."""
+        if not isinstance(sid, str):
+            raise TypeError("Model lookup requires an SId string.")
+        element = self.get(sid)
+        if element is None:
+            raise KeyError(sid)
+        return element
 
     @property
     def reader_backend(self) -> Literal["rust", "libsbml", "mixed"] | None:
@@ -807,83 +862,88 @@ class Model(Sbase, FrozenClass):
             for finding in definition.preservation_diagnostics
         )
 
-    def _sort_objects(self, objects: list[Sbase]) -> None:
-        """Append each of the `objects` to the field of `Model` for its type.
+    @overload
+    def add(self) -> tuple[()]: ...
 
-        Args:
-            objects: the elements of the model, in any order
+    @overload
+    def add[T: Sbase](self, obj: T, /) -> T: ...
 
-        Raises:
-            ValueError: if an object has no field on `Model`, which would
-                otherwise be dropped from the model in silence
+    @overload
+    def add(
+        self, first: Sbase, second: Sbase, /, *others: Sbase
+    ) -> tuple[Sbase, ...]: ...
+
+    def add(self, *objects: Sbase) -> Sbase | tuple[Sbase, ...]:
+        """Add elements to their collections by type, in argument order.
+
+        Add one element to get that same object back, for example
+        `cell = model.add(Compartment("cell", 1.0))`. With multiple elements
+        the return value is the tuple of inputs. Use `model.add(*items)` for
+        an iterable. Unsupported elements reject the entire batch.
         """
-        fields: list[tuple[type, str]] = [
-            (UnitDefinition, "units"),
-            (ExternalModelDefinition, "external_model_definitions"),
-            (ModelDefinition, "model_definitions"),
-            (Submodel, "submodels"),
-            (Function, "functions"),
-            (Compartment, "compartments"),
-            (Species, "species"),
-            (Parameter, "parameters"),
-            (InitialAssignment, "assignments"),
-            (AssignmentRule, "rules"),
-            (RateRule, "rate_rules"),
-            (AlgebraicRule, "algebraic_rules"),
-            (Reaction, "reactions"),
-            (Event, "events"),
-            (Constraint, "constraints"),
-            (Port, "ports"),
-            (ReplacedElement, "replaced_elements"),
-            (Deletion, "deletions"),
-            (UserDefinedConstraint, "user_defined_constraints"),
-            (Objective, "objectives"),
-            (GeneProduct, "gene_products"),
-            (Layout, "layouts"),
-        ]
-        for sbase in objects:
-            for object_type, field in fields:
-                if isinstance(sbase, object_type):
-                    if field == "layouts" and self.layouts is None:
-                        self.layouts = []
-                    getattr(self, field).append(sbase)
-                    break
-            else:
+        self._add_objects(objects)
+        return objects[0] if len(objects) == 1 else objects
+
+    def _add_objects(self, objects: Iterable[Sbase]) -> None:
+        """Resolve every destination before modifying any collection."""
+        pending: list[tuple[str, Sbase]] = []
+        for obj in objects:
+            field = _OBJECT_FIELDS.get(type(obj))
+            if field is None:
+                # A custom subclass belongs in the collection of its nearest
+                # supported base, for example ExchangeReaction in reactions.
+                for base in type(obj).__mro__[1:]:
+                    if base in _OBJECT_FIELDS:
+                        field = _OBJECT_FIELDS[base]
+                        break
+            if field is None:
                 raise ValueError(
-                    f"'{type(sbase).__name__}' in the objects of model "
-                    f"'{self.sid}' has no field on 'Model': '{sbase}'"
+                    f"'{type(obj).__name__}' in the objects of model "
+                    f"'{self.sid}' has no field on 'Model': '{obj}'"
                 )
+            if field in self._unsupported_fields:
+                raise ValueError(
+                    f"'{field}' is not supported on {type(self).__name__} "
+                    f"'{self.sid}': {self._unsupported_fields[field]}"
+                )
+            pending.append((field, obj))
+
+        for field, obj in pending:
+            if field == "layouts" and self.layouts is None:
+                self.layouts = []
+            getattr(self, field).append(obj)
 
     @staticmethod
     def _normalize_units(
-        units: type[Units] | list[UnitDefinition] | None,
+        units: type[Units] | list[UnitDefinition] | Mapping[str, str] | None,
     ) -> list[UnitDefinition]:
-        """Normalize the units of a model to a list of UnitDefinitions.
-
-        A model definition declares its units as a `class U(Units)`, which is
-        the documented authoring style; the parser passes a list. Both are
-        stored as a list.
-
-        Args:
-            units: a `Units` subclass, a list of UnitDefinitions, or None
-
-        Returns:
-            the unit definitions of the model
-
-        Raises:
-            ValueError: if an attribute of the `Units` class is neither a unit
-                string nor a UnitDefinition
-        """
+        """Accept reusable units, a mapping of IDs to expressions or a list."""
         if units is None:
             return []
         if isinstance(units, list):
-            return list(units)
+            return units
+        if isinstance(units, Mapping):
+            if not all(
+                isinstance(sid, str) and isinstance(expr, str)
+                for sid, expr in units.items()
+            ):
+                raise TypeError(
+                    "A unit mapping must map SId strings to expression strings."
+                )
+            return [UnitDefinition(sid, expr) for sid, expr in units.items()]
 
         udefs: list[UnitDefinition] = []
+        base_kinds: set[tuple[str | None, int]] = set()
         for uid, definition in units.attributes():
             if isinstance(definition, str):
                 udefs.append(UnitDefinition(sid=uid, definition=definition))
             elif isinstance(definition, UnitDefinition):
+                # litre/liter and metre/meter are aliases of the same SBML kind.
+                if definition.units is None and isinstance(definition.definition, int):
+                    key = (definition.sid, definition.definition)
+                    if key in base_kinds:
+                        continue
+                    base_kinds.add(key)
                 udefs.append(definition)
             else:
                 raise ValueError(
@@ -1086,6 +1146,41 @@ class Model(Sbase, FrozenClass):
                 return xml
         return document.get_sbml()
 
+    def validate(
+        self,
+        validation_options: ValidationOptions | None = None,
+        *,
+        filepath: Path | None = None,
+        sbml_version: int = SBML_VERSION,
+        max_bytes: int | None = None,
+        allow_external_models: bool = True,
+    ) -> ValidationResult:
+        """Validate a fresh Level 3 document without writing a file.
+
+        Args:
+            validation_options: Select checks and the validation backend.
+            filepath: Intended location of the parent document. Relative comp
+                sources resolve from its directory. The file need not exist.
+            sbml_version: Level 3 version shared by the hierarchy.
+            max_bytes: Limit on decompressed external dependency bytes in Rust.
+            allow_external_models: Set to False to reject external references
+                before resolving any dependencies.
+
+        Returns:
+            Findings for this document. Construction errors can still raise
+            before validation starts.
+        """
+        doc = Document(model=self, sbml_version=sbml_version).create_sbml()
+        if filepath is not None:
+            doc.setLocationURI(f"file:{filepath.resolve()}")
+        return validate_doc(
+            doc,
+            validation_options=validation_options,
+            title=self.sid,
+            max_bytes=max_bytes,
+            allow_external_models=allow_external_models,
+        )
+
     def check_packages(self, packages: list[Package] | None) -> list[Package]:
         """Check that all provided packages are supported.
 
@@ -1224,7 +1319,7 @@ class Model(Sbase, FrozenClass):
     def merge_definitions(models: Model | Iterable[Model]) -> Model:
         """Merge information from multiple models into a single model.
 
-        The lists of the models are concatenated, the creators and the unit
+        Model notes and lists are concatenated in input order. Creators and unit
         definitions are collected and deduplicated, and every other attribute
         is taken from the last model which sets it.
 
@@ -1252,7 +1347,7 @@ class Model(Sbase, FrozenClass):
         creators: dict[Creator, Any] = {}  # using a dict to keep order of insertion
         for m2 in models:
             _check_document_model(m2)
-            for key, value in m2.__dict__.items():
+            for key, value in m2.__getstate__().items():
                 if key == "_preservation_diagnostics":
                     model._preservation_diagnostics += value
                     continue
@@ -1274,6 +1369,8 @@ class Model(Sbase, FrozenClass):
                     continue
                 if key == "_reader_fallbacks":
                     model._reader_fallbacks += value
+                    continue
+                if key == "notes":
                     continue
                 if key == "model_units":
                     if model.model_units is None:
@@ -1321,6 +1418,7 @@ class Model(Sbase, FrozenClass):
                 else:
                     setattr(model, key, value)
 
+        model.notes = merge_notes(*(m.notes for m in models))
         model.units = list(udefs.values())
         model.creators = list(creators)
 
@@ -1433,7 +1531,7 @@ def _model_field_kind(annotation: object) -> type | None:
     and overwrites every other field with the value of the last model that
     sets it. An annotation is list-valued when it is, once a `type` alias is
     resolved to its value and `| None` / `Optional[...]` is stripped, the bare
-    `list`, a subscripted `list[X]`, or a subscripted `Sequence[X]`. `Model.annotations`
+    `list`, a subscripted `list[X]`, `_Collection[X]` or `Sequence[X]`. `Model.annotations`
     is declared `AnnotationsType` (`Sequence[AnnotationType]`, see its
     definition in `sbmlutils.factory._core`), not `list[...]`, because it accepts any
     sequence but `Sbase.__init__` always stores it as a list, so `Sequence` is
@@ -1467,7 +1565,12 @@ def _model_field_kind(annotation: object) -> type | None:
                 f"union must have exactly one non-None member."
             )
         return _model_field_kind(members[0])
-    if annotation is list or origin is list or origin is Sequence:
+    if annotation is list or origin in (
+        list,
+        Sequence,
+        _Collection,
+        _OptionalCollection,
+    ):
         return list
     if origin is None:
         # a plain, non-generic annotation (str, bool, Any, or a class): scalar
@@ -1478,8 +1581,8 @@ def _model_field_kind(annotation: object) -> type | None:
     )
 
 
-def _derive_model_keys() -> dict[str, Any]:
-    """Derive `Model._keys` from `Model`'s own field annotations.
+def _derive_model_keys() -> tuple[dict[str, Any], dict[type, str]]:
+    """Derive merge behavior and object destinations from Model annotations.
 
     Called once, as a module-level statement after the `Model` class body,
     rather than during it: `from __future__ import annotations` turns every
@@ -1513,8 +1616,7 @@ def _derive_model_keys() -> dict[str, Any]:
       merged model with no creators at all.
 
     Returns:
-        the field name -> merge kind mapping `merge_definitions` reads through
-        `Model._keys`
+        The merge kind for each field and the collection for each element type.
 
     Raises:
         TypeError: if a field annotation's shape is not recognized by
@@ -1523,6 +1625,7 @@ def _derive_model_keys() -> dict[str, Any]:
     own_annotations = inspect.get_annotations(Model)
     resolved = get_type_hints(Model)
     keys: dict[str, Any] = {}
+    destinations: dict[type, str] = {}
     for name in own_annotations:
         if name.startswith("_"):
             continue
@@ -1530,13 +1633,16 @@ def _derive_model_keys() -> dict[str, Any]:
         if get_origin(hint) is ClassVar:
             continue
         keys[name] = _model_field_kind(hint)
+        if get_origin(hint) in (_Collection, _OptionalCollection):
+            (element_type,) = get_args(hint)
+            destinations[element_type] = name
 
     keys["units"] = None
     keys["creators"] = None
-    return keys
+    return keys, destinations
 
 
-Model._keys = _derive_model_keys()
+Model._keys, _OBJECT_FIELDS = _derive_model_keys()
 
 
 def _check_document_model(model: Model) -> None:

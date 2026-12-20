@@ -15,66 +15,31 @@ model = Model(
     packages=[Package.COMP_V1],
 )
 
-# create grid of compartments with main species
-model.compartments = []
-model.species = []
+# Each instance shares the parent compartment and species through its ports.
+model.add(Parameter("D", 0.01))
 for k in range(n_cells):
-    model.compartments.append(
-        Compartment(sid=f"cell{k}", value=1.0),
+    cell = model.add(Compartment(f"cell{k}", 1.0))
+    species = model.add(
+        Species(f"S{k}", cell, initialConcentration=10.0 if k == 0 else 0.0)
     )
-    model.species.append(
-        Species(
-            sid=f"S{k}",
-            # metaId=f"meta_S{k}",
-            initialConcentration=10.0 if k == 0 else 0.0,
-            compartment=f"cell{k}",
+    source = model.add(
+        ExternalModelDefinition(f"emd{k}", "minimal_model.xml", "minimal_model")
+    )
+    instance = model.add(Submodel(f"submodel{k}", source))
+    for target, port in ((cell, "cell"), (species, "S1")):
+        replacement_id = f"{target.sid}_RE"
+        model.add(
+            ReplacedElement(
+                sid=replacement_id,
+                metaId=replacement_id,
+                elementRef=target,
+                submodelRef=instance,
+                portRef=f"{port}{PORT_SUFFIX}",
+            )
         )
-    )
 
-model.parameters = [Parameter("D", 0.01)]
-
-# transport reactions to couple cells
-model.reactions = []
 for k in range(n_cells - 1):
-    model.reactions.append(
-        Reaction(
-            sid=f"J{k}", equation=f"S{k} <-> S{k + 1}", formula=f"D * (S{k} - S{k + 1})"
-        ),
-    )
-
-# -------------------------------------------------------------------------------------
-# model coupling
-model.external_model_definitions = []
-model.replaced_elements = []
-model.submodels = []
-for k in range(n_cells):
-    model.external_model_definitions.append(
-        ExternalModelDefinition(
-            sid=f"emd{k}", source="minimal_model.xml", modelRef="minimal_model"
-        ),
-    )
-    model.submodels.append(Submodel(sid=f"submodel{k}", modelRef=f"emd{k}"))
-    model.replaced_elements.extend(
-        [
-            # replace compartments
-            ReplacedElement(
-                sid=f"cell{k}_RE",
-                metaId=f"cell{k}_RE",
-                elementRef=f"cell{k}",
-                submodelRef=f"submodel{k}",
-                portRef=f"cell{PORT_SUFFIX}",
-            ),
-            # replace species
-            ReplacedElement(
-                sid=f"S{k}_RE",
-                metaId=f"S{k}_RE",
-                elementRef=f"S{k}",
-                submodelRef=f"submodel{k}",
-                portRef=f"S1{PORT_SUFFIX}",
-            ),
-        ]
-    )
-# -------------------------------------------------------------------------------------
+    model.add(Reaction(f"J{k}", f"S{k} <-> S{k + 1}", formula=f"D * (S{k} - S{k + 1})"))
 
 
 def create(output_dir: Path) -> None:

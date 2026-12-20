@@ -10,15 +10,15 @@ from sbmlutils.metadata import SBO
 class U(Units):
     """UnitsDefinitions."""
 
-    kg = UnitDefinition("kg", "kg")
-    min = UnitDefinition("min", "min")
-    m2 = UnitDefinition("m2", "meter^2")
-    m3 = UnitDefinition("m3", "meter^3")
-    mM = UnitDefinition("mM", "mmole/liter")
-    mmole = UnitDefinition("mmole", "mmole")
-    per_mmole = UnitDefinition("per_mmole", "1/mmole")
-    mmole_per_min = UnitDefinition("mmole_per_min", "mmole/min")
-    per_min = UnitDefinition("per_min", "1/min")
+    kg = unit()
+    min = unit()
+    m2 = unit("meter^2")
+    m3 = unit("meter^3")
+    mM = unit("mmole/liter")
+    mmole = unit()
+    per_mmole = unit("1/mmole")
+    mmole_per_min = unit("mmole/min")
+    per_min = unit("1/min")
 
 
 model = Model(
@@ -46,7 +46,7 @@ model = Model(
         area=U.m2,
         volume=U.liter,
     ),
-    compartments=[
+    objects=[
         Compartment(
             sid="cyto",
             value=1.0,
@@ -54,17 +54,13 @@ model = Model(
             name="cytosol",
             sboTerm=SBO.PHYSICAL_COMPARTMENT,
         ),
-    ],
-    parameters=[
         Parameter(
             sid="cf_units_per_mmole",
             value=1.0,
             unit=U.per_mmole,
             name="dimensionless species conversion",
             sboTerm=SBO.QUANTITATIVE_SYSTEMS_DESCRIPTION_PARAMETER,
-        )
-    ],
-    species=[
+        ),
         Species(
             sid="glc",
             compartment="cyto",
@@ -99,7 +95,7 @@ model = Model(
     ],
 )
 
-model.reactions = [
+model.add(
     Reaction(
         sid="HEX1SYNTHESIS",
         name="hexokinase synthesis",
@@ -144,7 +140,7 @@ model.reactions = [
             U.mmole_per_min,
         ),
     ),
-]
+)
 
 
 if __name__ == "__main__":

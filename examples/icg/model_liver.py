@@ -10,13 +10,13 @@ from sbmlutils.metadata import BQB, SBO
 class U(Units):
     """UnitDefinitions."""
 
-    min = UnitDefinition("min")
-    mmole = UnitDefinition("mmole")
-    m2 = UnitDefinition("m2", "meter^2")
-    mmole_per_min_l = UnitDefinition("mmole_per_min_l", "mmole/min/l")
-    mM = UnitDefinition("mM", "mmole/liter")
-    mmole_per_min = UnitDefinition("mmole_per_min", "mmole/min")
-    per_min = UnitDefinition("per_min", "1/min")
+    min = unit()
+    mmole = unit()
+    m2 = unit("meter^2")
+    mmole_per_min_l = unit("mmole/min/l")
+    mM = unit("mmole/liter")
+    mmole_per_min = unit("mmole/min")
+    per_min = unit("1/min")
 
 
 _m = Model(
@@ -46,7 +46,7 @@ _m = Model(
         volume=U.liter,
     ),
 )
-_m.compartments = [
+_m.add(
     Compartment(
         "Vext",
         4,
@@ -83,9 +83,9 @@ _m.compartments = [
         annotations=annotations.compartments["feces"],
         port=True,
     ),
-]
+)
 
-_m.species = [
+_m.add(
     Species(
         "icg_ext",
         initialConcentration=0.0,
@@ -142,9 +142,9 @@ _m.species = [
         annotations=annotations.species["icg"],
         port=True,
     ),
-]
+)
 
-_m.reactions = [
+_m.add(
     Reaction(
         "ICGIM",
         name="ICG import",
@@ -260,7 +260,7 @@ _m.reactions = [
         secretion into the duodenum.
         """,
     ),
-]
+)
 
 model = _m
 

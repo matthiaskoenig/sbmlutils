@@ -10,11 +10,11 @@ from sbmlutils.metadata import BQB, SBO
 class U(Units):
     """UnitsDefinition."""
 
-    mmole = UnitDefinition("mmole")
-    m2 = UnitDefinition("m2", "meter^2")
-    hr = UnitDefinition("hr")
-    mmole_per_l = UnitDefinition("mmole_per_l", "mmole/liter")
-    mmole_per_hr = UnitDefinition("mmole_per_hr", "mmole/hr")
+    mmole = unit()
+    m2 = unit("meter^2")
+    hr = unit()
+    mmole_per_l = unit("mmole/liter")
+    mmole_per_hr = unit("mmole/hr")
 
 
 model = Model(
@@ -36,7 +36,7 @@ model = Model(
         area=U.m2,
         volume=U.liter,
     ),
-    compartments=[
+    objects=[
         Compartment(
             sid="bioreactor",
             value=1.0,
@@ -48,7 +48,7 @@ model = Model(
     ],
 )
 
-model.species = [
+model.add(
     Species(
         sid="Glcxt",
         name="glucose",
@@ -89,7 +89,7 @@ model.species = [
         hasOnlySubstanceUnits=False,
         compartment="bioreactor",
     ),
-]
+)
 
 
 FLUX_BOUND_ZERO = "zero"
@@ -99,7 +99,7 @@ FLUX_BOUND_GLC_IMPORT = "glc_import"
 FLUX_BOUND_O2_IMPORT = "o2_import"
 
 
-model.parameters = [
+model.add(
     # bounds
     Parameter(
         sid=FLUX_BOUND_ZERO,
@@ -141,9 +141,9 @@ model.parameters = [
         constant=True,
         sboTerm=SBO.FLUX_BOUND,
     ),
-]
+)
 
-model.gene_products = [
+model.add(
     GeneProduct(
         sid="gene1",
         metaId="meta_gene_1",
@@ -158,9 +158,9 @@ model.gene_products = [
     GeneProduct("g_b3768", label="b3768", name="b3768"),
     GeneProduct("g_b3769", label="b3769", name="b3769"),
     GeneProduct("g_b3767", label="b3767", name="b3767"),
-]
+)
 
-model.reactions = [
+model.add(
     Reaction(
         sid="v1",
         name="v1 (39.43 Ac + 35 O2 -> X)",
@@ -183,44 +183,42 @@ model.reactions = [
         name="v4 (19.23 Glcxt -> 12.12 Ac + X)",
         equation="19.23 Glcxt => 12.12 Ac + X []",
     ),
-]
+)
 
-for rt in model.reactions:
-    if rt.sid in ["v1", "v2", "v3", "v4"]:
-        rt.compartment = "bioreactor"
-        rt.lowerFluxBound = FLUX_BOUND_ZERO
-        rt.upperFluxBound = FLUX_BOUND_PLUS_INF
+for sid in ("v1", "v2", "v3", "v4"):
+    reaction = model.reactions[sid]
+    reaction.compartment = "bioreactor"
+    reaction.lowerFluxBound = FLUX_BOUND_ZERO
+    reaction.upperFluxBound = FLUX_BOUND_PLUS_INF
 
-model.reactions.extend(
-    [
-        ExchangeReaction(
-            species_id="Ac",
-            lowerFluxBound=FLUX_BOUND_MINUS_INF,
-            upperFluxBound=FLUX_BOUND_PLUS_INF,
-        ),
-        ExchangeReaction(
-            species_id="O2",
-            lowerFluxBound=FLUX_BOUND_O2_IMPORT,
-            upperFluxBound=FLUX_BOUND_ZERO,
-        ),
-        ExchangeReaction(
-            species_id="Glcxt",
-            lowerFluxBound=FLUX_BOUND_GLC_IMPORT,
-            upperFluxBound=FLUX_BOUND_ZERO,
-        ),
-        ExchangeReaction(
-            species_id="X",
-            lowerFluxBound=FLUX_BOUND_MINUS_INF,
-            upperFluxBound=FLUX_BOUND_PLUS_INF,
-        ),
-    ]
+model.add(
+    ExchangeReaction(
+        species_id="Ac",
+        lowerFluxBound=FLUX_BOUND_MINUS_INF,
+        upperFluxBound=FLUX_BOUND_PLUS_INF,
+    ),
+    ExchangeReaction(
+        species_id="O2",
+        lowerFluxBound=FLUX_BOUND_O2_IMPORT,
+        upperFluxBound=FLUX_BOUND_ZERO,
+    ),
+    ExchangeReaction(
+        species_id="Glcxt",
+        lowerFluxBound=FLUX_BOUND_GLC_IMPORT,
+        upperFluxBound=FLUX_BOUND_ZERO,
+    ),
+    ExchangeReaction(
+        species_id="X",
+        lowerFluxBound=FLUX_BOUND_MINUS_INF,
+        upperFluxBound=FLUX_BOUND_PLUS_INF,
+    ),
 )
 
 
 # -----------------------------------------------------------------------------
 # Objective function
 # -----------------------------------------------------------------------------
-model.objectives = [
+model.add(
     Objective(
         sid="biomass_max",
         objectiveType="maximize",
@@ -228,7 +226,7 @@ model.objectives = [
         fluxObjectives={"v1": 1.0, "v2": 1.0, "v3": 1.0, "v4": 1.0},
         variableType="linear",
     )
-]
+)
 
 
 if __name__ == "__main__":

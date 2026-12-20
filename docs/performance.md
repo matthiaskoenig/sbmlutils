@@ -12,6 +12,12 @@ python scripts/profile_validation.py --case full
 
 The native probes overlap. In particular, `populateListFormulaUnitsData` measures derived-unit work separately. Do not add its time to the consistency checks. The `without-units` probe changes coverage. Use full validation on the final serialized file, including its original location for relative comp references.
 
+## SId lookup
+
+Run `python scripts/performance_report.py --case sid_lookup --size 10000` to measure the first lookup and the average time per subsequent lookup across all parameter IDs. The report separates `model[sid]` from `parameters[sid]` on a collection already held in a local variable.
+
+[Model collections](creation.md#look-up-elements-by-sid) build hash indexes lazily. Indexing takes time and memory proportional to the number of elements. Each subsequent model lookup checks a fixed number of collections for ambiguity. When the type is known, looking up the SId in one collection avoids those extra checks.
+
 ## Matching annotation rows
 
 For a single target, use an anchored ID such as `^S42$`. The annotator looks it up in the index for the requested element type. A prefix such as `^S` still checks every ID. If many species need the same charge, a single broad pattern works well.
@@ -64,7 +70,7 @@ Install the high-level Python API and the Rust engine together.
 python -m pip install sbmlutils
 ```
 
-For sbmlutils 0.28.0, pip installs the authoring engine through sbmlsim-core 0.99.0 or later. Its wheels include `sbmlsim_core.sbml` on Linux, macOS and Windows. No Rust compiler or separate GitHub download is needed. To install a local checkout use `python -m pip install .`.
+For sbmlutils 0.29.0, pip installs the authoring engine through sbmlsim-core 0.99.0 or later. Its wheels include `sbmlsim_core.sbml` on Linux, macOS and Windows. No Rust compiler or separate GitHub download is needed. To install a local checkout use `python -m pip install .`.
 
 ### Building locally
 

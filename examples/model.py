@@ -15,12 +15,12 @@ from sbmlutils.metadata import BQB, SBO
 class U(Units):
     """UnitDefinitions."""
 
-    min = UnitDefinition("min")
-    mmole = UnitDefinition("mmole")
-    m2 = UnitDefinition("m2", "meter^2")
-    mM = UnitDefinition("mM", "mmole/liter")
-    mmole_per_min = UnitDefinition("mmole_per_min", "mmole/min")
-    l_per_min = UnitDefinition("l_per_min", "l/min")
+    min = unit()
+    mmole = unit()
+    m2 = unit("meter^2")
+    mM = unit("mmole/liter")
+    mmole_per_min = unit("mmole/min")
+    l_per_min = unit("l/min")
 
 
 model = Model(
@@ -43,7 +43,7 @@ model = Model(
         volume=U.liter,
     ),
 )
-model.compartments = [
+model.add(
     Compartment(
         sid="cell",
         metaId="meta_cell",
@@ -79,8 +79,8 @@ model.compartments = [
             )
         ],
     ),
-]
-model.species = [
+)
+model.add(
     Species(
         sid="S1",
         metaId="meta_S1",
@@ -113,8 +113,8 @@ model.species = [
         charge=0,
         annotations=[(BQB.IS, "chebi/CHEBI:58225")],
     ),
-]
-model.parameters = [
+)
+model.add(
     Parameter(
         sid="k1",
         value=0.1,
@@ -122,8 +122,8 @@ model.parameters = [
         unit=U.l_per_min,
         sboTerm=SBO.KINETIC_CONSTANT,
     ),
-]
-model.reactions = [
+)
+model.add(
     Reaction(
         sid="J0",
         name="hexokinase",
@@ -154,11 +154,11 @@ model.reactions = [
         "Reaction is not mass and charge balanced.",
         annotations=[(BQB.IS, "uniprot/P17710")],
     ),
-]
-model.constraints = [
+)
+model.add(
     Constraint("J0_lb_constraint", math="J0 >= J0_lb"),
     Constraint("J0_ub_constraint", math="J0 >= J0_ub"),
-]
+)
 
 
 if __name__ == "__main__":

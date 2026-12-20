@@ -49,7 +49,14 @@ class SourceBudget:
 
 
 def document_path(location: str) -> Path | None:
-    """Return a local absolute path for a libSBML file URI, never a remote URL."""
+    """Distinguish libSBML's literal file:<path> from a quoted file:// URI."""
+    if location.startswith("file:") and not location.startswith("file://"):
+        return _absolute_local_path(location[5:])
+    return _file_uri_path(location)
+
+
+def _file_uri_path(location: str) -> Path | None:
+    """Decode a local absolute file URI, never a remote URL."""
     if not location or not location.lower().startswith("file:"):
         return None
     try:
@@ -58,7 +65,11 @@ def document_path(location: str) -> Path | None:
         return None
     if uri.netloc.lower() not in ("", "localhost") or uri.query or uri.fragment:
         return None
-    name = unquote(uri.path)
+    return _absolute_local_path(unquote(uri.path))
+
+
+def _absolute_local_path(name: str) -> Path | None:
+    """Reject relative paths and UNC shares after decoding."""
     if os.name == "nt" and name.startswith("/") and name[2:3] == ":":
         name = name[1:]
     if name.replace("\\", "/").startswith("//") or "\0" in name:
@@ -87,7 +98,7 @@ def _references(xml: str) -> list[str]:
 def _local_file(directory: Path, source: str) -> Path | None:
     """Resolve local URI paths without dereferencing network or UNC locations."""
     if source.lower().startswith("file:"):
-        return document_path(source)
+        return _file_uri_path(source)
     if not source or source.startswith("//") or "\\" in source:
         return None
     try:

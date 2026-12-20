@@ -17,90 +17,44 @@ model = Model(
     sid="omex_minimal",
     notes=terms_of_use,
     creators=creators,
-    compartments=[
-        Compartment(sid="cell", value=1.0, port=True),
-    ],
-    species=[
-        Species(sid="S1", initialConcentration=10.0, compartment="cell", port=True),
-        Species(sid="S2", initialConcentration=0.0, compartment="cell"),
-    ],
-    parameters=[
-        Parameter(sid="k1", value=0.1),
-    ],
-    reactions=[
-        Reaction(sid="J0", equation="S1 -> S2", formula="k1 * S2"),
-    ],
 )
-# -------------------------------------------------------------------------------------
-
+cell = model.add(Compartment("cell", 1.0, port=True))
+model.add(
+    Species("S1", cell, initialConcentration=10.0, port=True),
+    Species("S2", cell, initialConcentration=0.0),
+    Parameter("k1", 0.1),
+    Reaction("J0", "S1 -> S2", formula="k1 * S2"),
+)
 
 _m = Model(
     sid="omex_comp",
     notes="""
     Hierarchical model reusing the minimal model in composite model coupling.
     """,
-    compartments=[],
-    species=[],
-    reactions=[],
-    parameters=[Parameter("D", 0.01)],
-    external_model_definitions=[],
-    replaced_elements=[],
-    submodels=[],
 )
-
-# create grid of compartments with main species
-n_cells: int = 5
+_m.add(Parameter("D", 0.01))
+n_cells = 5
 for k in range(n_cells):
-    _m.compartments.append(
-        Compartment(sid=f"cell{k}", value=1.0),
+    compartment = _m.add(Compartment(f"cell{k}", 1.0))
+    species = _m.add(
+        Species(f"S{k}", compartment, initialConcentration=10.0 if k == 0 else 0.0)
     )
-    _m.species.append(
-        Species(
-            sid=f"S{k}",
-            # metaId=f"meta_S{k}",
-            initialConcentration=10.0 if k == 0 else 0.0,
-            compartment=f"cell{k}",
+    source = _m.add(ExternalModelDefinition(f"emd{k}", f"{model.sid}.xml", model))
+    instance = _m.add(Submodel(f"submodel{k}", source))
+    for target, port in ((compartment, "cell"), (species, "S1")):
+        replacement_id = f"{target.sid}_RE"
+        _m.add(
+            ReplacedElement(
+                sid=replacement_id,
+                metaId=replacement_id,
+                elementRef=target,
+                submodelRef=instance,
+                portRef=f"{port}{PORT_SUFFIX}",
+            )
         )
-    )
 
-# transport reactions to couple cells
 for k in range(n_cells - 1):
-    _m.reactions.append(
-        Reaction(
-            sid=f"J{k}", equation=f"S{k} <-> S{k + 1}", formula=f"D * (S{k} - S{k + 1})"
-        ),
-    )
-
-# model coupling
-for k in range(n_cells):
-    _m.external_model_definitions.append(
-        ExternalModelDefinition(
-            sid=f"emd{k}",
-            source=f"{model.sid}.xml",
-            modelRef=f"{model.sid}",
-        ),
-    )
-    _m.submodels.append(Submodel(sid=f"submodel{k}", modelRef=f"emd{k}"))
-    _m.replaced_elements.extend(
-        [
-            # replace compartments
-            ReplacedElement(
-                sid=f"cell{k}_RE",
-                metaId=f"cell{k}_RE",
-                elementRef=f"cell{k}",
-                submodelRef=f"submodel{k}",
-                portRef=f"cell{PORT_SUFFIX}",
-            ),
-            # replace species
-            ReplacedElement(
-                sid=f"S{k}_RE",
-                metaId=f"S{k}_RE",
-                elementRef=f"S{k}",
-                submodelRef=f"submodel{k}",
-                portRef=f"S1{PORT_SUFFIX}",
-            ),
-        ]
-    )
+    _m.add(Reaction(f"J{k}", f"S{k} <-> S{k + 1}", formula=f"D * (S{k} - S{k + 1})"))
 
 model_comp = _m
 

@@ -11,10 +11,8 @@ model = Model(
     sid="model_composition",
     name="model composition from multiple models",
     annotations=[(BQB.IS, "taxonomy/911")],
-    parameters=[
+    objects=[
         Parameter(sid="k2", value=0.1),
-    ],
-    reactions=[
         Reaction(sid="J1", equation="-> S1", formula="k2"),
     ],
 )

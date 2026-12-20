@@ -9,10 +9,10 @@ from sbmlutils.factory import *
 class U(Units):
     """UnitsDefinition."""
 
-    m2 = UnitDefinition("m2", "meter^2")
-    m3 = UnitDefinition("m3", "meter^3")
-    mM = UnitDefinition("mM", "mmole/liter")
-    mole_per_s = UnitDefinition("mole_per_s", "mole/s")
+    m2 = unit("meter^2")
+    m3 = unit("meter^3")
+    mM = unit("mmole/liter")
+    mole_per_s = unit("mole/s")
 
 
 model = Model(
@@ -37,7 +37,7 @@ model = Model(
         volume=U.m3,
     ),
 )
-model.compartments = [
+model.add(
     Compartment(
         sid="e", value=1e-06, unit=U.m3, constant=True, name="external compartment"
     ),
@@ -52,9 +52,9 @@ model.compartments = [
         spatialDimensions=2,
         name="plasma membrane",
     ),
-]
+)
 
-model.species = [
+model.add(
     Species(
         sid="c__A",
         compartment="c",
@@ -109,9 +109,9 @@ model.species = [
         boundaryCondition=False,
         name="C",
     ),
-]
+)
 
-model.parameters = [
+model.add(
     Parameter(
         "scale_f",
         value=1e-6,
@@ -131,9 +131,9 @@ model.parameters = [
     Parameter("Vmax_v3", 0.5, U.mole_per_s, True),
     Parameter("Vmax_v4", 0.5, U.mole_per_s, True),
     Parameter("Keq_v4", 2.0, U.dimensionless, True),
-]
+)
 
-model.reactions = [
+model.add(
     Reaction(
         sid="bA",
         name="bA (A import)",
@@ -204,7 +204,7 @@ model.reactions = [
             U.mole_per_s,
         ),
     ),
-]
+)
 
 
 def create(output_dir: Path) -> None:

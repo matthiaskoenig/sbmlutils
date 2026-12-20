@@ -66,10 +66,11 @@ if __name__ == "__main__":
 
     # load model and manipulate
     model: Model = antimony_to_model(source=model_antimony)
-    model.species.append(Species(sid="PA", initialAmount=0, compartment="cell"))
-    for s in model.species:
-        if s.sid in ["X", "Y", "Z"]:
-            s.annotations.append((BQB.IS, "chebi/CHEBI:33699"))  # messenger RNA
+    model.add(Species("PA", model.compartment.cell, initialAmount=0))
+    for sid in ("X", "Y", "Z"):
+        model.species[sid].annotations.append(
+            (BQB.IS, "chebi/CHEBI:33699")
+        )  # messenger RNA
 
     create_model(
         model=model,

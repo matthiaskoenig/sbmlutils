@@ -89,3 +89,33 @@ class Notes:
     def __str__(self) -> str:
         """Get string representation."""
         return str(self.xml.toXMLString())
+
+
+def merge_notes(*parts: str | Notes | None) -> str | None:
+    """Combine Markdown, XHTML and explicit Notes in order into one XHTML body.
+
+    Blank strings and missing notes are skipped. When any input is a full
+    HTML document, libSBML keeps the first such document's head.
+    """
+    fragments: list[Notes] = []
+    for part in parts:
+        if isinstance(part, Notes):
+            fragments.append(part)
+        elif part is not None and part.strip():
+            fragments.append(Notes(part, format=detect_format(part)))
+
+    if not fragments:
+        return None
+    if len(fragments) == 1:
+        return str(fragments[0])
+
+    # Let libSBML combine body and html roots, including a full document
+    # appearing after a fragment. Return the XHTML without the SBML wrapper.
+    holder = libsbml.Model(3, 2)
+    for fragment in fragments:
+        status = holder.appendNotes(fragment.xml)
+        if status != libsbml.LIBSBML_OPERATION_SUCCESS:
+            raise ValueError(
+                f"Could not append notes: {libsbml.OperationReturnValue_toString(status)}"
+            )
+    return str(holder.getNotes().getChild(0).toXMLString())

@@ -13,11 +13,11 @@ from sbmlutils.metadata import SBO
 class U(Units):
     """UnitDefinitions."""
 
-    min = UnitDefinition("min")
-    mmole = UnitDefinition("mmole")
-    m = UnitDefinition("m", "meter")
-    m2 = UnitDefinition("m2", "meter^2")
-    m3 = UnitDefinition("m3", "meter^3")
+    min = unit()
+    mmole = unit()
+    m = unit("meter")
+    m2 = unit("meter^2")
+    m3 = unit("meter^3")
 
 
 model = Model(
@@ -43,7 +43,7 @@ model = Model(
         area=U.m2,
         volume=U.m3,
     ),
-    compartments=[
+    objects=[
         Compartment(
             sid="m3",
             value=1.0,

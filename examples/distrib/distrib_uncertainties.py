@@ -11,8 +11,8 @@ from sbmlutils.factory import *
 class U(Units):
     """UnitDefinitions."""
 
-    hr = UnitDefinition("hr", "hour")
-    m2 = UnitDefinition("m2", "meter^2")
+    hr = unit("hour")
+    m2 = unit("meter^2")
 
 
 model = Model(
@@ -34,7 +34,7 @@ model = Model(
         area=U.m2,
         volume=U.liter,
     ),
-    parameters=[
+    objects=[
         Parameter(
             sid="p1",
             value=1.0,
@@ -62,7 +62,7 @@ model = Model(
                     ],
                 )
             ],
-        )
+        ),
     ],
 )
 

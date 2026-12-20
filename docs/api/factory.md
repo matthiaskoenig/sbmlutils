@@ -2,6 +2,8 @@
 
 Use [the creation guide](../creation.md) for a complete model or [reaction equations](reaction_equation.md) for the syntax of reactants, products and modifiers.
 
+Use [`model.add(...)`](../creation.md#add-elements-programmatically) for mixed elements and [`unit()`](../units.md#defining-units) for unit IDs inferred from attribute names. See [lookup by SId](../creation.md#look-up-elements-by-sid) for `model["HK"]`, typed collections and object references. Use [`model.validate()`](../comp.md#validate-before-writing) to check a model in memory.
+
 The factory re-exports libSBML’s `DISTRIB_UNCERTTYPE_*` constants. For example, use `UncertParameter(type=DISTRIB_UNCERTTYPE_MEAN, value=2.0)` to specify a mean.
 
 ::: sbmlutils.factory
@@ -16,11 +18,13 @@ The factory re-exports libSBML’s `DISTRIB_UNCERTTYPE_*` constants. For example
         - collect_content_losses
         - set_notes
         - Sbase
+        - SIdList
         - KeyValuePair
         - Value
         - ModelUnits
         - Unit
         - UnitDefinition
+        - unit
         - Units
         - ValueWithUnit
         - udef_to_string

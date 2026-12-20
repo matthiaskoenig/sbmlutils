@@ -263,7 +263,7 @@ The `documentation` workflow runs both steps, so the files are regenerated with 
 A release is made from `develop`. Since `develop` only accepts pull requests, the release is prepared on a branch and tagged once that pull request is merged:
 
 1. branch off `develop`: `git switch -c release/x.y.z develop`
-2. write the release notes for the version in `release-notes/x.y.z.md`
+2. copy [the release notes template](https://github.com/matthiaskoenig/sbmlutils/blob/develop/release-notes/TEMPLATE.md) to `release-notes/x.y.z.md`. Set the version, describe the changes and include migration guidance when needed. Keep the logo, introduction and “Your sbmlutils team” sign-off.
 3. make sure everything passes: `tox run-parallel` (every python, `lowest` and `ty`, with the `slow` tests, a couple of minutes) and `ruff check`
 4. check the version bump: `uvx bump-my-version bump [major|minor|patch] --dry-run -vv`
 5. bump the version: `uvx bump-my-version bump [major|minor|patch]`, which updates `src/sbmlutils/__init__.py` and `CITATION.cff` and commits. It does not create the tag; a squash or rebase merge would rewrite the commit and leave the tag behind on a commit which is not part of `develop`

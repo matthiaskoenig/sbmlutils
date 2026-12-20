@@ -22,6 +22,7 @@ CASES = (
     "import_factory",
     "import_parser",
     "parse_model",
+    "sid_lookup",
     "annotate_exact",
     "validate_default",
     "validate_full",
@@ -50,6 +51,34 @@ def measure(case: str, size: int) -> dict[str, object]:
         return {
             "case": case,
             "seconds": time.perf_counter() - started,
+            "peak_memory_mib": peak_memory_mib(),
+        }
+
+    if case == "sid_lookup":
+        from sbmlutils.factory import Model, Parameter
+
+        definition = Model(
+            "benchmark", parameters=[Parameter(f"p{k}", k) for k in range(size)]
+        )
+        keys = [p.sid for p in definition.parameters]
+        before = peak_memory_mib()
+        started = time.perf_counter()
+        definition[keys[0]]
+        indexed = time.perf_counter()
+        for key in keys:
+            definition[key]
+        looked_up = time.perf_counter()
+        group = definition.parameters
+        for key in keys:
+            group[key]
+        finished = time.perf_counter()
+        return {
+            "case": case,
+            "elements": size,
+            "index_seconds": indexed - started,
+            "model_seconds_per_lookup": (looked_up - indexed) / size,
+            "collection_seconds_per_lookup": (finished - looked_up) / size,
+            "before_peak_memory_mib": before,
             "peak_memory_mib": peak_memory_mib(),
         }
 

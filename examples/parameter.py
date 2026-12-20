@@ -10,14 +10,14 @@ from sbmlutils.metadata import BQB, SBO
 class U(Units):
     """UnitsDefinition."""
 
-    hr = UnitDefinition("hr")
-    mg = UnitDefinition("mg")
-    m2 = UnitDefinition("m2", "meter^2")
-    kg = UnitDefinition("kg")
-    l_per_hr = UnitDefinition("l_per_hr", "liter/hr")
-    l_per_kg = UnitDefinition("l_per_kg", "liter/kg")
-    mg_per_l = UnitDefinition("mg_per_l", "mg/liter")
-    mg_per_hr = UnitDefinition("mg_per_hr", "mg/hr")
+    hr = unit()
+    mg = unit()
+    m2 = unit("meter^2")
+    kg = unit()
+    l_per_hr = unit("liter/hr")
+    l_per_kg = unit("liter/kg")
+    mg_per_l = unit("mg/liter")
+    mg_per_hr = unit("mg/hr")
 
 
 _m = Model(
@@ -39,7 +39,7 @@ _m = Model(
     ),
 )
 
-_m.parameters = [
+_m.add(
     Parameter(
         "p1",
         1.0,
@@ -88,9 +88,9 @@ _m.parameters = [
         Parameter with SBOTerm and annotations.
         """,
     ),
-]
+)
 
-_m.assignments = [
+_m.add(
     InitialAssignment(
         "p3",
         "p1 + p2",
@@ -98,8 +98,8 @@ _m.assignments = [
         Sets the initial value of p3 as the sum of p1 and p2.
         """,
     )
-]
-_m.rules = [
+)
+_m.add(
     AssignmentRule(
         "p4",
         "10 mg + 2.0 mg * sin(time/1 hr)",
@@ -115,7 +115,7 @@ _m.rules = [
         Creates parameter p5 and sets it via a time dependent assignment rule.
         """,
     ),
-]
+)
 
 model = _m
 

@@ -18,8 +18,9 @@ from sbmlutils.factory._core import (
     _fbc_plugin,
     _fbc_plugin_for_content,
     _set_variable_type,
+    _sid_ref,
 )
-from sbmlutils.factory.core_elements import Reaction
+from sbmlutils.factory.core_elements import Compartment, Parameter, Reaction, Species
 from sbmlutils.factory.distrib import Uncertainty
 from sbmlutils.metadata import SBO
 from sbmlutils.notes import Notes
@@ -46,12 +47,12 @@ class ExchangeReaction(Reaction):
 
     def __init__(
         self,
-        species_id: str,
-        compartment: str | None = None,
+        species_id: str | Species,
+        compartment: str | Compartment | None = None,
         fast: bool = False,
         reversible: bool = True,
-        lowerFluxBound: str | None = None,
-        upperFluxBound: str | None = None,
+        lowerFluxBound: str | Parameter | None = None,
+        upperFluxBound: str | Parameter | None = None,
         geneProductAssociation: str | None = None,
         name: str | None = None,
         metaId: str | None = None,
@@ -63,6 +64,7 @@ class ExchangeReaction(Reaction):
         replacedBy: Any | None = None,
     ):
         """Construct ExchangeReaction."""
+        species_id = _sid_ref(species_id)
         super().__init__(
             sid=ExchangeReaction.PREFIX + species_id,
             equation=f"{species_id} ->",
@@ -101,7 +103,7 @@ class GeneProduct(Sbase):
         self,
         sid: str,
         label: str,
-        associatedSpecies: str | None = None,
+        associatedSpecies: str | Species | None = None,
         name: str | None = None,
         sboTerm: str | None = None,
         metaId: str | None = None,
@@ -123,7 +125,7 @@ class GeneProduct(Sbase):
             port=port,
             uncertainties=uncertainties,
         )
-        self.associatedSpecies = associatedSpecies
+        self.associatedSpecies = _sid_ref(associatedSpecies)
         self.label = label
 
     def create_sbml(self, model: libsbml.Model) -> libsbml.GeneProduct:
@@ -170,8 +172,8 @@ class UserDefinedConstraintComponent(Sbase):
 
     def __init__(
         self,
-        coefficient: str,
-        variable: str,
+        coefficient: str | Parameter,
+        variable: str | Reaction,
         variableType: str | None = None,
         sid: str | None = None,
         name: str | None = None,
@@ -195,8 +197,8 @@ class UserDefinedConstraintComponent(Sbase):
             port=port,
             uncertainties=uncertainties,
         )
-        self.variable = variable
-        self.coefficient = coefficient
+        self.variable = _sid_ref(variable)
+        self.coefficient = _sid_ref(coefficient)
         # `None` is "the component has no variableType", which fbc writes as
         # an absent attribute; the tested value is `is not None`, since
         # `libsbml.FBC_VARIABLE_TYPE_LINEAR` is `0` and falsy
@@ -257,8 +259,8 @@ class UserDefinedConstraint(Sbase):
 
     def __init__(
         self,
-        lowerBound: str,
-        upperBound: str,
+        lowerBound: str | Parameter,
+        upperBound: str | Parameter,
         components: list[UserDefinedConstraintComponent] | dict[str, str] | None = None,
         variableType: str | None = libsbml.FBC_VARIABLE_TYPE_LINEAR,
         sid: str | None = None,
@@ -283,8 +285,8 @@ class UserDefinedConstraint(Sbase):
             port=port,
             uncertainties=uncertainties,
         )
-        self.lowerBound = lowerBound
-        self.upperBound = upperBound
+        self.lowerBound = _sid_ref(lowerBound)
+        self.upperBound = _sid_ref(upperBound)
 
         # normalize components
         self.components: list[UserDefinedConstraintComponent] = []
@@ -374,7 +376,7 @@ class FluxObjective(Sbase):
 
     def __init__(
         self,
-        reaction: str,
+        reaction: str | Reaction,
         coefficient: float,
         variableType: str | None = None,
         sid: str | None = None,
@@ -399,7 +401,7 @@ class FluxObjective(Sbase):
             port=port,
             uncertainties=uncertainties,
         )
-        self.reaction = reaction
+        self.reaction = _sid_ref(reaction)
         self.coefficient = coefficient
         # `None` is "the flux objective has no variableType", which fbc writes
         # as an absent attribute; the tested value is `is not None`, since
@@ -481,7 +483,10 @@ class Objective(Sbase):
         sid: str,
         objectiveType: str = libsbml.OBJECTIVE_TYPE_MAXIMIZE,
         active: bool = True,
-        fluxObjectives: list[FluxObjective] | dict[str, float] | None = None,
+        fluxObjectives: list[FluxObjective]
+        | dict[str, float]
+        | dict[Reaction, float]
+        | None = None,
         variableType: str | None = libsbml.FBC_VARIABLE_TYPE_LINEAR,
         name: str | None = None,
         sboTerm: str | None = None,

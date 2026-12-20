@@ -44,7 +44,9 @@ from sbmlutils.factory import ExternalModelDefinition, Submodel
 model.external_model_definitions = [
     ExternalModelDefinition(sid="emd0", source="cell.xml", modelRef="cell"),
 ]
-model.submodels = [Submodel(sid="submodel0", modelRef="emd0")]
+model.submodels = [
+    Submodel(sid="submodel0", modelRef=model.external_model_definitions.emd0)
+]
 ```
 
 To keep the cell in the same file, use `ModelDefinition`. It accepts the same elements as `Model`, including units, reactions, rules, events, submodels, ports, fbc and distrib content. The factory writes them inside `<comp:modelDefinition>`.
@@ -73,11 +75,32 @@ tissue = Model(
     sid="tissue",
     packages=[Package.COMP_V1],
     model_definitions=[cell],
-    submodels=[Submodel(sid="cell1", modelRef="cell")],
+    submodels=[Submodel(sid="cell1", modelRef=cell)],
 )
 ```
 
 The factory declares any required packages on the document. Set `packages`, `model_definitions` and `external_model_definitions` on the top-level model. A `ModelDefinition` rejects these fields.
+
+## Validate before writing
+
+Call `model.validate()` after editing a definition. This builds a fresh Level 3 document and returns a [validation result](validation.md#hierarchical-models). For a model with external definitions, supply the intended parent file path so that the validator can find child files. The parent file need not exist and is never written by this call.
+
+```python
+from pathlib import Path
+
+from sbmlutils.validation import ValidationOptions
+
+result = model.validate(filepath=Path("tissue.xml"), sbml_version=1)
+if not result.is_valid():
+    for error in result.errors:
+        print(error.getErrorId(), error.getMessage())
+
+reference = model.validate(
+    ValidationOptions.reference(), filepath=Path("tissue.xml"), sbml_version=1
+)
+```
+
+In this example, place `cell.xml` next to the planned `tissue.xml`. For untrusted inputs, pass `allow_external_models=False` to reject external sources. Use the same Level 3 version for all files. [Convert legacy inputs](io.md#convert-legacy-models-to-level-3) first. Use `create_model(..., atomic=True, raise_on_error=True)` to check the final serialized file before replacing an existing model.
 
 ## Replacements
 
@@ -130,39 +153,25 @@ from sbmlutils.factory import Parameter, Reaction
 n_cells = 5
 
 model = Model(sid="coupled_cells", packages=[Package.COMP_V1])
-model.compartments = [Compartment(sid=f"cell{k}", value=1.0) for k in range(n_cells)]
-model.species = [
-    Species(
-        sid=f"S{k}",
-        initialConcentration=10.0 if k == 0 else 0.0,
-        compartment=f"cell{k}",
+model.add(Parameter("D", 0.01))
+for k in range(n_cells):
+    cell = model.add(Compartment(f"cell{k}", 1.0))
+    species = model.add(
+        Species(f"S{k}", cell, initialConcentration=10.0 if k == 0 else 0.0)
     )
-    for k in range(n_cells)
-]
-model.parameters = [Parameter("D", 0.01)]
-model.reactions = [
-    Reaction(
-        sid=f"J{k}", equation=f"S{k} <-> S{k + 1}", formula=f"D * (S{k} - S{k + 1})"
+    source = model.add(ExternalModelDefinition(f"emd{k}", "cell.xml", "cell"))
+    instance = model.add(Submodel(f"submodel{k}", source))
+    model.add(
+        ReplacedElement(
+            metaId=f"S{k}_RE",
+            elementRef=species,
+            submodelRef=instance,
+            portRef=f"S1{PORT_SUFFIX}",
+        )
     )
-    for k in range(n_cells - 1)
-]
 
-model.external_model_definitions = [
-    ExternalModelDefinition(sid=f"emd{k}", source="cell.xml", modelRef="cell")
-    for k in range(n_cells)
-]
-model.submodels = [
-    Submodel(sid=f"submodel{k}", modelRef=f"emd{k}") for k in range(n_cells)
-]
-model.replaced_elements = [
-    ReplacedElement(
-        metaId=f"S{k}_RE",
-        elementRef=f"S{k}",
-        submodelRef=f"submodel{k}",
-        portRef=f"S1{PORT_SUFFIX}",
-    )
-    for k in range(n_cells)
-]
+for k in range(n_cells - 1):
+    model.add(Reaction(f"J{k}", f"S{k} <-> S{k + 1}", formula=f"D * (S{k} - S{k + 1})"))
 ```
 
 See `examples/tutorial/minimal_model_comp.py` for the complete example. The whole-body model in `examples/icg/` uses the same approach.

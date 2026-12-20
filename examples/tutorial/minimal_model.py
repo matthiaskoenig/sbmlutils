@@ -9,30 +9,18 @@ from sbmlutils.factory import *
 from sbmlutils.metadata import SBO
 from sbmlutils.validation import ValidationOptions
 
-model = Model(
-    sid="minimal_model",
-    packages=[Package.FBC_V2],
-    compartments=[
-        Compartment(sid="cell", value=1.0, port=True),
-    ],
-    species=[
-        Species(sid="S1", initialConcentration=10.0, compartment="cell", port=True),
-        Species(sid="S2", initialConcentration=0.0, compartment="cell"),
-        # Species(sid="S3", initialConcentration=0.0, compartment="cell"),
-    ],
-    parameters=[
-        Parameter(
-            sid="k1",
-            value=0.1,
-            name="rate constant for J0",
-            sboTerm=SBO.QUANTITATIVE_SYSTEMS_DESCRIPTION_PARAMETER,
-        ),
-        # Parameter(sid="k2", value=0.2),
-    ],
-    reactions=[
-        Reaction(sid="J0", equation="S1 -> S2", formula="k1 * S1"),
-        # Reaction(sid="R1", equation="S1 -> S3", formula="k2 * S1"),
-    ],
+model = Model("minimal_model", packages=[Package.FBC_V2])
+cell = model.add(Compartment("cell", 1.0, port=True))
+model.add(
+    Species("S1", cell, initialConcentration=10.0, port=True),
+    Species("S2", cell, initialConcentration=0.0),
+    Parameter(
+        "k1",
+        0.1,
+        name="rate constant for J0",
+        sboTerm=SBO.QUANTITATIVE_SYSTEMS_DESCRIPTION_PARAMETER,
+    ),
+    Reaction("J0", "S1 -> S2", formula="k1 * S1"),
 )
 
 if __name__ == "__main__":

@@ -22,6 +22,10 @@ Features include
 
 Install a release with `python -m pip install sbmlutils` or the current checkout with `python -m pip install .`. Both install the [Rust backend](https://matthiaskoenig.github.io/sbmlutils/performance/#installation) through sbmlsim-core. This checkout uses Rust by default for supported Level 3 Core validation. The Rust profile is partial. Use `ValidationOptions(backend="libsbml")` for full reference validation.
 
+**Start with SBML Level 3.** For legacy Level 1 or Level 2 models, [convert and validate a Level 3 copy](https://matthiaskoenig.github.io/sbmlutils/io/#convert-legacy-models-to-level-3) before working with it in sbmlutils.
+
+Use [`model.add(...)`](https://matthiaskoenig.github.io/sbmlutils/creation/#add-elements-programmatically) to add elements by type. Access them by SId with `model["HK"]` or `model.reaction.HK`. [Unit declarations](https://matthiaskoenig.github.io/sbmlutils/units/#defining-units) use the attribute name as the unit ID.
+
 Browse the [example models](https://matthiaskoenig.github.io/sbmlutils/examples/). The documentation is available at [https://matthiaskoenig.github.io/sbmlutils](https://matthiaskoenig.github.io/sbmlutils).
 
 If you have any questions or issues please [open an issue](https://github.com/matthiaskoenig/sbmlutils/issues).

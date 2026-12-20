@@ -13,13 +13,14 @@ from collections.abc import Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, overload
+from weakref import ReferenceType
 
 import libsbml
 
 from sbmlutils.metadata import BQB, BQM, SBO, annotator
 from sbmlutils.metadata.annotator import Annotation
-from sbmlutils.notes import Notes, NotesFormat, detect_format
+from sbmlutils.notes import Notes, NotesFormat, merge_notes
 from sbmlutils.utils import allocate_metaid, register_metaid
 from sbmlutils.validation import (
     ScopedLossCollector,
@@ -961,8 +962,45 @@ def _fbc_plugin(sbase: libsbml.SBase, what: str) -> Any:
     return _package_plugin(sbase, "fbc", what)
 
 
+@overload
+def _sid_ref(value: str | Sbase) -> str: ...
+
+
+@overload
+def _sid_ref(value: None) -> None: ...
+
+
+def _sid_ref(value: str | Sbase | None) -> str | None:
+    """Resolve a factory reference at construction time, before either writer."""
+    if isinstance(value, Sbase):
+        if not value.sid:
+            raise ValueError(f"Cannot reference {type(value).__name__} without an SId.")
+        return value.sid
+    return value
+
+
+class _SId:
+    """Keep the field in vars() for reconstruction and handle edits on write."""
+
+    def __set__(self, instance: Sbase, value: str | None) -> None:
+        instance.__dict__["sid"] = value
+        for watcher in instance._sid_indexes:
+            if (index := watcher()) is not None:
+                index.invalidate()
+
+
 class Sbase:
     """Base class of all SBML objects."""
+
+    _sid_indexes: tuple[ReferenceType[Any], ...] = ()
+    if not TYPE_CHECKING:
+        sid = _SId()
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Exclude links to live lookup indexes from copies and pickles."""
+        state = vars(self).copy()
+        state.pop("_sid_indexes", None)
+        return state
 
     _list_metadata: dict[str, Sbase] | None = None
 
@@ -1148,13 +1186,7 @@ class Sbase:
         Returns:
             the XHTML body of the notes, `None` if no notes were given
         """
-        if notes is None:
-            return None
-        if isinstance(notes, Notes):
-            return str(notes)
-        if not notes.strip():
-            return None
-        return str(Notes(notes, format=detect_format(notes)))
+        return merge_notes(notes) if notes is not None else None
 
     def _report_missing_fields(self) -> None:
         """Collect name and SBO hints for a successfully translated element."""

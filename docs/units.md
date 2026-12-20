@@ -4,51 +4,65 @@ A rate of `5` is hard to interpret without knowing whether it means five millimo
 
 ## Defining units
 
-Create a subclass of `Units` and give each definition an SBML identifier. If the ID already describes the unit, you can omit the expression.
+For reusable units, define a `Units` subclass. The attribute name supplies the SBML ID. Use `unit()` when the ID is also the expression. Otherwise give the expression once, as in `per_min = unit("1/min")`. Each declaration exposes a `UnitDefinition` with editor completion.
 
 ```python
-from sbmlutils.factory import UnitDefinition, Units
+from sbmlutils.factory import Units, unit
 
 
 class U(Units):
     """Units of the model."""
 
-    min = UnitDefinition("min")
-    s = UnitDefinition("s", "second")
-    mmole = UnitDefinition("mmole")
-    l = UnitDefinition("l", "liter")
-    mM = UnitDefinition("mM", "mmole/liter")
-    per_min = UnitDefinition("per_min", "1/min")
-    mmole_per_min = UnitDefinition("mmole_per_min", "mmole/min")
-    mmole_per_min_l = UnitDefinition("mmole_per_min_l", "mmole/min/l")
-    m2 = UnitDefinition("m2", "meter^2")
-    m3 = UnitDefinition("m3", "meter^3")
+    min = unit()
+    s = unit("second")
+    mmole = unit()
+    l = unit("liter")
+    mM = unit("mmole/liter")
+    per_min = unit("1/min")
+    mmole_per_min = unit("mmole/min")
+    mmole_per_min_l = unit("mmole/min/l")
+    m2 = unit("meter^2")
+    m3 = unit("meter^3")
 ```
 
-Pass `units=U` to `Model` to include these definitions. SBML reserves the names of its base unit kinds, so `UnitDefinition("litre")` would use a reserved ID. Choose another ID, as in `UnitDefinition("l", "liter")`.
+Pass `units=U` to `Model` and refer to `U.mM` anywhere a unit is expected. The saved SBML uses the ID `mM`. A plain string declaration like `mM = "mmole/liter"` also binds the ID at class creation. Prefer `unit(...)` for static type information. SBML reserves base unit names, so use `U.litre` directly or define a different ID such as `l = unit("liter")`.
+
+For one model, a mapping avoids a separate class. For units created during a loop, add a `UnitDefinition` directly.
+
+```python
+from sbmlutils.factory import Model, Parameter, UnitDefinition
+
+model = Model("rates", units={"per_min": "1/min", "mM": "mmole/litre"})
+model.add(Parameter("k", 0.3, model.unit.per_min))
+duration = model.add(UnitDefinition("minute", "min", notes="Time on the assay clock"))
+model.add(Parameter("delay_time", 5, duration))
+```
 
 ## Explicit units
 
 When the exact XML representation matters, specify each factor yourself. For example, a parser can write millimoles as moles with `multiplier="0.001"` and `scale="0"`. To keep `scale="-3"` instead, use an explicit `Unit`. You can also use this form for SBML kinds such as `katal`, `becquerel` and `lux`.
 
 ```python
-from sbmlutils.factory import Unit, UnitDefinition, Units
+from sbmlutils.factory import Unit, UnitDefinition, Units, unit
 
 
-class U(Units):
-    """Units of the model."""
+class Explicit(Units):
+    """Units with explicit factors."""
 
-    mM = UnitDefinition(
-        "mM",
+    mM = unit(
+        name="millimolar",
+        metaId="meta_mM",
         units=[
             Unit("mole", exponent=1, scale=-3),
             Unit("litre", exponent=-1),
         ],
     )
-    substance = UnitDefinition("substance", units=[Unit("mole", scale=-3)])
+    amount = UnitDefinition(
+        "substance", units=[Unit("mole", scale=-3)], metaId="meta_substance"
+    )
 ```
 
-The defaults are `exponent=1`, `scale=0` and `multiplier=1`. Set `name` explicitly if you want a display name. You can also pass a list of definitions to `Model(..., units=[U.mM, U.substance])` and refer to a unit by ID, as in `Parameter("c", value=1.0, unit="mM")`.
+Both forms accept metadata, annotations and package fields. Use `UnitDefinition` when the Python name and SBML ID differ. The defaults are `exponent=1`, `scale=0` and `multiplier=1`. Set `name` explicitly if you want a display name. You can also pass a list of definitions to `Model(..., units=[Explicit.mM, Explicit.amount])` and refer to a unit by ID, as in `Parameter("c", value=1.0, unit="mM")`.
 
 For a new model, start with a short unit expression. When you [read an existing file](io.md#round-tripping), `sbml_to_model` keeps each factor's exponent, scale and multiplier, including fractional and negative exponents. A factor can carry its own metadata. For example, if a `unit` element has a `metaid`, you can read it from `factor.metadata.metaId`. For a factor with no metadata, `factor.metadata` is `None`.
 
@@ -80,11 +94,13 @@ Every element carries the unit of its value:
 ```python
 from sbmlutils.factory import Compartment, Parameter, Reaction, Species
 
-Compartment("cell", value=1.0, unit=U.l)
-Parameter("Vmax", value=1.0, unit=U.mmole_per_min)
-Species("glc", initialConcentration=5.0, compartment="cell", substanceUnit=U.mmole)
-Reaction(
-    "R1", equation="glc -> g6p", formula=("Vmax * glc / (Km + glc)", U.mmole_per_min)
+cell = model.add(Compartment("cell", 1.0, U.l))
+model.add(
+    Parameter("Vmax", 1.0, U.mmole_per_min),
+    Parameter("Km", 0.1, U.mM),
+    Species("glc", cell, initialConcentration=5.0, substanceUnit=U.mmole),
+    Species("g6p", cell, initialConcentration=0.0, substanceUnit=U.mmole),
+    Reaction("R1", "glc -> g6p", formula=("Vmax * glc / (Km + glc)", U.mmole_per_min)),
 )
 ```
 

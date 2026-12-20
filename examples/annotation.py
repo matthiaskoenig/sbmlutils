@@ -14,12 +14,12 @@ from sbmlutils.metadata import BQB, SBO
 class U(Units):
     """ModelDefinitions."""
 
-    mM = UnitDefinition("mM", "mmole/l")
-    m2 = UnitDefinition("m2", "meter^2")
-    m3 = UnitDefinition("m3", "meter^3")
-    kg = UnitDefinition("kg", "kg")
-    per_s = UnitDefinition("per_s", "1/s")
-    mole_per_s = UnitDefinition("mole_per_s", "mole/s")
+    mM = unit("mmole/l")
+    m2 = unit("meter^2")
+    m3 = unit("meter^3")
+    kg = unit()
+    per_s = unit("1/s")
+    mole_per_s = unit("mole/s")
 
 
 model = Model(
@@ -43,7 +43,7 @@ model = Model(
     ),
 )
 
-model.compartments = [
+model.add(
     Compartment(
         sid="ext",
         value="Vol_e",
@@ -79,9 +79,9 @@ model.compartments = [
             (BQB.IS, "go/GO:0005886"),  # plasma membrane
         ],
     ),
-]
+)
 
-model.species = [
+model.add(
     Species(
         sid="e__gal",
         compartment="ext",
@@ -105,9 +105,9 @@ model.species = [
         name="D-galactose",
         sboTerm=SBO.SIMPLE_CHEMICAL,
     ),
-]
+)
 
-model.parameters = [
+model.add(
     Parameter(
         sid="x_cell", value=25e-6, unit=U.meter, constant=True, name="cell diameter"
     ),
@@ -115,13 +115,13 @@ model.parameters = [
         sid="Vol_e", value=100e-14, unit=U.m3, constant=True, name="external volume"
     ),
     Parameter(sid="A_m", value=1.0, unit=U.m2, constant=True, name="membrane area"),
-]
+)
 
-model.assignments = [
+model.add(
     InitialAssignment(symbol="Vol_c", value="x_cell*x_cell*x_cell", unit=U.m3),
-]
+)
 
-model.reactions = [
+model.add(
     Reaction(
         sid="e__GLUT2_GAL",
         name="galactose transport [e__]",
@@ -142,7 +142,7 @@ model.reactions = [
             (BQB.IS, "sbo/SBO:0000284"),  # transporter
         ],
     )
-]
+)
 
 
 if __name__ == "__main__":

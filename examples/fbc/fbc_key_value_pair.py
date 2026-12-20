@@ -19,7 +19,7 @@ model = Model(
 
     """
     + templates.terms_of_use,
-    parameters=[
+    objects=[
         Parameter(
             sid="p1",
             name="example parameter",
@@ -69,9 +69,8 @@ if __name__ == "__main__":
     console.rule()
     console.print(str(model2))
 
-    # console.log(model.parameters[0])
-    console.print(model.parameters[0].keyValuePairs)
-    console.print(model2.parameters[0].keyValuePairs)
+    console.print(model.parameter.p1.keyValuePairs)
+    console.print(model2.parameter.p1.keyValuePairs)
 
     fac_results = create_model(
         model=model2,
