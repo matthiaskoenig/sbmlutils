@@ -34,13 +34,14 @@ Try the [quickstart](index.md#quickstart) to open and edit a model that ships wi
 
 ## Extras
 
-The development version makes libSBML optional. The published 0.29.0 release still installs it. For the Rust-only workflow, install the [development version](#development-version). The commands below assume a checkout of that version.
+Starting with 0.30.0, the standard installation uses Rust for supported Level 3 models. Add only the integrations you use.
 
-| Task | Install from the checkout |
+| Task | Installation |
 | --- | --- |
-| Build, parse, plot and check supported Level 3 models with Rust | `python -m pip install .` |
-| Compare with the libSBML validator, convert Level 1 or 2 inputs, or use the libSBML document API | `python -m pip install ".[libsbml]"` |
-| Convert Antimony files | `python -m pip install ".[antimony]"` |
+| Build, parse, plot and check supported Level 3 models with Rust | `python -m pip install sbmlutils` |
+| Compare with the libSBML validator, convert Level 1 or 2 inputs, or use the libSBML document API | `python -m pip install "sbmlutils[libsbml]"` |
+| Convert Antimony files | `python -m pip install "sbmlutils[antimony]"` |
+| Read annotation tables and spreadsheets | `python -m pip install "sbmlutils[tables]"` |
 | Run all examples and reference tests | `uv sync --locked --extra dev` |
 
 For supported Level 3 models use `sbml_to_model`, `model.get_sbml()`, `create_model` and `validate_sbml`. The [Rust profile](validation.md#rust-validation) reports partial coverage. Some package features and strict construction checks require the optional reference implementation. A missing backend raises an installation error when requested.

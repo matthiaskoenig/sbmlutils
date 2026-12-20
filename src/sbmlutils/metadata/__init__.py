@@ -16,3 +16,11 @@ __all__ = [
     "PBPKO",
     "SBO",
 ]
+
+
+def _require_tables(*, excel: bool = False) -> None:
+    """Explain how to install the optional annotation table readers."""
+    from importlib.util import find_spec
+
+    if find_spec("pandas") is None or (excel and find_spec("openpyxl") is None):
+        raise ImportError("Annotation tables require 'sbmlutils[tables]'.")
