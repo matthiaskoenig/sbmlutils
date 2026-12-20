@@ -215,6 +215,42 @@ print(result.validation.backend, result.validation.complete)
 
 Neither `atomic=True` nor `raise_on_error=True` changes the validation backend. Pass `reference_validation=True` to require libSBML with your chosen categories, or `validation_options=ValidationOptions.reference()` for all reference checks.
 
+## Plot and inspect a model
+
+Call `model.plot()` to see the current species and compartments, reaction directions, rates, rules and validation findings together. This example deliberately uses an undefined rate constant. Add the parameter and plot again to check the fix.
+
+```python
+from sbmlutils.factory import Compartment, Model, Parameter, Reaction, Species
+from sbmlutils.validation import ValidationOptions
+
+model = Model("turnover")
+cell = model.add(Compartment("cell", 1.0))
+model.add(
+    Species("A", cell, initialAmount=2.0),
+    Reaction("loss", "A ->", formula="k * A"),
+)
+checks = ValidationOptions.fast()
+result = model.plot(checks)
+model.add(Parameter("k", 0.1))
+result = model.plot(checks)
+```
+
+The first diagram shows `A → ∅` with rate `k * A`. The table identifies the unknown symbol `k`. The fast profile skips unit checks. Before publication, specify units and run the [reference validator](#choose-a-validation-profile).
+
+In a terminal, call `model.plot(interactive=True)`. Enter a number from the **#** column for the full finding, including the rule ID and source location. Use `n` or `p` to change pages and `q` or Enter to exit. Errors come first, followed by warnings. The default `limit=8` sets the number of findings per page and bounds each list of species, reactions and rules. The returned `ValidationResult` contains every finding. Use `result.show()` for all details without prompts.
+
+For a file, keep the document returned by `read_sbml` so the plot can show the original reader diagnostics. Reject external references when inspecting an untrusted file.
+
+```python
+from sbmlutils.io import read_sbml
+from sbmlutils.plot import plot_model
+
+doc = read_sbml("model.xml", allow_external_models=False)
+result = plot_model(doc, allow_external_models=False)
+```
+
+The plot shows the top-level model. For a trusted comp definition, use `model.plot(filepath=parent_path)` so validation can resolve relative references before you write the parent. Both plot functions accept a Rich `console` for recording or redirecting output. By default they print once and never prompt.
+
 ## The report
 
 The package prints the report on its [Rich console](installation.md#output-and-logging). The first line tells you when only the Rust profile ran.

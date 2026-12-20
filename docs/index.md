@@ -7,6 +7,16 @@ Build, edit and validate [SBML](https://sbml.org/) models in Python. You can sta
 
 **Start with SBML Level 3.** sbmlutils is designed for Level 3 models. If you have a Level 1 or Level 2 file, [convert it to Level 3](io.md#convert-legacy-models-to-level-3) before editing, combining or exporting it. Keep the original file so you can compare results.
 
+## Try sbmlutils
+
+Change the rate constant `k` below, then choose **Run** to inspect the model, validation results and generated SBML. You can also load an example or open a local SBML file. Python runs in your browser. The first run downloads about 23 MB.
+
+<sbml-scratchpad>
+  <noscript>Enable JavaScript to run the examples in your browser.</noscript>
+</sbml-scratchpad>
+
+[How the scratchpad works](playground.md) · [Inspect models in your terminal](validation.md#plot-and-inspect-a-model)
+
 ## Quickstart
 
 Install the package in your Python environment. The [installation guide](installation.md) covers supported versions, uv and optional extras.

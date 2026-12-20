@@ -2,6 +2,8 @@
 
 Choose an example by the task you want to perform. Each source link opens the Python definition in [`examples/`](https://github.com/matthiaskoenig/sbmlutils/tree/develop/examples). The scripts run from a source checkout. The installed library also includes [ready-to-read SBML files](#explore-a-model-without-a-checkout).
 
+[Run the examples in your browser](index.md#try-sbmlutils) with Pyodide. Start with **Decay** for a complete model with units or select **Linear chain** and edit `n_chain` to generate a network of a different size.
+
 ## Explore a model without a checkout
 
 ```python
