@@ -13,9 +13,9 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, ClassVar
 
-import libsbml
 from rich.text import Text
 
+from sbmlutils._libsbml import libsbml
 from sbmlutils.console import console, path_text
 from sbmlutils.factory._core import (
     PORT_SUFFIX,

@@ -111,4 +111,4 @@ if __name__ == "__main__":
 
     log.enable_rich_logging()
 
-    create_model(model=model, filepath=Path.cwd() / f"{model.sid}.xml")
+    create_model(model=model, filepath=Path.cwd() / f"{model.sid}.xml", sbml_version=2)

@@ -4,13 +4,14 @@ The following is a helper function for merging multiple SBML models into
 a single model.
 """
 
+from __future__ import annotations
+
 import logging
 from collections.abc import Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import libsbml
-
+from sbmlutils._libsbml import libsbml
 from sbmlutils.factory import comp
 from sbmlutils.io import read_sbml, validate_sbml, write_sbml
 from sbmlutils.utils import contained_path

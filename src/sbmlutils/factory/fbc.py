@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-import libsbml
-
+from sbmlutils._libsbml import libsbml
+from sbmlutils.factory import _constants as codes
 from sbmlutils.factory._core import (
     KeyValuePair,
     OptionalAnnotationsType,
@@ -174,7 +174,7 @@ class UserDefinedConstraintComponent(Sbase):
         self,
         coefficient: str | Parameter,
         variable: str | Reaction,
-        variableType: str | None = None,
+        variableType: int | str | None = None,
         sid: str | None = None,
         name: str | None = None,
         sboTerm: str | None = None,
@@ -262,7 +262,7 @@ class UserDefinedConstraint(Sbase):
         lowerBound: str | Parameter,
         upperBound: str | Parameter,
         components: list[UserDefinedConstraintComponent] | dict[str, str] | None = None,
-        variableType: str | None = libsbml.FBC_VARIABLE_TYPE_LINEAR,
+        variableType: int | str | None = codes.FBC_VARIABLE_TYPE_LINEAR,
         sid: str | None = None,
         name: str | None = None,
         sboTerm: str | None = None,
@@ -306,8 +306,10 @@ class UserDefinedConstraint(Sbase):
                     # infer variableType from the constraint; a component
                     # which states one keeps it, `libsbml.
                     # FBC_VARIABLE_TYPE_LINEAR` included, which is `0`
-                    if component.variableType is None:
-                        component.variableType = variableType
+                    if component.variableType is None and variableType is not None:
+                        component.variableType = FluxObjective.normalize_variable_type(
+                            variableType
+                        )
                     self.components.append(component)
 
     def create_sbml(self, model: libsbml.Model) -> libsbml.UserDefinedConstraint | None:
@@ -365,10 +367,10 @@ class FluxObjective(Sbase):
     `replacedBy` is not offered, see `Sbase.create_replaced_by`.
     """
 
-    fbc_variable_types: ClassVar[set[str]] = {
-        libsbml.FBC_VARIABLE_TYPE_LINEAR,
-        libsbml.FBC_VARIABLE_TYPE_QUADRATIC,
-        libsbml.FBC_VARIABLE_TYPE_INVALID,
+    fbc_variable_types: ClassVar[set[int | str]] = {
+        codes.FBC_VARIABLE_TYPE_LINEAR,
+        codes.FBC_VARIABLE_TYPE_QUADRATIC,
+        codes.FBC_VARIABLE_TYPE_INVALID,
         "linear",
         "quadratic",
         "invalid",
@@ -378,7 +380,7 @@ class FluxObjective(Sbase):
         self,
         reaction: str | Reaction,
         coefficient: float,
-        variableType: str | None = None,
+        variableType: int | str | None = None,
         sid: str | None = None,
         name: str | None = None,
         sboTerm: str | None = None,
@@ -413,7 +415,7 @@ class FluxObjective(Sbase):
         )
 
     @classmethod
-    def normalize_variable_type(cls, variable_type: str) -> str:
+    def normalize_variable_type(cls, variable_type: int | str) -> int:
         """Normalize variable type."""
         if variable_type not in cls.fbc_variable_types:
             raise ValueError(
@@ -422,12 +424,12 @@ class FluxObjective(Sbase):
             )
 
         if variable_type == "linear":
-            variable_type = libsbml.FBC_VARIABLE_TYPE_LINEAR
+            variable_type = codes.FBC_VARIABLE_TYPE_LINEAR
         elif variable_type == "quadratic":
-            variable_type = libsbml.FBC_VARIABLE_TYPE_QUADRATIC
+            variable_type = codes.FBC_VARIABLE_TYPE_QUADRATIC
         elif variable_type == "invalid":
-            variable_type = libsbml.FBC_VARIABLE_TYPE_INVALID
-        return variable_type
+            variable_type = codes.FBC_VARIABLE_TYPE_INVALID
+        return int(variable_type)
 
     def create_sbml(
         self, objective: libsbml.Objective, model: libsbml.Model
@@ -469,9 +471,9 @@ class Objective(Sbase):
     `replacedBy` is not offered, see `Sbase.create_replaced_by`.
     """
 
-    objective_types: ClassVar[set[str]] = {
-        libsbml.OBJECTIVE_TYPE_MAXIMIZE,
-        libsbml.OBJECTIVE_TYPE_MINIMIZE,
+    objective_types: ClassVar[set[int | str]] = {
+        codes.OBJECTIVE_TYPE_MAXIMIZE,
+        codes.OBJECTIVE_TYPE_MINIMIZE,
         "maximize",
         "minimize",
         "max",
@@ -481,13 +483,13 @@ class Objective(Sbase):
     def __init__(
         self,
         sid: str,
-        objectiveType: str = libsbml.OBJECTIVE_TYPE_MAXIMIZE,
+        objectiveType: int | str = codes.OBJECTIVE_TYPE_MAXIMIZE,
         active: bool = True,
         fluxObjectives: list[FluxObjective]
         | dict[str, float]
         | dict[Reaction, float]
         | None = None,
-        variableType: str | None = libsbml.FBC_VARIABLE_TYPE_LINEAR,
+        variableType: int | str | None = codes.FBC_VARIABLE_TYPE_LINEAR,
         name: str | None = None,
         sboTerm: str | None = None,
         metaId: str | None = None,
@@ -534,12 +536,14 @@ class Objective(Sbase):
                     # infer variableType from objective; a flux objective
                     # which states one keeps it, `libsbml.
                     # FBC_VARIABLE_TYPE_LINEAR` included, which is `0`
-                    if flux_objective.variableType is None:
-                        flux_objective.variableType = variableType
+                    if flux_objective.variableType is None and variableType is not None:
+                        flux_objective.variableType = (
+                            FluxObjective.normalize_variable_type(variableType)
+                        )
                     self.fluxObjectives.append(flux_objective)
 
     @classmethod
-    def normalize_objective_type(cls, objective_type: str) -> str:
+    def normalize_objective_type(cls, objective_type: int | str) -> int:
         """Normalize objective type."""
         if objective_type not in Objective.objective_types:
             raise ValueError(
@@ -547,11 +551,11 @@ class Objective(Sbase):
                 f"`{Objective.objective_types}`."
             )
         if objective_type in {"min", "minimize"}:
-            objective_type = libsbml.OBJECTIVE_TYPE_MINIMIZE
+            objective_type = codes.OBJECTIVE_TYPE_MINIMIZE
         elif objective_type in {"max", "maximize"}:
-            objective_type = libsbml.OBJECTIVE_TYPE_MAXIMIZE
+            objective_type = codes.OBJECTIVE_TYPE_MAXIMIZE
 
-        return objective_type
+        return int(objective_type)
 
     def create_sbml(self, model: libsbml.Model) -> libsbml.Objective:
         """Create Objective.

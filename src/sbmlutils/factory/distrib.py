@@ -9,8 +9,8 @@ from __future__ import annotations
 import logging
 from typing import Any, ClassVar
 
-import libsbml
-
+from sbmlutils._libsbml import libsbml
+from sbmlutils.factory import _constants as codes
 from sbmlutils.factory._core import (
     KeyValuePair,
     OptionalAnnotationsType,
@@ -249,19 +249,19 @@ class UncertParameter(_UncertChild):
             # which libsbml reads and writes since 5.22.0, and the misspelling
             # `coeffientOfVariation` libsbml wrote before, which a document
             # written then carries and which is written back as it was read
-            libsbml.DISTRIB_UNCERTTYPE_COEFFICIENTOFVARIATION,
-            libsbml.DISTRIB_UNCERTTYPE_COEFFIENTOFVARIATION,
-            libsbml.DISTRIB_UNCERTTYPE_DISTRIBUTION,
-            libsbml.DISTRIB_UNCERTTYPE_EXTERNALPARAMETER,
-            libsbml.DISTRIB_UNCERTTYPE_KURTOSIS,
-            libsbml.DISTRIB_UNCERTTYPE_MEAN,
-            libsbml.DISTRIB_UNCERTTYPE_MEDIAN,
-            libsbml.DISTRIB_UNCERTTYPE_MODE,
-            libsbml.DISTRIB_UNCERTTYPE_SAMPLESIZE,
-            libsbml.DISTRIB_UNCERTTYPE_SKEWNESS,
-            libsbml.DISTRIB_UNCERTTYPE_STANDARDDEVIATION,
-            libsbml.DISTRIB_UNCERTTYPE_STANDARDERROR,
-            libsbml.DISTRIB_UNCERTTYPE_VARIANCE,
+            codes.DISTRIB_UNCERTTYPE_COEFFICIENTOFVARIATION,
+            codes.DISTRIB_UNCERTTYPE_COEFFIENTOFVARIATION,
+            codes.DISTRIB_UNCERTTYPE_DISTRIBUTION,
+            codes.DISTRIB_UNCERTTYPE_EXTERNALPARAMETER,
+            codes.DISTRIB_UNCERTTYPE_KURTOSIS,
+            codes.DISTRIB_UNCERTTYPE_MEAN,
+            codes.DISTRIB_UNCERTTYPE_MEDIAN,
+            codes.DISTRIB_UNCERTTYPE_MODE,
+            codes.DISTRIB_UNCERTTYPE_SAMPLESIZE,
+            codes.DISTRIB_UNCERTTYPE_SKEWNESS,
+            codes.DISTRIB_UNCERTTYPE_STANDARDDEVIATION,
+            codes.DISTRIB_UNCERTTYPE_STANDARDERROR,
+            codes.DISTRIB_UNCERTTYPE_VARIANCE,
         }
     )
 
@@ -390,10 +390,10 @@ class UncertSpan(_UncertChild):
 
     _types: ClassVar[frozenset[int]] = frozenset(
         {
-            libsbml.DISTRIB_UNCERTTYPE_CONFIDENCEINTERVAL,
-            libsbml.DISTRIB_UNCERTTYPE_CREDIBLEINTERVAL,
-            libsbml.DISTRIB_UNCERTTYPE_INTERQUARTILERANGE,
-            libsbml.DISTRIB_UNCERTTYPE_RANGE,
+            codes.DISTRIB_UNCERTTYPE_CONFIDENCEINTERVAL,
+            codes.DISTRIB_UNCERTTYPE_CREDIBLEINTERVAL,
+            codes.DISTRIB_UNCERTTYPE_INTERQUARTILERANGE,
+            codes.DISTRIB_UNCERTTYPE_RANGE,
         }
     )
 
@@ -633,10 +633,10 @@ def _distribution_parameter(formula: str) -> UncertParameter:
         # the parameter states nothing about the value, which the message
         # above says more precisely than `_UncertChild._check_states_a_value`
         with Sbase.no_authoring_hints():
-            return UncertParameter(type=libsbml.DISTRIB_UNCERTTYPE_DISTRIBUTION)
+            return UncertParameter(type=codes.DISTRIB_UNCERTTYPE_DISTRIBUTION)
 
     return UncertParameter(
-        type=libsbml.DISTRIB_UNCERTTYPE_DISTRIBUTION,
+        type=codes.DISTRIB_UNCERTTYPE_DISTRIBUTION,
         definitionURL=f"{_DISTRIBUTION_URL}{distribution}",
         math=formula,
     )

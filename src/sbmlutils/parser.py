@@ -53,6 +53,8 @@ Parsed formulas expose L3 infix text and own a detached copy of the original
 math tree. Only new or edited formulas need to be parsed from text on write.
 """
 
+from __future__ import annotations
+
 import logging
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -60,8 +62,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
-import libsbml
-
+from sbmlutils._libsbml import libsbml
 from sbmlutils._native import current_session
 from sbmlutils.factory import (
     AlgebraicRule,

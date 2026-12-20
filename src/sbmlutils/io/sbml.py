@@ -1,12 +1,13 @@
 """Utility functions for reading, writing and validating SBML."""
 
+from __future__ import annotations
+
 import logging
 import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-import libsbml
-
+from sbmlutils._libsbml import libsbml
 from sbmlutils._native import current_core
 from sbmlutils.io import files
 from sbmlutils.native import DocumentSource, RustDocument, _split_source
@@ -126,13 +127,6 @@ def _load_document(
         logger.error("`read_sbml`: errors encountered while reading the %s.", label)
 
     return doc, label
-
-
-#: the errors libsbml reports on the XML declaration; the document itself is
-#: read in full, only the declaration SBML requires is missing
-_XML_DECLARATION_ERRORS: frozenset[int] = frozenset(
-    {libsbml.MissingXMLDecl, libsbml.MissingXMLEncoding}
-)
 
 
 def _shorten(source: Path | str, limit: int = 200) -> str:
@@ -303,7 +297,8 @@ def _read_failures(doc: libsbml.SBMLDocument) -> list[libsbml.SBMLError]:
             error.getSeverity() >= libsbml.LIBSBML_SEV_ERROR
             and error.getCategory()
             in (libsbml.LIBSBML_CAT_SYSTEM, libsbml.LIBSBML_CAT_XML)
-            and error.getErrorId() not in _XML_DECLARATION_ERRORS
+            and error.getErrorId()
+            not in (libsbml.MissingXMLDecl, libsbml.MissingXMLEncoding)
             and not (was_read and error.getErrorId() == libsbml.BadXMLDecl)
         ):
             failures.append(error)
@@ -412,8 +407,11 @@ def validate_sbml(
     *,
     max_bytes: int | None = None,
     allow_external_models: bool = True,
+    filepath: Path | None = None,
 ) -> ValidationResult:
     """Check given SBML source.
+
+    :param filepath: intended location of in-memory XML for relative comp sources
 
     Validation reports, it never raises for the content of the source: a
     source which cannot be read as SBML, e.g. malformed XML, gives a result
@@ -440,6 +438,7 @@ def validate_sbml(
         validation_options,
         title,
         prepared=prepared,
+        filepath=filepath,
         max_bytes=max_bytes,
         allow_external_models=allow_external_models,
     )
@@ -453,6 +452,7 @@ def _validate_sbml(
     max_bytes: int | None = None,
     allow_external_models: bool = True,
     prepared: RustDocument | None = None,
+    filepath: Path | None = None,
 ) -> ValidationResult:
     """Check source bytes, optionally reusing the matching writer tree."""
     is_xml = files.is_xml_source(source)
@@ -500,7 +500,7 @@ def _validate_sbml(
                 xml,
                 options,
                 title,
-                source_path=None if is_xml else Path(source),
+                source_path=filepath if is_xml else Path(source),
                 max_bytes=max_bytes,
                 allow_external_models=allow_external_models,
                 prepared=prepared,
@@ -512,6 +512,8 @@ def _validate_sbml(
     doc, _ = _read_document(
         source, max_bytes=max_bytes, bounded_content=bounded_content
     )
+    if is_xml and filepath is not None:
+        doc.setLocationURI(filepath.resolve().as_uri())
     _check_external_models(doc, allow_external_models)
     return _validate_libsbml(doc, options, title)
 

@@ -1,11 +1,13 @@
 """Names of SBML containers whose own SBase fields survive factory edits."""
 
+from __future__ import annotations
+
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
-import libsbml
+from sbmlutils._libsbml import libsbml
 
 if TYPE_CHECKING:
     from ._core import Sbase
@@ -70,7 +72,7 @@ def collect_replacement_lists() -> Generator[None]:
 
 
 def write_list_fields(
-    owner: libsbml.SBase, tag: str, fields: "Sbase", model: libsbml.Model | None
+    owner: libsbml.SBase, tag: str, fields: Sbase, model: libsbml.Model | None
 ) -> None:
     """Apply fields to this owner's list in the current document."""
     if (

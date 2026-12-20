@@ -1,8 +1,8 @@
 # Installation
 
-Use Python 3.12 through 3.15 on Linux, macOS or Windows. The standard [PyPI package](https://pypi.org/project/sbmlutils/) includes the Rust engine through `sbmlsim-core`, along with libSBML, spreadsheet support, [ODE export](ode.md) and [HTML reports](reports.md).
+Use Python 3.12 through 3.15 on Linux, macOS or Windows. The standard [PyPI package](https://pypi.org/project/sbmlutils/) includes the Rust engine through `sbmlsim-core`, along with spreadsheet support, [ODE export](ode.md) and [HTML reports](reports.md).
 
-To work entirely in your browser, [try the scratchpad](index.md#try-sbmlutils). It runs [sbmlutils with Pyodide](pyodide.md) and includes six editable Python examples. An [offline ZIP](playground.md#run-offline) includes the same editor, WebAssembly runtime and wheels.
+To work entirely in your browser, [try the scratchpad](index.md#try-sbmlutils). It runs [sbmlutils with Pyodide](pyodide.md) and includes seven editable Python examples. An [offline ZIP](playground.md#run-offline) includes the same editor, WebAssembly runtime and wheels.
 
 ## With pip
 
@@ -33,6 +33,17 @@ print(sbmlutils.__version__)
 Try the [quickstart](index.md#quickstart) to open and edit a model that ships with the package.
 
 ## Extras
+
+The development version makes libSBML optional. The published 0.29.0 release still installs it. For the Rust-only workflow, install the [development version](#development-version). The commands below assume a checkout of that version.
+
+| Task | Install from the checkout |
+| --- | --- |
+| Build, parse, plot and check supported Level 3 models with Rust | `python -m pip install .` |
+| Compare with the libSBML validator, convert Level 1 or 2 inputs, or use the libSBML document API | `python -m pip install ".[libsbml]"` |
+| Convert Antimony files | `python -m pip install ".[antimony]"` |
+| Run all examples and reference tests | `uv sync --locked --extra dev` |
+
+For supported Level 3 models use `sbml_to_model`, `model.get_sbml()`, `create_model` and `validate_sbml`. The [Rust profile](validation.md#rust-validation) reports partial coverage. Some package features and strict construction checks require the optional reference implementation. A missing backend raises an installation error when requested.
 
 For the [examples](examples.md) that simulate a model or plot results, install the `examples` extra. It adds RoadRunner and Matplotlib.
 

@@ -11,7 +11,7 @@ When you open an SBML file, the best starting point depends on what you want to 
 | Work directly with package elements or custom XML | [`read_sbml`](io.md) | A mutable libSBML `SBMLDocument`. Keep it alive while using its elements. |
 | Check a file without editing it | [`validate_sbml`](validation.md) | A report with the checks that ran and the problems they found. |
 
-The Python factory calls Rust for supported models and falls back to libSBML when it needs features the Rust engine cannot handle. See [Rust and Python coverage](rust-coverage.md) before converting a file with package-specific content into a Python definition.
+The Python factory calls Rust for supported models and can fall back to the [libSBML extra](installation.md#extras) for features the Rust engine cannot handle. See [Rust and Python coverage](rust-coverage.md) before converting a file with package-specific content into a Python definition.
 
 ## Creating a model
 

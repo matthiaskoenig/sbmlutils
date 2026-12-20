@@ -2,6 +2,8 @@
 
 [Antimony](https://tellurium.readthedocs.io/en/latest/antimony.html) is a compact text notation for models. `sbmlutils.io` converts between Antimony and SBML. Use `sbmlutils.parser` to build a Python model definition.
 
+Install the [Antimony extra](../installation.md#extras) to enable these conversions.
+
 ## Reading
 
 ```python

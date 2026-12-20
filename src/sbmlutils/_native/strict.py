@@ -1,13 +1,14 @@
 """Which strict construction checks are covered by the portable Core writer."""
 
+from __future__ import annotations
+
 import re
 from itertools import chain
-
-import libsbml
 
 from sbmlutils import factory as f
 from sbmlutils.factory._core import _sbo_term
 from sbmlutils.factory.model import _iter_sbases_with_model
+from sbmlutils.factory.units import _is_l3_kind
 from sbmlutils.reaction_equation import SpeciesReference
 
 # Exact types matter. A subclass may override create_sbml or report additional
@@ -78,13 +79,8 @@ def supports_strict(document: f.Document) -> bool:
     # unit kind against the level/version and normalizes its spelling.
     for definition in model.units:
         for unit in definition.units or ():
-            if (
-                type(unit) is not f.Unit
-                or not libsbml.UnitKind_isValidUnitKindString(
-                    unit.kind, 3, document.sbml_version
-                )
-                or libsbml.UnitKind_toString(libsbml.UnitKind_forName(unit.kind))
-                != unit.kind
+            if type(unit) is not f.Unit or not _is_l3_kind(
+                unit.kind, document.sbml_version
             ):
                 return False
     for element, _ in _iter_sbases_with_model(model):

@@ -1,11 +1,12 @@
 """Decode package extension nodes. Decline any unconsumed content."""
 
+from __future__ import annotations
+
 from collections.abc import Callable
 from typing import Any
 
-import libsbml
-
 from sbmlutils import factory as f
+from sbmlutils.factory._constants import UNCERTAINTY_NAMES
 
 from .packages import Convert, Row
 
@@ -111,9 +112,9 @@ class Reader:
             if math is not None:
                 kw["math"] = self.math(math)
             kw["unit"] = kw.pop("units", None)
-            if not libsbml.UncertType_isValidString(kw["type"]):
+            if kw["type"] not in UNCERTAINTY_NAMES:
                 raise ValueError("unknown uncertainty type")
-            kw["type"] = libsbml.UncertType_fromString(kw["type"])
+            kw["type"] = UNCERTAINTY_NAMES.index(kw["type"])
             for key in ("value", "valueLower", "valueUpper"):
                 if key in kw:
                     kw[key] = float(kw[key])

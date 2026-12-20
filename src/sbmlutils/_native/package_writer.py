@@ -1,14 +1,15 @@
 """Write native package nodes without allocating a second libSBML model."""
 
+from __future__ import annotations
+
 import math as numbers
 import re
 from collections.abc import Callable
 from typing import Any
 
-import libsbml
-
 from sbmlutils import factory as f
-from sbmlutils.factory._core import _sbo_term
+from sbmlutils.factory import _constants as codes
+from sbmlutils.factory._core import _SID, _XML_ID, _sbo_term
 
 from .packages import Convert, Row
 
@@ -41,7 +42,7 @@ def _node(tag: str, children: list[Row] | None = None, **attrs: Any) -> Row:
                 "upperBound",
                 "geneProduct",
             }
-            and not libsbml.SyntaxChecker.isValidSBMLSId(value)
+            and not _SID.fullmatch(value)
         ):
             raise ValueError(f"invalid package identifier {key}")
     prefix = tag.split(":")[0]
@@ -209,9 +210,7 @@ class Writer:
             raise ValueError("reference metadata requires L3V2")
         if tag == "comp:port" and obj.portRef is not None:
             raise ValueError("a port cannot reference another port")
-        if obj.metaIdRef is not None and not libsbml.SyntaxChecker.isValidXMLID(
-            obj.metaIdRef
-        ):
+        if obj.metaIdRef is not None and not _XML_ID.fullmatch(obj.metaIdRef):
             raise ValueError("invalid comp metaIdRef")
         if (
             sum(
@@ -254,7 +253,7 @@ class Writer:
             }
         else:
             raise ValueError("unknown uncertainty child")
-        if obj.type not in obj._types or not libsbml.UncertType_toString(obj.type):
+        if obj.type not in obj._types:
             raise ValueError("unset uncertainty type")
         if children:
             children = [_node("distrib:listOfUncertParameters", children)]
@@ -263,7 +262,7 @@ class Writer:
             tag,
             "definitionURL",
             children,
-            type=libsbml.UncertType_toString(obj.type),
+            type=codes.UNCERTAINTY_NAMES[obj.type],
             units=f.UnitDefinition.get_uid_for_unit(obj.unit),
             **values,
         )
@@ -279,9 +278,12 @@ class Writer:
         if obj.variableType is not None:
             if self.fbc != 3:
                 raise ValueError("variableType requires FBC v3")
-            if not libsbml.FbcVariableType_isValid(obj.variableType):
+            if obj.variableType not in (
+                codes.FBC_VARIABLE_TYPE_LINEAR,
+                codes.FBC_VARIABLE_TYPE_QUADRATIC,
+            ):
                 raise ValueError("invalid FBC variable type")
-            variable = libsbml.FbcVariableType_toString(obj.variableType)
+            variable = ("linear", "quadratic")[obj.variableType]
         if isinstance(obj, f.FluxObjective):
             return self._named(
                 obj,
@@ -351,8 +353,8 @@ class Writer:
             if objective.active:
                 active = objective.sid
             direction = {
-                libsbml.OBJECTIVE_TYPE_MINIMIZE: "minimize",
-                libsbml.OBJECTIVE_TYPE_MAXIMIZE: "maximize",
+                codes.OBJECTIVE_TYPE_MINIMIZE: "minimize",
+                codes.OBJECTIVE_TYPE_MAXIMIZE: "maximize",
             }[objective.objectiveType]
             fluxes: list[Row] = []
             _list(
@@ -414,7 +416,7 @@ class Writer:
                 children.append(_association(obj.geneProductAssociation, self.genes))
             for bound in ("upperFluxBound", "lowerFluxBound"):
                 if value := getattr(obj, bound):
-                    if not libsbml.SyntaxChecker.isValidSBMLSId(value):
+                    if not _SID.fullmatch(value):
                         raise ValueError("invalid FBC bound")
                     attrs["fbc:" + bound] = value
         elif isinstance(obj, f.Species):
@@ -425,9 +427,7 @@ class Writer:
                     int(obj.charge) if self.fbc == 2 else obj.charge
                 )
             if obj.chemicalFormula is not None:
-                if not libsbml.FbcSpeciesPlugin.isWellFormedChemicalFormula(
-                    obj.chemicalFormula
-                ):
+                if not re.fullmatch(r"(?:[A-Z][a-z]*[0-9]*)+", obj.chemicalFormula):
                     raise ValueError("invalid FBC chemical formula")
                 attrs["fbc:chemicalFormula"] = obj.chemicalFormula
         if replaced_by := getattr(obj, "replacedBy", None):

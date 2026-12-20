@@ -15,8 +15,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, ClassVar, Generic, Literal, TypeVar
 
-import libsbml
-
+from sbmlutils._libsbml import libsbml
 from sbmlutils.factory._core import (
     KeyValuePair,
     OptionalAnnotationsType,
@@ -823,7 +822,7 @@ class InitialAssignment(Value):
 #: than a type parameter of the class, because this module postpones its
 #: annotations and `typing.get_type_hints` resolves the annotation of a method in
 #: the namespace of the module, where a type parameter does not exist
-_VariableRuleT = TypeVar("_VariableRuleT", libsbml.AssignmentRule, libsbml.RateRule)
+_VariableRuleT = TypeVar("_VariableRuleT", "libsbml.AssignmentRule", "libsbml.RateRule")
 
 
 class RuleWithVariable(ValueWithUnit, Generic[_VariableRuleT]):  # noqa: UP046
@@ -958,7 +957,7 @@ class RuleWithVariable(ValueWithUnit, Generic[_VariableRuleT]):  # noqa: UP046
         return obj
 
 
-class AssignmentRule(RuleWithVariable[libsbml.AssignmentRule]):
+class AssignmentRule(RuleWithVariable["libsbml.AssignmentRule"]):
     """AssignmentRule, the variable is the value of the math at any time."""
 
     def __repr__(self) -> str:
@@ -970,7 +969,7 @@ class AssignmentRule(RuleWithVariable[libsbml.AssignmentRule]):
         return model.createAssignmentRule()
 
 
-class RateRule(RuleWithVariable[libsbml.RateRule]):
+class RateRule(RuleWithVariable["libsbml.RateRule"]):
     """RateRule, the math is the rate of change of the variable."""
 
     def __repr__(self) -> str:

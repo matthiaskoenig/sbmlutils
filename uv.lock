@@ -1644,21 +1644,23 @@ wheels = [
 name = "sbmlutils"
 source = { editable = "." }
 dependencies = [
-    { name = "antimony" },
     { name = "defusedxml" },
     { name = "markdown-it-py" },
     { name = "openpyxl" },
     { name = "pandas" },
     { name = "pint" },
     { name = "pymetadata" },
-    { name = "python-libsbml" },
     { name = "rich" },
     { name = "sbml4humans" },
     { name = "sbmlsim-core" },
 ]
 
 [package.optional-dependencies]
+antimony = [
+    { name = "antimony" },
+]
 dev = [
+    { name = "antimony" },
     { name = "bump-my-version" },
     { name = "libroadrunner" },
     { name = "matplotlib" },
@@ -1668,6 +1670,7 @@ dev = [
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-xdist" },
+    { name = "python-libsbml" },
     { name = "ruff" },
     { name = "tox" },
     { name = "tox-uv" },
@@ -1680,10 +1683,14 @@ examples = [
     { name = "numpy" },
     { name = "pillow" },
 ]
+libsbml = [
+    { name = "python-libsbml" },
+]
 
 [package.metadata]
 requires-dist = [
-    { name = "antimony", specifier = ">=3.3.0" },
+    { name = "antimony", marker = "extra == 'antimony'", specifier = ">=3.3.0" },
+    { name = "antimony", marker = "extra == 'dev'", specifier = ">=3.3.0" },
     { name = "bump-my-version", marker = "extra == 'dev'", specifier = ">=1.8.8" },
     { name = "defusedxml", specifier = ">=0.7.1" },
     { name = "libroadrunner", marker = "extra == 'dev'", specifier = ">=2.12.0" },
@@ -1703,7 +1710,8 @@ requires-dist = [
     { name = "pymetadata", specifier = ">=0.10.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.2.0" },
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.9.0" },
-    { name = "python-libsbml", specifier = ">=5.22.0" },
+    { name = "python-libsbml", marker = "extra == 'dev'", specifier = ">=5.22.0" },
+    { name = "python-libsbml", marker = "extra == 'libsbml'", specifier = ">=5.22.0" },
     { name = "rich", specifier = ">=15.0.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.7" },
     { name = "sbml4humans", specifier = ">=0.20.0" },
@@ -1713,7 +1721,7 @@ requires-dist = [
     { name = "ty", marker = "extra == 'dev'", specifier = ">=1.5.0" },
     { name = "zensical", marker = "extra == 'dev'", specifier = ">=0.1.6" },
 ]
-provides-extras = ["dev", "examples"]
+provides-extras = ["antimony", "dev", "examples", "libsbml"]
 
 [[package]]
 name = "tomli"

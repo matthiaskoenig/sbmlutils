@@ -35,12 +35,13 @@ from typing import (
     overload,
 )
 
-import libsbml
 from pymetadata.core.creator import Creator
 from rich.console import Console
 from rich.syntax import Syntax
 from rich.text import Text
 
+from sbmlutils._libsbml import available as has_libsbml
+from sbmlutils._libsbml import libsbml
 from sbmlutils._native import current_session
 from sbmlutils.console import console, path_text
 from sbmlutils.factory._core import (
@@ -1134,9 +1135,9 @@ class Model(Sbase, FrozenClass):
             if objects:
                 create_objects(model, obj_iter=objects, key=attr)
 
-    def get_sbml(self) -> str:
+    def get_sbml(self, *, sbml_version: int = SBML_VERSION) -> str:
         """Serialize this definition using the same native writer as create_model."""
-        document = Document(model=self)
+        document = Document(model=self, sbml_version=sbml_version)
         if session := current_session():
             from sbmlutils._native.writer import try_xml
 
@@ -1185,6 +1186,17 @@ class Model(Sbase, FrozenClass):
         """
         from sbmlutils.plot import plot_model
 
+        if not has_libsbml():
+            return plot_model(
+                Document(self, sbml_version=sbml_version).get_sbml(),
+                validation_options,
+                filepath=filepath,
+                max_bytes=max_bytes,
+                allow_external_models=allow_external_models,
+                console=console,
+                interactive=interactive,
+                limit=limit,
+            )
         doc = self._validation_document(filepath, sbml_version)
         return plot_model(
             doc,
@@ -1220,6 +1232,17 @@ class Model(Sbase, FrozenClass):
             Findings for this document. Construction errors can still raise
             before validation starts.
         """
+        if not has_libsbml():
+            from sbmlutils.io import validate_sbml
+
+            return validate_sbml(
+                Document(self, sbml_version=sbml_version).get_sbml(),
+                validation_options,
+                title=self.sid,
+                filepath=filepath,
+                max_bytes=max_bytes,
+                allow_external_models=allow_external_models,
+            )
         doc = self._validation_document(filepath, sbml_version)
         return validate_doc(
             doc,
@@ -1908,6 +1931,13 @@ class Document(Sbase):
         :return: SBML string
         """
         if self.doc is None:
+            if not has_libsbml() and (session := current_session()):
+                from sbmlutils._native.writer import try_xml
+
+                xml = try_xml(session, self)
+                if xml is not None:
+                    session.writes += 1
+                    return xml
             self.create_sbml()
         return str(libsbml.writeSBMLToString(self.doc))
 

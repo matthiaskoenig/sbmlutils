@@ -2,22 +2,22 @@
 
 Choose an example by the task you want to perform. Each source link opens the Python definition in [`examples/`](https://github.com/matthiaskoenig/sbmlutils/tree/develop/examples). The scripts run from a source checkout. The installed library also includes [ready-to-read SBML files](#explore-a-model-without-a-checkout).
 
-[Run the examples in your browser](index.md#try-sbmlutils) with Pyodide. Start with **Decay** for a complete model with units or select **Linear chain** and edit `n_chain` to generate a network of a different size.
+[Run the examples in your browser](index.md#try-sbmlutils) with Pyodide. Start with **Decay** for a complete model with units or select **Linear chain** and edit `n_chain` to generate a network of a different size. **Repressilator** imports a [Level 3 definition](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/repressilator.py). Add `model.parameter.n.value = 3` below the call to change the Hill coefficient.
 
 ## Explore a model without a checkout
 
 ```python
-from sbmlutils.io import create_report, read_sbml
+from sbmlutils.io import create_report
+from sbmlutils.parser import sbml_to_model
 from sbmlutils.resources import EXAMPLES_DIR
 
 source = EXAMPLES_DIR / "minimal_model.xml"
-doc = read_sbml(source)
-reaction = doc.getModel().getReaction("J0")
-print(reaction.getReactant(0).getSpecies(), reaction.getProduct(0).getSpecies())
+model = sbml_to_model(source)
+print(model.reaction.J0.equation.to_string())
 create_report(source, "minimal_model.html")
 ```
 
-The printed species are `S1` and `S2`. Open the HTML file to inspect the reaction and its kinetic law.
+The reaction reads `S1 => S2`. Open the HTML file to inspect the reaction and its kinetic law.
 
 ## Edit a model by SId
 
