@@ -44,6 +44,7 @@ def _core() -> ModuleType:
             isinstance(core, ModuleType)
             and getattr(core, "CONTRACT", None) == "sbmlutils/1"
             and hasattr(core, "decode_document")
+            and hasattr(core, "Document")
         ):
             return core
     raise ImportError("Install sbmlsim-core>=0.99.0 or sbmlutils-core>=0.4.0")

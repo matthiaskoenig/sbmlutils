@@ -8,6 +8,7 @@ import pytest
 from sbmlutils.factory import (
     AssignmentRule,
     Compartment,
+    Function,
     Model,
     ModelUnits,
     Parameter,
@@ -196,6 +197,35 @@ def test_package_metadata_roundtrip(tmp_path: Path) -> None:
     assert fbc.getNumObjectives() == len(model.objectives) == 1
     assert fbc.getNumGeneProducts() == len(model.gene_products) == 137
     assert sum(g.getNumCVTerms() for g in fbc.getListOfGeneProducts()) == 136
+
+
+def test_explicit_function_lambda_roundtrip(tmp_path: Path) -> None:
+    """Keep the supplied argument bindings when writing an infix lambda."""
+    path = tmp_path / "function.xml"
+    model = Model("m", functions=[Function("f", "lambda(x, y, x + y)")])
+    with use_rust() as backend:
+        create_model(model, path, sbml_level=3, sbml_version=2)
+    assert backend.writes == 1
+    doc = read_sbml(path)
+    function = doc.getModel().getFunctionDefinition("f")
+    assert function.getNumArguments() == 2
+    assert function.getBody().getType() == libsbml.AST_PLUS
+
+
+def test_older_standalone_wheel_does_not_hide_document_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pre-0.4 standalone provider shares the contract but lacks snapshots."""
+    import sys
+    from types import ModuleType
+
+    older = ModuleType("sbmlutils_core")
+    monkeypatch.setattr(older, "CONTRACT", core.CONTRACT, raising=False)
+    monkeypatch.setattr(older, "decode_document", core.decode_document, raising=False)
+    monkeypatch.setitem(sys.modules, "sbmlutils_core", older)
+    with use_rust() as backend:
+        assert backend.core.__name__ == "sbmlsim_core.sbml"
+        assert backend.core.Document(SOURCE).validate()["findings"] == []
 
 
 def test_integrated_authoring_without_standalone_wheel(
