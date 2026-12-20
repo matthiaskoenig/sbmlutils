@@ -23,7 +23,7 @@ Features include
 - **reading and writing** - read and write SBML files and strings, convert between SBML and Antimony
 - **exports** - equations and executable code with [sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/odes/) and standalone HTML reports with [SBML4Humans](https://github.com/matthiaskoenig/sbml4humans)
 
-Install a release with `python -m pip install sbmlutils` or the current checkout with `python -m pip install .`. Both install the [Rust backend](https://matthiaskoenig.github.io/sbmlutils/performance/#installation) through sbmlsim-core. This checkout uses Rust by default for supported Level 3 Core validation. The Rust profile is partial. In this checkout libSBML is optional. Install `python -m pip install ".[libsbml]"` for legacy conversion, direct libSBML APIs and reference checks with `ValidationOptions.reference()`. Install `".[antimony]"` for Antimony conversion.
+Install a release with `python -m pip install sbmlutils` or the current checkout with `python -m pip install .`. Both install the [Rust backend](https://matthiaskoenig.github.io/sbmlutils/performance/#installation) through sbmlsim-core. Version 0.30.0 uses Rust by default for supported Level 3 Core validation. The Rust profile is partial. libSBML is optional. Install `python -m pip install "sbmlutils[libsbml]"` for legacy conversion, direct libSBML APIs and reference checks with `ValidationOptions.reference()`. Install `"sbmlutils[antimony]"` for Antimony conversion and `"sbmlutils[tables]"` for spreadsheet annotations.
 
 **Start with SBML Level 3.** For legacy Level 1 or Level 2 models, [convert and validate a Level 3 copy](https://matthiaskoenig.github.io/sbmlutils/io/#convert-legacy-models-to-level-3) before working with it in sbmlutils.
 

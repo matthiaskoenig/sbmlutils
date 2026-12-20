@@ -15,6 +15,7 @@ from rich.text import Text
 from sbmlutils._libsbml import libsbml
 from sbmlutils.console import console, path_text
 from sbmlutils.io.sbml import read_sbml
+from sbmlutils.metadata import _require_tables
 from sbmlutils.utils import all_elements
 
 if TYPE_CHECKING:
@@ -31,6 +32,7 @@ def validate_sbml_annotations(source: Path | str) -> pd.DataFrame:
     :return: DataFrame of invalid annotations, which is printed as a table on
         the console of the package, see `sbmlutils.console`
     """
+    _require_tables()
     import pandas as pd
 
     doc: libsbml.SBMLDocument = read_sbml(source=source)

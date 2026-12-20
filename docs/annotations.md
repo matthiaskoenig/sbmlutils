@@ -117,6 +117,8 @@ The Rust engine writes vCard 3 for Level 3 Version 1 and vCard 4 for Version 2. 
 
 ## From a spreadsheet
 
+Install `python -m pip install "sbmlutils[tables]"` for annotation tables. Inline annotations work in the standard installation.
+
 Use one row per annotation in an Excel workbook, CSV or TSV file. You can apply the same table to several models.
 
 | pattern | sbml_type | annotation_type | qualifier | resource | name |

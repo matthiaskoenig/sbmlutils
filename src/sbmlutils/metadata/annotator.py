@@ -26,6 +26,7 @@ from sbmlutils._libsbml import libsbml
 from sbmlutils.console import console, path_text
 from sbmlutils.io.files import is_file
 from sbmlutils.io.sbml import read_sbml, write_sbml
+from sbmlutils.metadata import _require_tables
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -681,6 +682,7 @@ class ModelAnnotator:
             )
 
         # pandas takes a tenth of a second to import, only reading a file needs it
+        _require_tables(excel=file_format == "xlsx")
         import pandas as pd
 
         # Treat the cells as text. A URI can contain a fragment and valid
