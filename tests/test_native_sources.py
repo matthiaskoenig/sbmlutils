@@ -161,12 +161,14 @@ def test_location_uri(local_tree: Path) -> None:
     assert document_path("") is None
 
 
-def test_nested_alias_and_cycle(local_tree: Path) -> None:
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_nested_alias_and_cycle(local_tree: Path, newline: str) -> None:
     """Repeated references that normalize to the same map key load only once."""
     child = local_tree.parent / "nested" / "child.xml"
-    child.write_text(_parent("./../nested/child.xml"), encoding="utf-8")
+    xml = _parent("./../nested/child.xml").replace("\n", newline)
+    child.write_bytes(xml.encode("utf-8"))
     sources = external_sources(local_tree.read_text(encoding="utf-8"), local_tree)
-    assert sources == {"nested/child.xml": child.read_text(encoding="utf-8")}
+    assert sources == {"nested/child.xml": xml}
     with quiet():
         result = validate_sbml(local_tree)
     assert result.backend == "rust"

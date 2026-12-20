@@ -26,13 +26,14 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_snapshot_is_immutable_and_reusable(tmp_path: Path) -> None:
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_snapshot_is_immutable_and_reusable(tmp_path: Path, newline: str) -> None:
     """The snapshot outlives its input and has no mutable Python state."""
     path = tmp_path / "source.xml"
     xml = build_document(
         {"id": "m", "parameters": [{"id": "k", "value": 2, "units": "second"}]}
-    )
-    path.write_text(xml, encoding="utf-8")
+    ).replace("\n", newline)
+    path.write_bytes(xml.encode("utf-8"))
     doc = open_document(path)
     path.unlink()
     assert doc.validate() == doc.validate(options={}) == validate_sbml_rust(xml)
