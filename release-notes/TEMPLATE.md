@@ -1,5 +1,8 @@
 # Release notes for sbmlutils x.y.z
-![sbmlutils](https://github.com/matthiaskoenig/sbmlutils/raw/develop/docs/images/sbmlutils-logo-60.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/matthiaskoenig/sbmlutils/develop/docs/images/brand/logo-dark.svg">
+  <img src="https://raw.githubusercontent.com/matthiaskoenig/sbmlutils/develop/docs/images/brand/logo.svg" width="358" height="96" alt="sbmlutils">
+</picture>
 
 We are pleased to release the next version of sbmlutils including the following changes.
 

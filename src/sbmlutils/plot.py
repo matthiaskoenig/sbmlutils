@@ -96,7 +96,9 @@ def _overview(doc: libsbml.SBMLDocument, limit: int) -> Panel:
             flow.append(f"   via {modifiers}", style="magenta")
         law = reaction.getKineticLaw()
         if law is not None and law.isSetMath():
-            flow.append("   " + libsbml.formulaToL3String(law.getMath()), style="dim")
+            flow.append(
+                "   " + libsbml.formulaToL3String(law.getMath()), style="italic"
+            )
         grid.add_row(Text(reaction.getId() or "Reaction"), flow)
     if (extra := model.getNumReactions() - limit) > 0:
         grid.add_row("", f"… {_count(extra, 'more reaction')}")
@@ -220,11 +222,23 @@ def plot_model(
             max_bytes=max_bytes,
             allow_external_models=allow_external_models,
         )
+    _render_plot(doc, result, console, limit, interactive)
+    return result
+
+
+def _render_plot(
+    doc: libsbml.SBMLDocument,
+    result: ValidationResult,
+    console: Console,
+    limit: int = 8,
+    interactive: bool = False,
+) -> None:
+    """Render a snapshot at the console width without repeating validation."""
     console.print(_overview(doc, limit))
     label = "libSBML validation" if result.complete else result._partial_label
     status = Text(label, style="bold")
     status.append(
-        "   " + _count(result.error_count, "error"),
+        ("\n" if console.width < 48 else "   ") + _count(result.error_count, "error"),
         style="bold red" if result.errors else "green",
     )
     status.append(
@@ -234,4 +248,3 @@ def plot_model(
     console.print(status)
     if result.all_count:
         _inspect(result, console, limit, interactive)
-    return result

@@ -1,8 +1,11 @@
-![sbmlutils logo](https://github.com/matthiaskoenig/sbmlutils/raw/develop/docs/images/sbmlutils-logo-60.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/matthiaskoenig/sbmlutils/develop/docs/images/brand/logo-dark.svg">
+  <img src="https://raw.githubusercontent.com/matthiaskoenig/sbmlutils/develop/docs/images/brand/logo.svg" width="358" height="96" alt="sbmlutils">
+</picture>
 
 # sbmlutils: python utilities for SBML
 [![GitHub Actions CI/CD Status](https://github.com/matthiaskoenig/sbmlutils/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/matthiaskoenig/sbmlutils/actions/workflows/ci-cd.yml)
-[![Documentation](https://img.shields.io/badge/docs-sbmlutils-008080.svg)](https://matthiaskoenig.github.io/sbmlutils)
+[![Documentation](https://img.shields.io/badge/docs-sbmlutils-1d2024.svg)](https://matthiaskoenig.github.io/sbmlutils)
 [![Version](https://img.shields.io/pypi/v/sbmlutils.svg)](https://pypi.org/project/sbmlutils/)
 [![Python Versions](https://img.shields.io/pypi/pyversions/sbmlutils.svg)](https://pypi.org/project/sbmlutils/)
 [![MIT License](https://img.shields.io/pypi/l/sbmlutils.svg)](https://opensource.org/licenses/MIT)
@@ -26,7 +29,7 @@ Install a release with `python -m pip install sbmlutils` or the current checkout
 
 Use [`model.add(...)`](https://matthiaskoenig.github.io/sbmlutils/creation/#add-elements-programmatically) to add elements by type. Access them by SId with `model["HK"]` or `model.reaction.HK`. [Unit declarations](https://matthiaskoenig.github.io/sbmlutils/units/#defining-units) use the attribute name as the unit ID.
 
-[Try sbmlutils in your browser](https://matthiaskoenig.github.io/sbmlutils/#try-sbmlutils) to edit Python, validate a model and download its SBML. The current checkout also supports [interactive validation in the terminal](https://matthiaskoenig.github.io/sbmlutils/validation/#plot-and-inspect-a-model) with `model.plot(interactive=True)`.
+[Try sbmlutils in your browser](https://matthiaskoenig.github.io/sbmlutils/#try-sbmlutils) with [Pyodide](https://matthiaskoenig.github.io/sbmlutils/pyodide/). Edit Python in full screen, inspect live validation results and download the SBML. The current checkout also supports [interactive validation in the terminal](https://matthiaskoenig.github.io/sbmlutils/validation/#plot-and-inspect-a-model) with `model.plot(interactive=True)`.
 
 Browse the [example models](https://matthiaskoenig.github.io/sbmlutils/examples/). The documentation is available at [https://matthiaskoenig.github.io/sbmlutils](https://matthiaskoenig.github.io/sbmlutils).
 
