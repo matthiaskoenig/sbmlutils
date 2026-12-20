@@ -1,21 +1,16 @@
-"""Annotation of SBML models.
+"""Apply annotations from a CSV or Excel table to an SBML model.
 
-Handle the XML annotations and notes in SBML.
-Annotate models from information in annotation csv files.
-Thereby a model can be fully annotated from information
-stored in a separate annotation store.
-
-Annotation is performed via searching for ontology terms which describe the model and
-model components.
-A standard workflow is looking up the components for instance in things like OLS
-ontology lookup service.
+Each row selects a type of element and a pattern for its identifier. Use
+`annotate_sbml` for files or `annotate_sbml_doc` for a libSBML document.
 """
 
 from __future__ import annotations
 
+import csv
+import json
 import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Collection, Iterable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -239,6 +234,13 @@ def _reparse_loss(annotation: Annotation, normalized: str) -> str | None:
     return _DROPPED_COLLECTION
 
 
+# A simple canonical path has no escaping or URL semantics to resolve. Leave
+# percentages, trailing slashes, fragments and richer terms to pymetadata.
+_SIMPLE_RESOURCE = re.compile(
+    r"https://identifiers\.org/([A-Za-z0-9._-]+)([:/])([A-Za-z0-9._-]+)"
+)
+
+
 @lru_cache(maxsize=4096)
 def _parse_collection_term(
     qualifier: BQB | BQM, resource: str
@@ -257,6 +259,17 @@ def _parse_collection_term(
         the collection and the term, `None` if pymetadata refuses the resource
     """
     try:
+        if isinstance(qualifier, BQB | BQM) and (
+            match := _SIMPLE_RESOURCE.fullmatch(resource)
+        ):
+            prefix, separator, term = match.groups()
+            collection = prefix.lower()
+            collection = Annotation.replaced_collections.get(collection, collection)
+            if separator == ":":
+                term = Annotation.shorten_compact_term(
+                    term=f"{prefix}:{term}", collection=collection
+                )
+            return collection, term
         parsed = Annotation(qualifier=qualifier, resource=resource, validate=False)
     except ValueError:
         return None
@@ -295,48 +308,36 @@ def annotate_sbml(
 def annotate_sbml_doc(
     doc: libsbml.SBMLDocument, external_annotations: list[ExternalAnnotation]
 ) -> libsbml.SBMLDocument:
-    """Annotates given SBML document using the annotations file.
-
-    :param doc: SBMLDocument
-    :param external_annotations: ModelAnnotations
-    :return: annotated SBMLDocument
-    """
+    """Apply the rows in order and return the same document."""
     annotator = ModelAnnotator(doc, external_annotations)
     annotator.annotate_model()
     return doc
 
 
+_EXACT_SID = re.compile(r"\^([A-Za-z_][A-Za-z_0-9]*)\$")
+_TARGETS: dict[str, Callable[[libsbml.Model], Collection[libsbml.SBase]]] = {
+    "model": lambda model: [model],
+    "unit": lambda model: model.getListOfUnitDefinitions(),
+    "compartment": lambda model: model.getListOfCompartments(),
+    "species": lambda model: model.getListOfSpecies(),
+    "parameter": lambda model: model.getListOfParameters(),
+    "reaction": lambda model: model.getListOfReactions(),
+    "rule": lambda model: model.getListOfRules(),
+    "event": lambda model: model.getListOfEvents(),
+    "fbc:geneproduct": lambda model: (
+        plugin.getListOfGeneProducts() if (plugin := model.getPlugin("fbc")) else ()
+    ),
+}
+
+
 class ExternalAnnotation:
-    """Class for handling SBML annotations defined in external source.
+    """One row in an annotation table.
 
-    This corresponds to a single entry in the external annotation file.
-    Allows to handle more complex annotation scenarios, e.g. patterns for
-    identifiers.
-
-    The columns are:
-        pattern
-        sbml_type
-        annotation_type
-        qualifier
-        resource
-        name
+    Use a regular expression in `pattern` to match several IDs at once.
+    For example, `^S[0-9]+$` matches `S1` and `S20`, but skips `ATP`.
     """
 
-    # allowed SBML types for annotation
-    _sbml_types = frozenset(
-        [
-            "document",
-            "model",
-            "unit",
-            "reaction",
-            "transporter",
-            "species",
-            "compartment",
-            "parameter",
-            "rule",
-            "fbc:geneproduct",
-        ]
-    )
+    _sbml_types = frozenset({"document", *_TARGETS})
     _annotation_types = frozenset(["rdf", "formula", "charge"])
 
     def __init__(self, d: dict[str, Any]):
@@ -351,6 +352,7 @@ class ExternalAnnotation:
             KeyError: if a required column is missing
             ValueError: if a value is not one of the supported choices
         """
+        self.row_number: int | None = None
         self.d = d
         self.pattern: str = str(d["pattern"])
         self.sbml_type: str = str(d["sbml_type"]).lower()
@@ -373,7 +375,7 @@ class ExternalAnnotation:
         if qualifier is None:
             raise ValueError("Qualifier must be provided.")
 
-        if not qualifier.startswith("BQ"):
+        if not qualifier.startswith(("BQB_", "BQM_")):
             raise ValueError(f"Qualifier must start with BQM_ or BQB_: '{qualifier}'")
         if qualifier.startswith("BQM_"):
             return BQM[qualifier[4:]]
@@ -384,11 +386,21 @@ class ExternalAnnotation:
 
         :raise: ValueError
         """
+        if self.sbml_type == "transporter":
+            raise ValueError("Use sbml_type 'reaction' for a transport reaction.")
         if self.sbml_type not in self._sbml_types:
             raise ValueError(
                 f"Invalid sbml_type '{self.sbml_type}'. "
                 f"Supported types are '{self._sbml_types}'\n"
                 f"{self.d}"
+            )
+        if not self.resource.strip() or self.d["resource"] is None:
+            raise ValueError("A resource is required.")
+        if self.sbml_type != "document" and (
+            self.d["pattern"] is None or not self.pattern.strip()
+        ):
+            raise ValueError(
+                "Use a pattern to select the target IDs, e.g. '.*' for all."
             )
         if self.annotation_type not in self._annotation_types:
             raise ValueError(
@@ -397,154 +409,122 @@ class ExternalAnnotation:
                 f"{self.d}"
             )
 
+        if (
+            self.annotation_type in {"formula", "charge"}
+            and self.sbml_type != "species"
+        ):
+            raise ValueError("Formula and charge apply only to FBC species.")
+        if (
+            self.annotation_type == "formula"
+            and not libsbml.FbcSpeciesPlugin.isWellFormedChemicalFormula(self.resource)
+        ):
+            raise ValueError(f"Invalid chemical formula {self.resource!r}")
+        if self.annotation_type == "charge" and not re.fullmatch(
+            r"[+-]?[0-9]+", self.resource.strip()
+        ):
+            raise ValueError(f"Expected an integer charge, got {self.resource!r}")
+
+    def matching_ids(self, index: dict[str, Any]) -> list[str]:
+        """Resolve this row against one target type and report missed IDs."""
+        label = f"row {self.row_number}, " if self.row_number is not None else ""
+        try:
+            matches = ModelAnnotator._get_matching_ids(index, self.pattern)
+        except re.error as exc:
+            raise ValueError(
+                f"Invalid annotation ({label}pattern {self.pattern!r}): {exc}"
+            ) from exc
+        if not matches:
+            example = f"{label}{self.sbml_type}, pattern {self.pattern!r}"
+            logger.warning("Annotation matched 0 objects (%s)", example)
+            record_construction_diagnostic(
+                "annotation_no_match",
+                "Annotation matched 0 objects",
+                example=example,
+            )
+        return matches
+
     def __str__(self) -> str:
         """Convert to string."""
         return str(self.d)
 
 
 class ModelAnnotator:
-    """Helper class for annotating SBML models."""
+    """Apply annotation rows to elements of a libSBML document."""
 
     def __init__(
         self, doc: libsbml.SBMLDocument, annotations: Iterable[ExternalAnnotation]
     ):
-        """Initialize ModelAnnotator.
+        """Select the document's model and the rows to apply.
 
-        :param doc: SBMLDocument
-        :param annotations: iterable of ModelAnnotation
-        :raises ValueError: if the document has no model, whose elements the
-            annotations are for
+        Raises:
+            ValueError: If the document has no model.
         """
-        self.doc = doc
+        self.doc = doc.getSBMLDocument() if isinstance(doc, libsbml.Model) else doc
         model: libsbml.Model | None = doc.getModel()
         if model is None:
             raise ValueError("SBML without a model cannot be annotated.")
-        self.model: libsbml.Model = model
+        self.model = model
         self.annotations = annotations
 
-        # prepare dictionary for lookup of ids
-        self.id_dict = self._get_ids_from_model()
+    def _target_lists(self) -> dict[str, Collection[libsbml.SBase]]:
+        """Keep IDs scoped to the element type selected by a row."""
+        return {kind: targets(self.model) for kind, targets in _TARGETS.items()}
+
+    @staticmethod
+    def _target_id(element: libsbml.SBase) -> str:
+        """Match rules by the variable they set, including in Level 3 Version 2."""
+        if isinstance(element, libsbml.Rule):
+            return element.getVariable()
+        return element.getId()
+
+    @property
+    def id_dict(self) -> dict[str, list[str]]:
+        """List the target IDs in document order, grouped by element type."""
+        return {
+            kind: [self._target_id(element) for element in elements]
+            for kind, elements in self._target_lists().items()
+            if elements
+        }
 
     def annotate_model(self) -> None:
-        """Annotate the model with the given annotations.
+        """Apply each row to all matching elements, in table order.
 
-        This annotates a whole document, so a resource which cannot be
-        canonicalized is reported once for its collection rather than once
-        for every element it is written on, see `collect_resource_losses`.
+        A rule and the parameter it sets can share the same target ID. Index
+        each requested type separately and only for this pass, so a later
+        pass sees edits to the document.
         """
-        # writes all annotations
-        with collect_resource_losses():
-            for a in self.annotations:
-                pattern = a.pattern
-                if a.sbml_type == "document":
-                    elements = [self.doc]
-                else:
-                    # lookup of allowed ids for given sbmlutils type
-                    ids = self.id_dict.get(a.sbml_type, None)
-                    elements = []
-                    if ids:
-                        # find the subset of ids matching the pattern
-                        pattern_ids = ModelAnnotator._get_matching_ids(ids, pattern)
-                        elements = ModelAnnotator._elements_from_ids(
-                            self.model, pattern_ids, sbml_type=a.sbml_type
-                        )
-
-                self._annotate_elements(elements, a)
-
-    def _get_ids_from_model(self) -> dict[str, list[str]]:
-        """Create dictionary of ids for given model for lookup.
-
-        :return:
-        """
-        id_dict = {}
-        id_dict["model"] = [self.model.getId()]
-
-        lof = self.model.getListOfUnitDefinitions()
-        if lof:
-            id_dict["unit"] = [item.getId() for item in lof]
-
-        lof = self.model.getListOfCompartments()
-        if lof:
-            id_dict["compartment"] = [item.getId() for item in lof]
-
-        lof = self.model.getListOfSpecies()
-        if lof:
-            id_dict["species"] = [item.getId() for item in lof]
-
-        lof = self.model.getListOfParameters()
-        if lof:
-            id_dict["parameter"] = [item.getId() for item in lof]
-
-        lof = self.model.getListOfReactions()
-        if lof:
-            id_dict["reaction"] = [item.getId() for item in lof]
-
-        lof = self.model.getListOfRules()
-        if lof:
-            id_dict["rule"] = [item.getVariable() for item in lof]
-
-        lof = self.model.getListOfEvents()
-        if lof:
-            id_dict["event"] = [item.getId() for item in lof]
-
-        fbc_model = self.model.getPlugin("fbc")
-        if fbc_model is not None:
-            lof = fbc_model.getListOfGeneProducts()
-            if lof:
-                id_dict["fbc:geneproduct"] = [item.getId() for item in lof]
-
-        return id_dict
+        groups = self._target_lists()
+        indices: dict[str, dict[str, libsbml.SBase]] = {}
+        with collect_resource_losses(), utils.metaid_scope(self.doc):
+            for row in self.annotations:
+                kind = row.sbml_type
+                if kind == "document":
+                    self._annotate_elements([self.doc], row)
+                    continue
+                if kind not in indices:
+                    index: dict[str, libsbml.SBase] = {}
+                    for element in groups.get(kind, ()):
+                        sid = self._target_id(element)
+                        if sid or kind == "model":
+                            index.setdefault(sid, element)
+                    indices[kind] = index
+                targets = indices[kind]
+                matches = row.matching_ids(targets)
+                self._annotate_elements((targets[sid] for sid in matches), row)
 
     @staticmethod
     def _get_matching_ids(ids: Iterable[str], pattern: str) -> list[str]:
-        """Ids matching the regular expression."""
+        """Use the per-type index for exact SIds and preserve prefix regex semantics."""
+        if isinstance(ids, dict) and (literal := _EXACT_SID.fullmatch(pattern)):
+            sid = literal[1]
+            return [sid] if sid in ids else []
         expression = re.compile(pattern)
-        matches = [s for s in ids if expression.match(s)]
-        if not matches:
-            logger.warning(
-                "No SBML objects found matching SId annotation pattern: '%s'", pattern
-            )
-        return matches
-
-    @staticmethod
-    def _elements_from_ids(
-        model: libsbml.Model, sbml_ids: Iterable[str], sbml_type: str | None = None
-    ) -> list[libsbml.SBase]:
-        """Get list of SBML elements from given ids.
-
-        :param model: SBML model
-        :param sbml_ids: SBML SIds
-        :param sbml_type: type of SBML objects
-        :return:
-        """
-        elements = []
-        for sid in sbml_ids:
-            if sbml_type == "rule":
-                e = model.getRuleByVariable(sid)
-            elif sbml_type == "unit":
-                e = model.getUnitDefinition(sid)
-            else:
-                # returns the first element with id
-                # FIXME: this is very slow in a loop, better solution required via
-                e = model.getElementBySId(sid)
-            if e is None:
-                if sid == model.getId():
-                    e = model
-                else:
-                    logger.warning("Element not found for sid: '%s'.", sid)
-                    continue
-            elements.append(e)
-        return elements
+        return [s for s in ids if expression.match(s)]
 
     def _annotate_elements(
         self, elements: Iterable[libsbml.SBase], ex_a: ExternalAnnotation
     ) -> None:
-        """Annotate given elements with annotation.
-
-        :param elements: SBase elements to annotate
-        :param ex_a: annotation
-        :return:
-        """
+        """Apply one row to its matching elements."""
         for e in elements:
             if ex_a.annotation_type == "rdf":
                 if ex_a.qualifier is None:
@@ -560,25 +540,20 @@ class ModelAnnotator:
                     e.setSBOTerm(annotation.term)
 
             elif ex_a.annotation_type in ["formula", "charge"]:
-                # via fbc species plugin, so check that species first
-                if ex_a.sbml_type != "species":
-                    logger.error(
-                        "Chemical formula or Charge can only be set on species."
+                plugin = e.getPlugin("fbc")
+                if plugin is None:
+                    raise ValueError(
+                        f"Enable the FBC package to set {ex_a.annotation_type} on species {e.getId()!r}."
                     )
-                else:
-                    s = self.model.getSpecies(e.getId())
-                    splugin = s.getPlugin("fbc")
-                    if splugin is None:
-                        logger.error(
-                            "FbcSpeciesPlugin does not exist, add "
-                            "`packages=['Package.FBC']` "
-                            "to model definition."
-                        )
-                    else:
-                        if ex_a.annotation_type == "formula":
-                            splugin.setChemicalFormula(ex_a.resource)
-                        elif ex_a.annotation_type == "charge":
-                            splugin.setCharge(int(ex_a.resource))
+                status = (
+                    plugin.setChemicalFormula(ex_a.resource)
+                    if ex_a.annotation_type == "formula"
+                    else plugin.setCharge(int(ex_a.resource))
+                )
+                if not check(status, f"Set {ex_a.annotation_type} on {e.getId()}"):
+                    raise ValueError(
+                        f"Cannot set {ex_a.annotation_type} on {e.getId()!r}."
+                    )
             else:
                 raise ValueError(
                     f"Annotation type not supported: '{ex_a.annotation_type}'"
@@ -660,7 +635,7 @@ class ModelAnnotator:
 
         # meta id has to be set
         if not sbase.isSetMetaId():
-            sbase.setMetaId(utils.create_metaid(sbase))
+            check(sbase.setMetaId(utils.create_metaid(sbase)), "Set annotation metaid")
 
         success = check(sbase.addCVTerm(cv), f"Add cvterm: '{cv}'.")
 
@@ -677,13 +652,15 @@ class ModelAnnotator:
 
     @staticmethod
     def read_annotations_df(file_path: Path, file_format: str = "*") -> pd.DataFrame:
-        """Read annotations from given file into DataFrame.
+        """Read literal annotation cells and retain the original row positions.
 
-        Supports "xlsx", "tsv", "csv", "json", "*"
+        Args:
+            file_path: Path to an XLSX, CSV, TSV or JSON table.
+            file_format: Format name or `*` to use the file extension.
 
-        :param file_path: either path to file, or data in dict format
-        :param file_format: annotation file format
-        :return: pandas.DataFrame
+        Returns:
+            Annotation data. For spreadsheets, add two to the index to get the
+            one-based row number, including the header and skipped comments.
         """
         file_extension = Path(file_path).suffix
         if file_format == "*":
@@ -707,31 +684,65 @@ class ModelAnnotator:
         # pandas takes a tenth of a second to import, only reading a file needs it
         import pandas as pd
 
-        if file_format == "tsv":
-            df = pd.read_csv(file_path, sep="\t", comment="#", skip_blank_lines=True)
-        elif file_format == "csv":
-            df = pd.read_csv(file_path, sep=",", comment="#", skip_blank_lines=True)
-        elif file_format == "json":
-            df = pd.read_json(file_path)
-        elif file_format == "xlsx":
-            df = pd.read_excel(file_path, comment="#", engine="openpyxl")
-
-        return df.dropna(axis="index", how="all")
+        # Treat the cells as text. A URI can contain a fragment and valid
+        # identifiers include NA. Only whole comment rows are ignored.
+        if file_format == "json":
+            with Path(file_path).open(encoding="utf-8-sig") as stream:
+                return (
+                    pd.DataFrame(json.load(stream), dtype=object)
+                    .reset_index(drop=True)
+                    .dropna(how="all")
+                    .fillna("")
+                )
+        if file_format == "xlsx":
+            sheet = pd.read_excel(
+                file_path,
+                header=None,
+                engine="openpyxl",
+                dtype=str,
+                keep_default_na=False,
+            )
+            rows = sheet.values.tolist()
+        else:
+            with Path(file_path).open(encoding="utf-8-sig", newline="") as stream:
+                rows = list(
+                    csv.reader(stream, delimiter="\t" if file_format == "tsv" else ",")
+                )
+        header: list[str] | None = None
+        records: list[list[str]] = []
+        indices: list[int] = []
+        for number, row in enumerate(rows, start=1):
+            if not any(cell.strip() for cell in row) or row[0].lstrip().startswith("#"):
+                continue
+            if header is None:
+                header = row
+                continue
+            if len(row) > len(header):
+                raise ValueError(f"Too many fields in annotation row {number}")
+            records.append(row + [""] * (len(header) - len(row)))
+            indices.append(number - 2)
+        return pd.DataFrame(records, columns=header, index=indices)
 
     @staticmethod
     def read_annotations(
         file_path: Path, file_format: str = "*"
     ) -> list[ExternalAnnotation]:
-        """Read annotations from given file into DataFrame.
-
-        Supports "xlsx", "tsv", "csv", "json", "*"
-
-        :param file_path: either path to file, or data in dict format
-        :param file_format: annotation file format
-        :return: list of annotation objects
-        """
+        """Return checked rows in table order, with the input row on errors."""
         df = ModelAnnotator.read_annotations_df(
             file_path=file_path, file_format=file_format
         )
-        entries = df.to_dict("records")
-        return [ExternalAnnotation(entry) for entry in entries]
+        result: list[ExternalAnnotation] = []
+        is_json = file_format == "json" or (
+            file_format == "*" and Path(file_path).suffix == ".json"
+        )
+        for index, entry in zip(df.index, df.to_dict("records"), strict=True):
+            number = int(index) + (1 if is_json else 2)
+            try:
+                row = ExternalAnnotation(entry)
+            except (KeyError, ValueError) as exc:
+                raise ValueError(
+                    f"Invalid annotation in {file_path}, row {number}: {exc}"
+                ) from exc
+            row.row_number = number
+            result.append(row)
+        return result

@@ -114,3 +114,34 @@ def test_write_text_compresses_by_lower_case_suffixes_only(tmp_path: Path) -> No
     path = tmp_path / "m.xml.GZ"
     write_text(path, "<sbml/>")
     assert path.read_bytes() == b"<sbml/>"
+
+
+def test_xml_detection_avoids_path_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A large document with leading whitespace can be detected in place."""
+    from sbmlutils.io import files
+
+    def unexpected(*_args: object) -> None:
+        pytest.fail("XML was split into filesystem path components")
+
+    monkeypatch.setattr(files, "Path", unexpected)
+    xml = "\ufeff \t\r\n<sbml>" + "<parameter/>" * 10000 + "</sbml>"
+    assert files.is_xml_source(xml)
+    assert files.is_xml_source("<bad\x00xml")
+    assert not files.is_xml_source("   model.xml")
+
+
+def test_xml_like_filename_takes_precedence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On filesystems allowing '<', XML-like filenames remain readable."""
+    from sbmlutils.io.files import is_xml_source
+
+    monkeypatch.chdir(tmp_path)
+    path = Path("<model>")
+    assert not is_xml_source(path)
+    assert is_xml_source(str(path))
+    try:
+        path.write_text("<sbml/>", encoding="utf-8")
+    except OSError:
+        pytest.skip("This filesystem cannot represent XML-style filenames")
+    assert not is_xml_source(str(path))

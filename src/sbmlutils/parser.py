@@ -57,7 +57,6 @@ import logging
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -108,12 +107,14 @@ from sbmlutils.factory import (
     UserDefinedConstraint,
     UserDefinedConstraintComponent,
 )
-from sbmlutils.factory._core import _ParsedFormula
+from sbmlutils.factory._core import _ParsedAnnotations, _ParsedFormula
+from sbmlutils.factory._lists import LIST_OWNERS, OWNER_LISTS
 from sbmlutils.io import antimony_to_sbml as antimony_to_sbml
 from sbmlutils.io.sbml import read_sbml
 from sbmlutils.metadata import BQB, BQM
 from sbmlutils.metadata.miriam import BiologicalQualifierType, ModelQualifierType
-from sbmlutils.reaction_equation import EquationPart
+from sbmlutils.native import DocumentSource, _split_source
+from sbmlutils.reaction_equation import SpeciesReference
 from sbmlutils.utils import all_elements
 from sbmlutils.validation import (
     PreservationError,
@@ -244,14 +245,42 @@ def _parse_sbase_kwargs(sbase: libsbml.SBase) -> dict[str, Any]:
     if sbase.isSetNotes():
         kwargs["notes"] = sbase.getNotesString()
 
-    # distrib uncertainties, which every element can carry
-    kwargs["uncertainties"] = (
-        _parse_uncertainties(sbase) if "distrib" in packages else []
-    )
-
-    # the comp replacedBy of the element, which comp puts on the element it
-    # replaces and `Sbase.replacedBy` holds there as well
-    kwargs["replacedBy"] = _parse_replaced_by(sbase) if "comp" in packages else None
+    # These groups can belong to unnamed elements, even to another list.
+    # Read them on the owner instead of resolving them by SId later.
+    kwargs["uncertainties"] = []
+    kwargs["replacedBy"] = None
+    if "distrib" in packages or "comp" in packages:
+        groups: list[libsbml.ListOf] = []
+        if "distrib" in packages:
+            distrib = sbase.getPlugin("distrib")
+            if (
+                isinstance(distrib, libsbml.DistribSBasePlugin)
+                and distrib.getNumUncertainties()
+            ):
+                groups.append(distrib.getListOfUncertainties())
+                kwargs["uncertainties"] = _parse_uncertainties(distrib)
+            if (
+                isinstance(sbase, libsbml.UncertParameter)
+                and sbase.getNumUncertParameters()
+            ):
+                groups.append(sbase.getListOfUncertParameters())
+        if "comp" in packages:
+            comp = sbase.getPlugin("comp")
+            if isinstance(comp, libsbml.CompSBasePlugin):
+                if comp.getNumReplacedElements():
+                    groups.append(comp.getListOfReplacedElements())
+                if comp.isSetReplacedBy():
+                    kwargs["replacedBy"] = _parse_replaced_by(
+                        sbase, comp.getReplacedBy()
+                    )
+        if fields := {
+            f"{group.getPackageName()}:{group.getElementName()}": _list_sbase(group)
+            for group in groups
+            if _has_list_fields(group)
+        }:
+            carried = _ParsedAnnotations(lists=fields)
+            carried.extend(annotations)
+            kwargs["annotations"] = carried
 
     return kwargs
 
@@ -261,7 +290,7 @@ def _drop_uncertainties(kwargs: dict[str, Any], sbase: libsbml.SBase) -> dict[st
 
     Every SBML element can carry uncertainties and libsbml reads them from
     every element, but not every element of `sbmlutils.factory` can write them
-    back: a `Model`, a `UnitDefinition`, a species reference (`EquationPart`),
+    back: a `Model`, a `UnitDefinition`, a species reference (`SpeciesReference`),
     a `KeyValuePair`, an `Uncertainty` and the children of one have no
     `uncertainties` field at all. Passing them on would lose them silently in
     the writer, so they are dropped here, where the element is known and the
@@ -277,6 +306,9 @@ def _drop_uncertainties(kwargs: dict[str, Any], sbase: libsbml.SBase) -> dict[st
     """
     uncertainties: list[Uncertainty] = kwargs.pop("uncertainties", [])
     if uncertainties:
+        annotations = kwargs.get("annotations")
+        if isinstance(annotations, _ParsedAnnotations) and annotations.lists:
+            annotations.lists.pop("distrib:listOfUncertainties", None)
         _record_preservation_loss(
             "unsupported_uncertainties",
             "The factory cannot carry uncertainties on this element.",
@@ -301,7 +333,7 @@ def _drop_replaced_by(kwargs: dict[str, Any], sbase: libsbml.SBase) -> dict[str,
     every element of `sbmlutils.factory` can write one back. Three groups
     do not offer the field:
 
-    - a `Model`, a species reference (`EquationPart`), an `UncertParameter`,
+    - a `Model`, a species reference (`SpeciesReference`), an `UncertParameter`,
       an `UncertSpan` and the comp references themselves (`Port`,
       `ReplacedElement`, `ReplacedBy`, `Deletion`, `SbaseRef`, `Submodel`,
       `ExternalModelDefinition`) have no `replacedBy` field at all,
@@ -393,7 +425,9 @@ def _element_ref(sbase: libsbml.SBase) -> str:
     return ""
 
 
-def _parse_replaced_by(sbase: libsbml.SBase) -> ReplacedBy | None:
+def _parse_replaced_by(
+    sbase: libsbml.SBase, replaced_by: libsbml.ReplacedBy
+) -> ReplacedBy:
     """Parse the `<comp:replacedBy>` of an element.
 
     comp puts the replacement of an element on the element itself, which is
@@ -402,15 +436,11 @@ def _parse_replaced_by(sbase: libsbml.SBase) -> ReplacedBy | None:
 
     Args:
         sbase: the libsbml element, whose document is held by the caller
+        replaced_by: the replacement attached to this element
 
     Returns:
-        the `ReplacedBy` of the element, `None` for an element without one and
-        for a document without comp
+        the `ReplacedBy` of the element
     """
-    comp: libsbml.SBasePlugin | None = sbase.getPlugin("comp")
-    if not isinstance(comp, libsbml.CompSBasePlugin) or not comp.isSetReplacedBy():
-        return None
-    replaced_by: libsbml.ReplacedBy = comp.getReplacedBy()
     return ReplacedBy(
         # the element the replacement sits on. `ReplacedBy.create_sbml` is
         # handed that element rather than resolving this, so an element which
@@ -543,6 +573,7 @@ def _parse_replaced_elements(model: libsbml.Model, m: Model) -> None:
             m.replaced_elements.append(
                 ReplacedElement(
                     elementRef=element_ref,
+                    unit_owner=isinstance(element, libsbml.UnitDefinition),
                     # required, see `_parse_replaced_by` on the empty string
                     submodelRef=replaced.getSubmodelRef(),
                     deletion=(
@@ -608,20 +639,15 @@ def _parse_nested_sbase_ref(ref: libsbml.SBaseRef) -> SbaseRef | None:
     return SbaseRef(**_parse_sbase_ref_kwargs(nested))
 
 
-def _parse_uncertainties(sbase: libsbml.SBase) -> list[Uncertainty]:
+def _parse_uncertainties(distrib: libsbml.DistribSBasePlugin) -> list[Uncertainty]:
     """Parse the distrib uncertainties of an element.
 
     Args:
-        sbase: the libsbml element, whose document is held by the caller
+        distrib: the distrib plugin on the element
 
     Returns:
-        the uncertainties of the element, in document order; an empty list for
-        an element without any and for a document without distrib
+        the uncertainties of the element, in document order
     """
-    distrib: libsbml.SBasePlugin | None = sbase.getPlugin("distrib")
-    if distrib is None or not isinstance(distrib, libsbml.DistribSBasePlugin):
-        return []
-
     uncertainties: list[Uncertainty] = [
         Uncertainty(
             uncertParameters=[
@@ -684,6 +710,18 @@ def _parse_uncert_child(
         value=child.getValue() if child.isSetValue() else None,
         var=child.getVar() if child.isSetVar() else None,
         **kwargs,
+    )
+
+
+def _parse_factor(unit: libsbml.Unit) -> Unit:
+    """Read the real exponent and retain any fields attached to this factor."""
+    fields = _parse_sbase_kwargs(unit)
+    return Unit(
+        kind=libsbml.UnitKind_toString(unit.getKind()),
+        exponent=unit.getExponentAsDouble() if unit.isSetExponent() else 1.0,
+        scale=unit.getScale() if unit.isSetScale() else 0,
+        multiplier=unit.getMultiplier() if unit.isSetMultiplier() else 1.0,
+        metadata=Sbase(**fields) if any(fields.values()) else None,
     )
 
 
@@ -1086,15 +1124,7 @@ def _parse_model_body(model: libsbml.Model, m: Model) -> None:
     # unit definitions
     udef: libsbml.UnitDefinition
     for udef in model.getListOfUnitDefinitions():
-        units: list[Unit] = [
-            Unit(
-                kind=libsbml.UnitKind_toString(u.getKind()),
-                exponent=u.getExponent() if u.isSetExponent() else 1.0,
-                scale=u.getScale() if u.isSetScale() else 0,
-                multiplier=u.getMultiplier() if u.isSetMultiplier() else 1.0,
-            )
-            for u in udef.getListOfUnits()
-        ]
+        units = [_parse_factor(u) for u in udef.getListOfUnits()]
         m.units.append(UnitDefinition(units=units, **_parse_udef_kwargs(udef)))
 
     # model units
@@ -1197,7 +1227,7 @@ def _parse_model_body(model: libsbml.Model, m: Model) -> None:
         reactant: libsbml.SpeciesReference
         for reactant in r.getListOfReactants():
             equation.reactants.append(
-                EquationPart(
+                SpeciesReference(
                     species=reactant.getSpecies(),
                     stoichiometry=(
                         reactant.getStoichiometry()
@@ -1213,7 +1243,7 @@ def _parse_model_body(model: libsbml.Model, m: Model) -> None:
             product: libsbml.SpeciesReference
         for product in r.getListOfProducts():
             equation.products.append(
-                EquationPart(
+                SpeciesReference(
                     species=product.getSpecies(),
                     stoichiometry=(
                         product.getStoichiometry()
@@ -1228,7 +1258,7 @@ def _parse_model_body(model: libsbml.Model, m: Model) -> None:
         for modifier in r.getListOfModifiers():
             if modifier.isSetSpecies():
                 equation.modifiers.append(
-                    EquationPart(
+                    SpeciesReference(
                         species=modifier.getSpecies(),
                         **_drop_unwritable(_parse_sbase_kwargs(modifier), modifier),
                     )
@@ -1440,6 +1470,72 @@ def _parse_comp_document(doc_comp: libsbml.CompSBMLDocumentPlugin, m: Model) -> 
         m.model_definitions.append(model_definition)
 
 
+def _convert_level2(doc: libsbml.SBMLDocument) -> None:
+    """Upgrade local parameters, model defaults and stoichiometry math together.
+
+    libSBML assigns generatedId_0, generatedId_1, ... to anonymous references
+    with stoichiometry math without reserving IDs already used by the model.
+    Give those references unique IDs before the converter generates their
+    assignment rules. Level 2 Version 1 must first gain support for these IDs.
+    """
+    if doc.getLevel() != 2 or not doc.isSetModel():
+        return
+    if doc.getVersion() == 1 and not doc.setLevelAndVersion(2, 4, False):
+        raise ValueError("libSBML could not upgrade the Level 2 Version 1 model.")
+    used = {doc.getModel().getId()}
+    references: list[libsbml.SpeciesReference] = []
+    for element in all_elements(doc):
+        if element.isSetIdAttribute():
+            used.add(element.getIdAttribute())
+        if (
+            isinstance(element, libsbml.SpeciesReference)
+            and element.isSetStoichiometryMath()
+        ):
+            references.append(element)
+    index = 0
+    metadata: dict[str, libsbml.StoichiometryMath] = {}
+    for reference in references:
+        if not reference.isSetId():
+            while f"stoichiometry_{index}" in used:
+                index += 1
+            if (
+                reference.setId(f"stoichiometry_{index}")
+                != libsbml.LIBSBML_OPERATION_SUCCESS
+            ):
+                raise ValueError(
+                    "Could not name the Level 2 stoichiometry rule target."
+                )
+            index += 1
+        # The converter transfers the formula but drops the owner's metadata.
+        math = reference.getStoichiometryMath()
+        if (
+            math.isSetMetaId()
+            or math.isSetNotes()
+            or math.isSetAnnotation()
+            or math.isSetSBOTerm()
+        ):
+            metadata[reference.getId()] = math.clone()
+
+    # The caller controls validation separately from conversion.
+    if not doc.setLevelAndVersion(3, 1, False):
+        raise ValueError("libSBML could not convert the Level 2 model to Level 3.")
+    if metadata:
+        for rule in doc.getModel().getListOfRules():
+            if rule.isAssignment() and (math := metadata.pop(rule.getVariable(), None)):
+                for field in ("MetaId", "SBOTerm", "Notes", "Annotation"):
+                    if getattr(math, f"isSet{field}")():
+                        value = getattr(math, f"get{field}")()
+                        if (
+                            getattr(rule, f"set{field}")(value)
+                            != libsbml.LIBSBML_OPERATION_SUCCESS
+                        ):
+                            raise ValueError(
+                                f"Could not transfer {field} to the stoichiometry rule."
+                            )
+        if metadata:
+            raise ValueError("Could not locate converted stoichiometry rules.")
+
+
 def _convert_fbc_v1(doc: libsbml.SBMLDocument) -> None:
     """Convert a document which declares fbc version 1 to fbc version 2, in place.
 
@@ -1514,9 +1610,133 @@ def _record_document_metadata(identifier: str = "") -> None:
     )
 
 
-def _scan_preservation_losses(doc: libsbml.SBMLDocument) -> None:
+def _has_list_fields(element: libsbml.ListOf) -> bool:
+    """Detect metadata on the container separately from its members."""
+    if (
+        element.isSetIdAttribute()
+        or element.isSetName()
+        or element.isSetMetaId()
+        or element.isSetNotes()
+        or element.isSetAnnotation()
+        or element.isSetSBOTerm()
+    ):
+        return True
+    for i in range(element.getNumPlugins()):
+        plugin = element.getPlugin(i)
+        if (
+            isinstance(plugin, libsbml.DistribSBasePlugin)
+            and plugin.getNumUncertainties()
+        ):
+            return True
+        if isinstance(plugin, libsbml.FbcSBasePlugin) and plugin.getNumKeyValuePairs():
+            return True
+        if isinstance(plugin, libsbml.CompSBasePlugin) and (
+            plugin.isSetReplacedBy() or plugin.getNumReplacedElements()
+        ):
+            return True
+    return False
+
+
+def _source_elements(doc: libsbml.SBMLDocument) -> Generator[libsbml.SBase]:
+    """Include nested Level 2 math owners omitted by libSBML's element list."""
+    yield doc
+    level2 = doc.getLevel() == 2
+    for element in all_elements(doc):
+        yield element
+        if (
+            level2
+            and isinstance(element, libsbml.SpeciesReference)
+            and element.isSetStoichiometryMath()
+        ):
+            yield element.getStoichiometryMath()
+
+
+# Only populated for containers with fields. Keep factory objects here because
+# Level 2 conversion can replace the source list or its entire parent.
+type _ListFields = dict[tuple[str, str, str | int, str], Sbase]
+
+
+def _read_list_fields(
+    element: libsbml.ListOf, lists: _ListFields, event_index: int
+) -> None:
+    """Remember this list's owner within its own model definition."""
+    owner = element.getParentSBMLObject()
+    tag = element.getElementName()
+    package = element.getPackageName()
+    if package != "core":
+        tag = f"{package}:{tag}"
+    if isinstance(owner, libsbml.KineticLaw) and tag in {
+        "listOfParameters",
+        "listOfLocalParameters",
+    }:
+        owner = owner.getParentSBMLObject()
+        tag = "listOfLocalParameters"
+    if tag in OWNER_LISTS and element.size():
+        return  # parsed directly on the owner in _parse_sbase_kwargs
+    if tag not in LIST_OWNERS or (package != "core" and not element.size()):
+        _record_preservation_loss(
+            "list_metadata",
+            "The factory cannot write fields on this list.",
+            element,
+        )
+        return
+    collection = LIST_OWNERS[tag]
+    key: str | int = ""
+    if collection == "events":
+        # Events need no ID. They retain source order within a model.
+        key = event_index
+    elif collection:
+        key = owner.getIdAttribute()
+    while owner is not None and not isinstance(owner, libsbml.Model):
+        owner = owner.getParentSBMLObject()
+    scope = owner.getId() if isinstance(owner, libsbml.ModelDefinition) else ""
+    lists[scope, collection, key, tag] = _list_sbase(element)
+
+
+def _list_sbase(element: libsbml.ListOf) -> Sbase:
+    """Keep package metadata and unmanaged XML on the container."""
+    fields = _parse_sbase_kwargs(element)
+    fields["sid"] = element.getIdAttribute() or None
+    metadata = Sbase(**fields)
+    if element.isSetAnnotation():
+        # Keep application-specific children separately from the editable CVTerms.
+        annotation = libsbml.RDFAnnotationParser.deleteRDFCVTermAnnotation(
+            element.getAnnotation()
+        )
+        if annotation is not None and annotation.getNumChildren():
+            metadata._annotation_extra = annotation.toXMLString()
+    return metadata
+
+
+def _attach_list_fields(model: Model, lists: _ListFields) -> None:
+    """Attach the fields to mutable owners so that reordering keeps them together."""
+    if not lists:
+        return
+    scopes = {child.sid: child for child in model.model_definitions}
+    indices: dict[tuple[str, str], dict[str, Sbase]] = {}
+    for (scope, collection, key, tag), fields in lists.items():
+        parent = scopes[scope] if scope else model
+        owner: Any = parent
+        if collection:
+            items = getattr(parent, collection)
+            if isinstance(key, int):
+                owner = items[key]
+            else:
+                if (scope, collection) not in indices:
+                    indices[scope, collection] = {obj.sid: obj for obj in items}
+                owner = indices[scope, collection][key]
+            if tag == "listOfLocalParameters":
+                if not isinstance(owner, Reaction) or owner.formula is None:
+                    raise ValueError("Missing owner of local parameter list")
+                owner = owner.formula
+        owner.list_metadata[tag] = fields
+
+
+def _scan_preservation_losses(doc: libsbml.SBMLDocument) -> _ListFields:
     """Inspect known unsupported constructs in one linear native traversal."""
-    for native_element in chain((doc,), all_elements(doc)):
+    lists: _ListFields = {}
+    event_index = -1
+    for native_element in _source_elements(doc):
         element: Any = native_element
         package = element.getPackageName()
         if package not in {"core", "comp", "fbc", "distrib"}:
@@ -1527,6 +1747,12 @@ def _scan_preservation_losses(doc: libsbml.SBMLDocument) -> None:
                     element,
                 )
             continue
+        if isinstance(element, libsbml.ListOfEvents):
+            event_index = -1
+        elif isinstance(element, libsbml.Event):
+            event_index += 1
+        if isinstance(element, libsbml.ListOf) and _has_list_fields(element):
+            _read_list_fields(element, lists, event_index)
         if element.isSetModelHistory() and not isinstance(element, libsbml.Model):
             _record_preservation_loss(
                 "model_history",
@@ -1541,7 +1767,7 @@ def _scan_preservation_losses(doc: libsbml.SBMLDocument) -> None:
         ):
             _record_document_metadata(element.getIdAttribute() or element.getMetaId())
         annotation = element.getAnnotation()
-        if annotation is not None:
+        if annotation is not None and not isinstance(element, libsbml.ListOf):
             for index in range(annotation.getNumChildren()):
                 child = annotation.getChild(index)
                 if (
@@ -1579,10 +1805,11 @@ def _scan_preservation_losses(doc: libsbml.SBMLDocument) -> None:
                     f"Attribute {attribute[0].lower() + attribute[1:]!r} is not parsed.",
                     element,
                 )
+    return lists
 
 
 def sbml_to_model(
-    source: Path | str,
+    source: DocumentSource,
     validate: bool = False,
     promote: bool = False,
     validation_options: ValidationOptions | None = None,
@@ -1592,8 +1819,8 @@ def sbml_to_model(
     """Parse an SBML document into the `Model` of `sbmlutils.factory`, see the module docstring.
 
     Args:
-        source: an SBML file path or an SBML string, passed through to
-            `sbmlutils.io.sbml.read_sbml`
+        source: an SBML file path, XML string or immutable Rust document.
+            Snapshots have no implicit base directory for external files.
         validate: whether to validate the document while reading it
         promote: whether to promote local parameters to global parameters
         strict_preservation: reject reported source content losses
@@ -1608,15 +1835,18 @@ def sbml_to_model(
         PreservationError: if strict preservation rejects reported content losses
         ValueError: if `source` cannot be read, see
             `sbmlutils.io.sbml.read_sbml`, or holds no model
-        ValueError: if the document declares fbc version 1 and libsbml cannot
-            convert it to fbc version 2
+        ValueError: if libSBML cannot convert a Level 2 document to Level 3
+            or upgrade fbc version 1 to version 2
     """
+    source, prepared = _split_source(source)
     if session := current_session():
         from sbmlutils._native.reader import try_read
 
+        start = len(session.fallbacks)
         parsed = try_read(
             session,
             source,
+            prepared=prepared,
             promote=promote,
             strict_preservation=strict_preservation,
             validation_options=(validation_options or ValidationOptions())
@@ -1624,6 +1854,8 @@ def sbml_to_model(
             else None,
         )
         if parsed is not None:
+            parsed._reader_backend = "rust"
+            parsed._reader_fallbacks = tuple(session.fallbacks[start:])
             return parsed
 
     doc: libsbml.SBMLDocument = read_sbml(
@@ -1632,11 +1864,9 @@ def sbml_to_model(
         validate=validate,
         validation_options=validation_options,
     )
-    # validation above reports on the document as it was given; the conversion
-    # of fbc version 1 changes the document, so it comes after it
+    # Validate the original input before changing its level or packages.
     _convert_fbc_v1(doc)
-    model: libsbml.Model | None = doc.getModel()
-    if model is None:
+    if not doc.isSetModel():
         raise ValueError(
             f"The SBML has no model, there is nothing to parse into a 'Model': "
             f"'{source if isinstance(source, Path) else 'SBML string'}'"
@@ -1654,7 +1884,10 @@ def sbml_to_model(
         Sbase.no_authoring_hints(),
         _document_packages(doc) as packages,
     ):
-        _scan_preservation_losses(doc)
+        # Check list metadata before libSBML replaces Level 2 kinetic-law lists.
+        lists = _scan_preservation_losses(doc)
+        _convert_level2(doc)
+        model: libsbml.Model = doc.getModel()
         m = Model(**_drop_unwritable(_parse_sbase_kwargs(model), model))
         # the packages are declared on the `<sbml>` element, so they belong to
         # the document rather than to one of its models; everything which is
@@ -1671,7 +1904,11 @@ def sbml_to_model(
         )
         if doc_comp is not None:
             _parse_comp_document(doc_comp, m)
+        _attach_list_fields(m, lists)
 
+    m._reader_backend = "libsbml"
+    if session is not None:
+        m._reader_fallbacks = tuple(session.fallbacks[start:])
     m._preservation_diagnostics = preservation.diagnostics
     if strict_preservation and m.preservation_diagnostics:
         raise PreservationError(m.preservation_diagnostics)

@@ -88,26 +88,6 @@ def download_biomodel_omex(biomodel_id: str, omex_path: Path) -> Path:
     return omex_path
 
 
-def _contained_path(output_dir: Path, location: str) -> Path:
-    """Resolve the location of a manifest entry below the output directory.
-
-    The location comes from the manifest of a downloaded archive and is not
-    trusted: an absolute location or one which climbs out with `..` must not
-    make the download write outside of the output directory.
-
-    Args:
-        output_dir: directory the file has to stay in
-        location: location of the entry in the archive, e.g. `./model.xml`
-
-    Returns:
-        The path of the file in the output directory.
-
-    Raises:
-        ValueError: if the location leaves the output directory
-    """
-    return contained_path(output_dir, location)
-
-
 def download_biomodel_sbml(
     biomodel_id: str, output_dir: Path, output_format: str = "sbml"
 ) -> list[str]:
@@ -160,10 +140,10 @@ def download_biomodel_sbml(
                 )
             )
 
-        elif output_format == "sbml":
+        else:
             for sbml_entry in sbml_entries:
                 entry_path = omex.get_path(sbml_entry.location)
-                sbml_path = _contained_path(Path(output_dir), sbml_entry.location)
+                sbml_path = contained_path(output_dir, sbml_entry.location)
                 sbml_path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src=entry_path, dst=sbml_path)
                 console.print(
@@ -171,7 +151,5 @@ def download_biomodel_sbml(
                         ("SBML", "bold"), " written to ", path_text(sbml_path)
                     )
                 )
-        else:
-            raise ValueError(f"Unsupported format: '{output_format}'.")
 
         return [e.location for e in sbml_entries]

@@ -95,9 +95,17 @@ def test_biomodel_merge(tmp_path: Path) -> None:
     doc = merge_sbml_files(model_paths, output_dir=out_dir)
     assert doc is not None
 
+    # The additional specification checks flag the local parameters with
+    # missing units and report the change of locations after flattening.
+    result = validation.validate_doc(doc, options=ValidationOptions.fast())
+    assert result.backend == "rust"
+    assert result.error_count == 0
+    assert sorted(e.error_id for e in result.warnings) == [80701] * 20 + [1090106]
+
+    # The checks shared with libSBML should still produce no findings.
     vresults = validation.validate_doc(
         doc,
-        options=ValidationOptions(units_consistency=False),
+        options=ValidationOptions(units_consistency=False, specification_checks=False),
     )
     assert vresults.error_count == 0
     assert vresults.warning_count == 0
@@ -109,7 +117,7 @@ def test_biomodel_merge(tmp_path: Path) -> None:
 
     vresults = validation.validate_doc(
         doc_flat,
-        options=ValidationOptions(units_consistency=False),
+        options=ValidationOptions(units_consistency=False, specification_checks=False),
     )
     assert vresults.error_count == 0
     assert vresults.warning_count in [0, 74]
@@ -287,3 +295,44 @@ def test_merge_models_raises_for_a_file_without_a_model(tmp_path: Path) -> None:
     write_sbml(libsbml.SBMLDocument(3, 2), filepath=sbml_path)
     with pytest.raises(ValueError, match="has no model to merge"):
         merge_sbml_files({"empty": sbml_path}, output_dir=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "collision", ["later_input", "hardlink", "merged", "flat", "self"]
+)
+def test_merge_protects_inputs_and_output_paths(tmp_path: Path, collision: str) -> None:
+    """A converted model must never overwrite a source or the merged document."""
+    src = MERGE_DIR / "BIOMD0000000001.xml"
+    first = tmp_path / "source.xml"
+    shutil.copy(src, first)
+    paths = {"a": first}
+    if collision == "later_input":
+        paths["b"] = tmp_path / "a_L3.xml"
+        shutil.copy(MERGE_DIR / "BIOMD0000000002.xml", paths["b"])
+    elif collision == "hardlink":
+        (tmp_path / "a_L3.xml").hardlink_to(first)
+    elif collision in {"merged", "flat"}:
+        paths["b"] = tmp_path / (
+            "merged.xml" if collision == "merged" else "merged_flat.xml"
+        )
+        shutil.copy(src, paths["b"])
+    before = {p: p.read_bytes() for p in tmp_path.iterdir()}
+    with pytest.raises(ValueError, match="Merge path collision"):
+        merge_sbml_files(
+            paths, tmp_path, merged_id="a_L3" if collision == "self" else "merged"
+        )
+    assert before == {p: p.read_bytes() for p in tmp_path.iterdir()}
+
+
+def test_merge_failed_conversion_preserves_outputs(tmp_path: Path) -> None:
+    """Conversion failures leave previously generated files alone."""
+    original = tmp_path / "a_L3.xml"
+    original.write_bytes(b"keep")
+    broken = tmp_path / "bad.xml"
+    broken.write_bytes(b"<broken")
+    with pytest.raises(ValueError, match="could not be read"):
+        merge_sbml_files(
+            {"a": MERGE_DIR / "BIOMD0000000001.xml", "b": broken}, tmp_path
+        )
+    assert original.read_bytes() == b"keep"
+    assert set(tmp_path.iterdir()) == {original, broken}

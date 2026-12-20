@@ -719,19 +719,6 @@ _m.parameters = [
         Calculated based on other tissue blood flow and flow conservation laws.
         """,
     ),
-    # FIXME: we want to sample hepatic blood flow/bodyweight Qhbw
-    # Qh = CO * FQh * f_bloodflow
-    # Qhbw = Qh/BW = CO * FQh * f_bloodflow/BW
-    # f_bloodflow = Qhbw*BW/CO/FQh
-    # Qh = QC*FQh*f_bloodflow
-    # QC = CO/1000 ml_per_l * 60 s_per_min' # 'l_per_min'
-    # CO = BW*COBW*f_cardiac_output'  # 'ml_per_s'
-    # =>
-    # Qh = BW*COBW*f_cardiac_output * 60/1000 * FQh * f_bloodflow
-    # Qhbw = COBW*f_cardiac_output * 60/1000 * FQh * f_bloodflow
-    # => f_bloodflow = Qhbw/(COBW*f_cardiac_output * 60/1000 * FQh)
-    # => f_bloodflow = Qhbw/(COBW * 60/1000 * FQh); with COBW = 50/60 [ml_per_s_kg];
-    #     FQh = 0.255 [-];
     # --- changes for cirrhotic liver ---
     Parameter(
         "f_cirrhosis",
@@ -765,8 +752,9 @@ _m.parameters = [
         sboTerm=SBO.QUANTITATIVE_SYSTEMS_DESCRIPTION_PARAMETER,
     ),
     # --- changes for blood flow experiments ---
-    # f_bloodflow must not be >4.651, otherwise Qh > Qlu + Qre resulting in negative
-    # flux values
+    # To sample Qhbw = Qh/BW in L/(min kg), set f_bloodflow to
+    # Qhbw * BW / (QC * FQh * f_exercise) for a positive denominator.
+    # Check Qpo <= Qh <= Qlu to keep Qha and Qre nonnegative.
     Parameter(
         "f_bloodflow",
         1,
@@ -1107,24 +1095,25 @@ for sid, sdict in SUBSTANCES_BODY.items():
 
 _m.rules.extend(
     [
-        # FIXME: divide by zero in model equation at time zero
-        #  (handled by very small concentration offset)
-        # FIXME: many issues with numerical tolerances
         AssignmentRule(
             "ER_icg",
-            "(Car_icg + 1E-7 mM -(Chv_icg+1E-7mM))/(Car_icg + 1E-7 mM)",
+            "piecewise((Car_icg - Chv_icg)/Car_icg, Car_icg > 0 mM, 0 dimensionless)",
             U.dimensionless,
             name="extraction ratio ICG",
+            notes="""
+            Zero denotes an undefined ratio for nonpositive arterial concentration.
+            Check solver tolerances before interpreting ratios near zero concentration.
+            """,
         ),
-        # Clearance calculated during steady state in continous infusion
-        # Ri_icg [mg/min] / Cve_icg / Mr_icg [mmole/l]  -> [(g*l)/(min*mole)]  [ml/min]
-        # FIXME: divide by zero
         AssignmentRule(
             "CLinfusion_icg",
-            "Ri_icg/Mr_icg/(Cve_icg + 1E-12 mM)",
+            "piecewise(Ri_icg/Mr_icg/Cve_icg, Cve_icg > 0 mM, 0 l_per_min)",
             U.l_per_min,
-            # f'Ri_icg/Mr_icg/Cve_icg', U.litre_per_min,
             name="infusion clearance (steady state)",
+            notes="""
+            Interpret only at steady state during continuous infusion.
+            Zero denotes undefined clearance for nonpositive venous concentration.
+            """,
         ),
     ]
 )

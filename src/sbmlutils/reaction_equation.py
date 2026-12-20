@@ -1,45 +1,24 @@
-"""Module for parsing reaction equation strings.
+"""In `2 A + B -> C [E]`, two units of A and one of B form C. E is a modifier.
 
-Various string formats are allowed which are subsequently brought into
-an internal standard format.
+Use `+` between species, `=>` or `->` for an irreversible reaction, and
+`<=>` or `<->` for a reversible one. Put modifiers in brackets at the end.
+Leave one side empty for a source or sink reaction.
 
-Equations are of the form
-    '1.0 S1 + 2 S2 => 2.0 P1 + 2 P2 [M1, M2]'
+```python
+from sbmlutils import factory as f
 
-The equation consists of
-- substrates concatenated via '+' on the left side
-  (with optional stoichiometric coefficients, which may be written in
-  scientific notation like '1e-3')
-- separation characters separating the left and right equation sides:
-  '<=>' or '<->' for reversible reactions,
-  '=>' or '->' for irreversible reactions (irreversible reactions
-  are written from left to right)
-- products concatenated via '+' on the right side
-  (with optional stoichiometric coefficients)
-- optional list of modifiers within brackets [] separated by ',' at the
-  end of the equation
+eq = f.ReactionEquation.from_str(
+    "2 A + B -> C [E]"
+)
+assert eq.reactants[0].stoichiometry == 2
+assert eq.modifiers[0].species == "E"
+print(eq.to_string(modifiers=True))
+# 2.0 A + B => C [E]
+```
 
-Examples of valid equations are:
-    '1.0 S1 + 2 S2 => 2.0 P1 + 2 P2 [M1, M2]',
-    'c__gal1p => c__gal + c__phos',
-    'e__h2oM <-> c__h2oM',
-    '3 atp + 2.0 phos + ki <-> 16.98 tet',
-    'c__gal1p => c__gal + c__phos [c__udp, c__utp]',
-    'A_ext => A []',
-    '=> cit',
-    'acoa =>',
-
-In addition, variable stoichiometries can be used, by providing sids as stoichiometries.
-Examples of valid equations with variable stoichiometries are:
-    'fS1 S1 + 2 S2 => 2.0 P1 + 2 P2 [M1, M2]',
-    'f1 c__gal1p => f1 c__gal + f1 c__phos',
-    'f1 * e__h2oM <-> f1 * c__h2oM',
-    '3 atp + 2.0 phos + ki <-> stet tet',
-    'f * c__gal1p => f * c__gal + f * c__phos [c__udp, c__utp]',
-    'A_ext => f * A []',
-    '=> f * cit',
-    'f * acoa =>',
-
+A missing coefficient means one. Numbers can use scientific notation
+(`1e-3 A`). To let a rule change a coefficient, give the species reference
+an identifier, as in `nu * A => B`, then target `nu` in the rule.
 """
 
 from __future__ import annotations
@@ -58,22 +37,16 @@ from sbmlutils.console import console
 
 
 @dataclass
-class EquationPart:
-    """EquationPart.
+class SpeciesReference:
+    """One occurrence of a species as a reactant, product or modifier.
 
-    # FIXME: this must be a SpeciesReference, but circular imports!
+    `species` identifies the species in the model. The optional `sid` identifies
+    this particular reference, so a rule can change its stoichiometry without
+    changing the species itself.
 
-    An equation consists of parts which define species with their respective
-    stoichiometries. The stoichiometries could be constant or vary over time.
-
-    The sid may be target of an InitialAssignment, EventAssignment or Rule.
-
-    Two main cases exists:
-    1. `stoichiometry=float, constant=True`
-      The EquationPart has a constant stoichiometry and does not change in the
-      simulation. It could be set via an InitialAssignment if an sid is provided.
-    2. `stoichiometry=None, constant=False, sid=str`
-
+    Use `SpeciesReference("A", 2.0)` for a fixed coefficient or
+    `SpeciesReference("A", sid="nu", constant=False)` for a variable one.
+    Modifiers carry metadata, but SBML gives them no stoichiometry.
     """
 
     species: str
@@ -91,6 +64,10 @@ class EquationPart:
     def _annotation_extra(self) -> str | None:
         """Pass opaque XML through the species-reference adapter."""
         return getattr(self.annotations, "extra", None)
+
+
+# Keep old imports, type checks and pickled equations working.
+EquationPart = SpeciesReference
 
 
 REVERSIBILITY_PATTERN: Final = r"<[-=]>"
@@ -114,22 +91,23 @@ class ReactionEquation:
 
     def __init__(
         self,
-        reactants: list[EquationPart] | None = None,
-        products: list[EquationPart] | None = None,
-        modifiers: list[EquationPart | str] | None = None,
+        reactants: list[SpeciesReference] | None = None,
+        products: list[SpeciesReference] | None = None,
+        modifiers: list[SpeciesReference | str] | None = None,
         reversible: bool = True,
     ):
-        """Initialize equation.
+        """Build an equation from species references.
 
-        A modifier may be given as a bare species id, which is the documented
-        string syntax, or as a full `EquationPart` carrying its own SBase
-        fields. Both are stored as `EquationPart`.
+        For modifiers you can also pass species IDs, such as `["E"]`.
+        Pass a `SpeciesReference` when you need to attach notes or annotations.
         """
         self.reversible: bool = reversible
-        self.reactants: list[EquationPart] = reactants if reactants else []
-        self.products: list[EquationPart] = products if products else []
-        self.modifiers: list[EquationPart] = [
-            EquationPart(species=modifier) if isinstance(modifier, str) else modifier
+        self.reactants: list[SpeciesReference] = reactants if reactants else []
+        self.products: list[SpeciesReference] = products if products else []
+        self.modifiers: list[SpeciesReference] = [
+            SpeciesReference(species=modifier)
+            if isinstance(modifier, str)
+            else modifier
             for modifier in (modifiers if modifiers else [])
         ]
 
@@ -156,9 +134,9 @@ class ReactionEquation:
                 f"{detail} {ReactionEquation.help()}"
             ) from exc
 
-        def parts(key: str) -> list[EquationPart]:
+        def parts(key: str) -> list[SpeciesReference]:
             return [
-                EquationPart(
+                SpeciesReference(
                     species=part["species"],
                     stoichiometry=part["stoichiometry"],
                     constant=part["constant"],
@@ -175,7 +153,7 @@ class ReactionEquation:
         )
 
     @staticmethod
-    def _to_string_side(items: Iterable[EquationPart]) -> str:
+    def _to_string_side(items: Iterable[SpeciesReference]) -> str:
         tokens = []
         for item in items:
             stoichiometry = item.stoichiometry
@@ -183,13 +161,11 @@ class ReactionEquation:
             sid = item.sid
 
             if stoichiometry is None:
-                if sid is not None:
-                    tokens.append(f"{sid} * {species}")
+                tokens.append(f"{sid} * {species}" if sid else species)
+            elif abs(1.0 - stoichiometry) < 1e-10:
+                tokens.append(species)
             else:
-                if abs(1.0 - stoichiometry) < 1e-10:
-                    tokens.append(species)
-                else:
-                    tokens.append(f"{stoichiometry} {species}")
+                tokens.append(f"{stoichiometry} {species}")
 
         return " + ".join(tokens)
 
@@ -197,7 +173,7 @@ class ReactionEquation:
         return f"[{', '.join(modifier.species for modifier in self.modifiers)}]"
 
     def to_string(self, modifiers: bool = False) -> str:
-        """Get string representation of equation."""
+        """Format the equation, including the modifier list if requested."""
         left = self._to_string_side(self.reactants)
         right = self._to_string_side(self.products)
         sep = REVERSIBILITY_SEPARATOR if self.reversible else IRREVERSIBILITY_SEPARATOR
@@ -260,7 +236,7 @@ def _legacy_equation(text: str) -> ReactionEquation:
             "right side, use a single '<=>' or '=>' as separator."
         )
 
-    def side(value: str) -> list[EquationPart]:
+    def side(value: str) -> list[SpeciesReference]:
         value = value.strip()
         if not value:
             return []
@@ -286,18 +262,18 @@ def _legacy_equation(text: str) -> ReactionEquation:
                 )
             tokens = re.split(r"\s*\*\s*|\s+", item, maxsplit=1)
             if len(tokens) == 1:
-                parts.append(EquationPart(item, 1.0))
+                parts.append(SpeciesReference(item, 1.0))
                 continue
             coefficient, label = tokens
             species = " ".join(label.split())
             try:
                 number = float(coefficient)
             except ValueError:
-                parts.append(EquationPart(species, sid=coefficient, constant=False))
+                parts.append(SpeciesReference(species, sid=coefficient, constant=False))
             else:
                 if not math.isfinite(number):
                     raise invalid("Expected finite nonnegative stoichiometry.")
-                parts.append(EquationPart(species, number))
+                parts.append(SpeciesReference(species, number))
         return parts
 
     left, arrow, right = sides
@@ -311,32 +287,3 @@ def _legacy_equation(text: str) -> ReactionEquation:
         ],
         arrow.startswith("<"),
     )
-
-
-# -----------------------------------------------------------------------------
-if __name__ == "__main__":
-    examples = [
-        # constant stoichiometry
-        "1.0 S1 + 2 S2 => 2.0 P1 + 2 P2 [M1, M2]",
-        "c__gal1p => c__gal + c__phos",
-        "e__h2oM <-> c__h2oM",
-        "3 atp + 2.0 phos + ki <-> 16.98 tet",
-        "c__gal1p => c__gal + c__phos [c__udp, c__utp]",
-        "A_ext => A []",
-        "=> cit",
-        "acoa =>",
-        # variable stoichiometry
-        "fS1 S1 + 2 S2 => 2.0 P1 + 2 P2 [M1, M2]",
-        "f1 c__gal1p => f1 c__gal + f1 c__phos",
-        "f1 * e__h2oM <-> f1 * c__h2oM",
-        "3 atp + 2.0 phos + ki <-> stet tet",
-        "f * c__gal1p => f * c__gal + f * c__phos [c__udp, c__utp]",
-        "A_ext => f * A []",
-        "=> f * cit",
-        "f * acoa =>",
-    ]
-
-    for equation_str in examples:
-        console.rule(Text(equation_str), style="white")
-        eq = ReactionEquation.from_str(equation_str)
-        eq.info()

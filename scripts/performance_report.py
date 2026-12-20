@@ -22,6 +22,7 @@ CASES = (
     "import_factory",
     "import_parser",
     "parse_model",
+    "annotate_exact",
     "validate_default",
     "validate_full",
     "validate_fast",
@@ -59,12 +60,30 @@ def measure(case: str, size: int) -> dict[str, object]:
     doc = libsbml.SBMLDocument(3, 2)
     model = doc.createModel()
     model.setId("benchmark")
-    for k in range(size):
-        parameter = model.createParameter()
-        parameter.setId(f"p{k}")
-        parameter.setValue(k)
-        parameter.setConstant(True)
-        parameter.setUnits("dimensionless")
+    if case == "annotate_exact":
+        from sbmlutils.metadata.annotator import ExternalAnnotation, annotate_sbml_doc
+
+        doc.enablePackage(libsbml.FbcExtension.getXmlnsL3V1V2(), "fbc", True)
+        rows = []
+        for k in range(size):
+            model.createSpecies().setId(f"S{k}")
+            rows.append(
+                ExternalAnnotation(
+                    {
+                        "pattern": f"^S{k}$",
+                        "sbml_type": "species",
+                        "annotation_type": "charge",
+                        "resource": "-2",
+                    }
+                )
+            )
+    else:
+        for k in range(size):
+            parameter = model.createParameter()
+            parameter.setId(f"p{k}")
+            parameter.setValue(k)
+            parameter.setConstant(True)
+            parameter.setUnits("dimensionless")
 
     if case == "parse_model":
         from sbmlutils.parser import sbml_to_model
@@ -77,12 +96,14 @@ def measure(case: str, size: int) -> dict[str, object]:
         if case == "validate_fast":
             options = ValidationOptions.fast(log_errors=False)
         elif case == "validate_full":
-            options = ValidationOptions(backend="libsbml", log_errors=False)
+            options = ValidationOptions.reference(log_errors=False)
         else:
             options = ValidationOptions(log_errors=False)
         result = validate_doc(doc, options)
         if not result.is_valid():
             raise RuntimeError("The benchmark model did not validate")
+    elif case == "annotate_exact":
+        annotate_sbml_doc(doc, rows)
     elif case == "parse_model":
         parsed = sbml_to_model(xml)
         if len(parsed.parameters) != size:
@@ -95,10 +116,16 @@ def measure(case: str, size: int) -> dict[str, object]:
             libsbml.writeSBMLToFile(doc, str(path))
             create_report(path)
 
+    elapsed = time.perf_counter() - started
+    if case == "annotate_exact" and any(
+        species.getPlugin("fbc").getCharge() != -2
+        for species in model.getListOfSpecies()
+    ):
+        raise RuntimeError("The annotator missed a target")
     return {
         "case": case,
         "elements": size,
-        "seconds": time.perf_counter() - started,
+        "seconds": elapsed,
         "before_peak_memory_mib": before,
         "peak_memory_mib": peak_memory_mib(),
     }

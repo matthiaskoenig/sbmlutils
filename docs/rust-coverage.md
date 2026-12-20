@@ -1,27 +1,68 @@
 # What still needs Python
 
-The [0.3.0 release](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.3.0) extends the portable `sbmlutils/1` interface with structured model history, annotation editing and configurable validation. See [installation](performance.md#installation) for the shared bindings included with sbmlsim-core and the standalone wheel.
+The [0.4.0 release](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.4.0) adds reusable snapshots to the Python and Rust APIs alongside model history, annotation editing and configurable validation. See [installation](performance.md#installation) for the shared bindings included with sbmlsim-core and the standalone wheel.
 
-The standard sbmlutils 0.27.0 installation includes these operations through sbmlsim-core 0.98.0. See the [build instructions](performance.md#building-locally) to test a local wheel.
+The standard sbmlutils 0.28.0 installation includes these operations through sbmlsim-core 0.99.0. See the [build instructions](performance.md#building-locally) to test a local wheel.
 
 ## Choosing an API
+
+See the [native API reference](api/native.md) for accepted inputs and return types.
 
 For a browser or native application, use the same Rust engine through WebAssembly or the Rust library. For Python callers, the following operations have different preservation guarantees.
 
 | Goal | API | Behavior |
 | --- | --- | --- |
-| Display fields or counts | `native.inspect_sbml` | Returns a view of the document. Always keep the XML for subsequent edits. |
-| Change selected values or names | `native.edit_sbml` | Retains the XML outside the edited spans and checks supported Core edits with Rust by default. |
+| Display fields or counts | `native.inspect_document` | Returns a view of the document. Always keep the XML for subsequent edits. |
+| Reuse one parsed tree | [`native.open_document`](#reusing-a-parsed-document) | Use the same tree to validate, edit, decode and flatten an immutable snapshot. |
+| Change selected values or names | `native.edit_document` | Retains the XML outside the edited spans and checks supported Core edits with Rust by default. |
 | Edit definitions including packages | `native.decode_document` and `native.build_document` | Returns editable dictionaries with nested package content, metadata and MathML. The build validates by default. Unsupported structures raise errors. |
 | Work with mutable factory classes | `parser.sbml_to_model` and `factory.create_model` | Eligible Core and package models use [Rust by default](performance.md#python-api). The factory adapts comp, FBC, distrib and supported Layout objects. Strict construction uses Rust where the same diagnostics can be guaranteed. |
 | Combine plain Core definitions or XML | `native.merge_documents` | Combines definitions in order and validates the result by default. Keep `Model.merge_definitions` for mutable factory inputs. |
-| Flatten an in-memory hierarchy | `native.flatten_sbml_rust` | Resolves only supplied XML sources and removes ports. Formula and RDF rewrites can differ from libSBML. For conversion of files and mutable documents use the [comp helpers](api/factory.md). |
+| Flatten an in-memory hierarchy | `native.flatten_document` | Resolves only supplied dependencies and removes ports. Formula and RDF rewrites can differ from libSBML. For conversion of files and mutable documents use the [comp helpers](api/factory.md). |
 | Promote local parameters | `parser.sbml_to_model(source, promote=True)` | Rust rewrites kinetic laws within their reaction scope. Packages, collisions and unsupported scopes use the reference converter. |
-| Screen a model during editing | `io.validate_sbml` | Returns a partial result for supported Core inputs. With configurable wheels, `ValidationOptions.full()` also runs native checks on supported packages. Use `ValidationOptions.specification()` for additional Level 3 rules on a capable wheel. Select `backend="libsbml"` for [reference validation](validation.md). |
+| Validate a model | `io.validate_sbml` | Rust checks supported Level 3 Core and package models, including local comp dependencies. See [what Rust checks](validation.md#what-rust-checks) for the differences between the published wheel and a local build. Inspect `result.skipped_checks` for coverage limits. |
+
+## Checking which engine ran
+
+When you read a file with `sbml_to_model`, inspect `model.reader_backend` and `model.reader_fallbacks`. A new Python definition has no reader. A merge of definitions read by different engines reports `"mixed"`. The result of `create_model` records `writer_backend` and `writer_fallbacks` for that write. The validator reports its own [backend and coverage](validation.md#validating-a-file).
+
+Use `with use_rust(allow_fallback=False):` to raise `ValueError` when reading, writing or validating would require an automatic fallback. An explicit `ValidationOptions.reference()` still runs libSBML.
+
+```python
+from pathlib import Path
+
+from sbmlutils.factory import create_model
+from sbmlutils.native import use_rust
+from sbmlutils.parser import sbml_to_model
+from sbmlutils.resources import GALACTOSE_TISSUE_SBML
+
+with use_rust(allow_fallback=False):
+    model = sbml_to_model(GALACTOSE_TISSUE_SBML)
+    result = create_model(model, Path("copy.xml"), sbml_version=1)
+print(model.reader_backend, result.writer_backend)
+```
 
 ## Working without libSBML
 
-The standalone wheel exposes `sbmlutils_core` directly. The `sbmlutils.native` module also supports inspecting, decoding, merging, building, editing, flattening and screening XML without importing libSBML. Pass `validate=False` on operations that normally run high-level validation and call `native.validate_sbml_rust(xml)` for the raw Rust report. Inspect findings and truncation before accepting a document. The high-level distribution still depends on python-libsbml for factory objects, reference checks and formatted validation results.
+The standalone wheel exposes `sbmlutils_core` directly. The `sbmlutils.native` module also supports inspecting, decoding, merging, building, editing, flattening and screening XML without importing libSBML. Pass `validate=False` on operations that normally run high-level validation and call `native.validate_document(xml)` for the raw Rust report. Inspect findings and truncation before accepting a document. The high-level distribution still depends on python-libsbml for factory objects, reference checks and formatted validation results.
+
+## Reusing a parsed document
+
+If you validate several times or only need to change a few values, keep a snapshot. The standard installation includes this API. With older wheels, the existing string and file APIs still work and `open_document` raises `ImportError`.
+
+```python
+from sbmlutils.native import open_document
+from sbmlutils.parser import sbml_to_model
+
+source = open_document("network.xml")
+edited = source.edit([{"op": "set_parameter", "id": "k", "value": 2.5}])
+report = edited.validate()
+model = sbml_to_model(edited)
+```
+
+This example assumes the model has a global parameter called `k`. An edit returns a new snapshot. The source file and the original snapshot stay unchanged. Use `edited.xml` for the resulting text or `edited.decode()` for a fresh dictionary. Mutating the dictionary or the Python factory model has no effect on the snapshot.
+
+The snapshot keeps the XML and its parsed tree in memory until you release it. Validation uses the Rust specification profile by default. For external comp references, pass a mapping of relative source names to XML strings to `validate(sources=...)` or `flatten(sources=...)`. A snapshot does not retain the input directory. Use `validate_sbml(path)` for normal file resolution and the high-level validation result.
 
 ## Editing a package document
 
@@ -52,6 +93,6 @@ The portable wheel uses `decode_document` and `build` directly. Its original `de
 
 ## Reproducing the package checks
 
-With the 0.2 wheel installed, run `pytest -q -x --tb=short tests/test_native_documents.py`. The structural sweep compares libSBML's view of each source and rebuilt document as well as both portable definitions. All 157 Level 3 Version 2 package cases and 101 project fixtures passed. This checks the [package attributes covered by the structural comparison](io.md#the-packages). It does not certify complete schema support or byte-for-byte reconstruction.
+With the current wheel installed, run `pytest -q -x --tb=short tests/test_native_documents.py`. The structural sweep compares libSBML's view of each source and rebuilt document as well as both portable definitions. All 157 Level 3 Version 2 package cases and 101 project fixtures passed. This checks the [package attributes covered by the structural comparison](io.md#the-packages). It does not certify complete schema support or byte-for-byte reconstruction.
 
 With the Rust engine, `test_level_three_definitions` checks identical portable trees after decoding, rebuilding and decoding each of 3,303 Level 3 semantic documents. `test_level_three_factory_coverage` also exercises all 3,303 through the mutable factory adapters and checks for fallback. The factory can normalize the output, including FBC version conversion. The structural and simulation tests check the results independently.

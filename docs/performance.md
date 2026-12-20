@@ -12,6 +12,12 @@ python scripts/profile_validation.py --case full
 
 The native probes overlap. In particular, `populateListFormulaUnitsData` measures derived-unit work separately. Do not add its time to the consistency checks. The `without-units` probe changes coverage. Use full validation on the final serialized file, including its original location for relative comp references.
 
+## Matching annotation rows
+
+For a single target, use an anchored ID such as `^S42$`. The annotator looks it up in the index for the requested element type. A prefix such as `^S` still checks every ID. If many species need the same charge, a single broad pattern works well.
+
+Run `python scripts/performance_report.py --case annotate_exact --size 4000` to time one exact charge row per species. The script checks the assigned charges after timing. With Python 3.14.10 and libSBML 5.22.0, the median for 4,000 rows fell from 1,224 ms to 14.9 ms over three warm runs. This measures applying parsed rows to a document. Spreadsheet loading is separate.
+
 ## Python round trip
 
 The benchmark reads the bundled Galactose tissue model, sets the first parameter value to `2.0`, and calls `create_model` with Level 3 Version 1 and full validation. Each column gives medians from five fresh processes, alternating revisions on Linux x86-64 with Python 3.14.10 and libSBML 5.22.0. Both `OPENBLAS_NUM_THREADS` and `OMP_NUM_THREADS` were 1. Timings start after loading the console. Different hosts and workloads can give different results.
@@ -46,7 +52,7 @@ Compare ordered error IDs, severity, package, location and messages across build
 
 ## Using the Rust backend
 
-See [What still needs Python](rust-coverage.md) for the capabilities and limits of [sbmlutils-core 0.3.0](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.3.0).
+See [What still needs Python](rust-coverage.md) for the capabilities and limits of [sbmlutils-core 0.4.0](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.4.0).
 
 The implementation for [issue 529](https://github.com/matthiaskoenig/sbmlutils/issues/529) has three layers. The `sbmlsim-utils` crate in sbmlsim-core owns Core authoring, decoding, definition merging, document inspection, batch editing and partial validation. The sbmlutils-core workspace provides the Rust facade, Python wheel, CLI and JavaScript/WebAssembly module. The sbmlutils package keeps the mutable Python definitions, formula handling, preservation diagnostics, package support, file I/O and libSBML validation.
 
@@ -58,11 +64,11 @@ Install the high-level Python API and the Rust engine together.
 python -m pip install sbmlutils
 ```
 
-For sbmlutils 0.27.0, pip installs the authoring engine through sbmlsim-core 0.98.0 or later. Its wheels include `sbmlsim_core.sbml` on Linux, macOS and Windows. No Rust compiler or separate GitHub download is needed. To install a local checkout use `python -m pip install .`.
+For sbmlutils 0.28.0, pip installs the authoring engine through sbmlsim-core 0.99.0 or later. Its wheels include `sbmlsim_core.sbml` on Linux, macOS and Windows. No Rust compiler or separate GitHub download is needed. To install a local checkout use `python -m pip install .`.
 
 ### Building locally
 
-For development use `uv sync --locked --extra dev`. If you install a standalone sbmlutils-core 0.3.0 wheel as well, the high-level API prefers it. Use `use_python()` to exercise the Python fallback.
+For development use `uv sync --locked --extra dev`. If you install a standalone sbmlutils-core 0.4.0 wheel as well, the high-level API prefers it. Use `use_python()` to exercise the Python fallback.
 
 To build the small wheel, run the following from the sbmlutils checkout with the matching sbmlsim-core sources alongside it. The portable workspace uses the shared Rust crates from that same checkout. No solver submodules are required.
 
@@ -90,7 +96,7 @@ assert core.inspect(changed)["parameters"][0]["value"] == 3
 from pathlib import Path
 
 from sbmlutils.factory import create_model
-from sbmlutils.native import edit_sbml, inspect_sbml, use_rust
+from sbmlutils.native import edit_document, inspect_document, use_rust
 from sbmlutils.parser import sbml_to_model
 from sbmlutils.resources import GALACTOSE_TISSUE_SBML
 
@@ -102,8 +108,8 @@ with use_rust() as backend:
     )
 
 print(backend.reads, backend.writes, backend.fallbacks)
-print(inspect_sbml(GALACTOSE_TISSUE_SBML, summary=True))
-xml = edit_sbml(
+print(inspect_document(GALACTOSE_TISSUE_SBML, summary=True))
+xml = edit_document(
     GALACTOSE_TISSUE_SBML,
     [
         {"op": "set_parameter", "id": "r_h2oM", "value": 2e-10},
@@ -114,11 +120,11 @@ xml = edit_sbml(
 
 With a compatible provider, `sbml_to_model` and `create_model` use Rust by default for supported Level 3 Core models, including new definitions. The factory still provides mutable Python objects, grouped authoring hints, model unit recommendations and warnings for variables that never change. The Rust writer resolves new Level 3 formulas in model and reaction scope. Parsed formulas retain their original MathML and Rust provides the editable text. A libSBML syntax tree is constructed on demand for a compatibility write.
 
-Reaction equations and common unit expressions use Rust, with Python and Pint handling unsupported inputs. Use `with use_rust() as backend:` to require a provider and inspect per-context counts and fallback reasons. Use `with sbmlutils.native.use_python():` to disable automatic dispatch in the current context. Explicit native operations such as `edit_sbml` always require Rust.
+Reaction equations and common unit expressions use Rust, with Python and Pint handling unsupported inputs. Use `with use_rust() as backend:` to require a provider and inspect per-context counts and fallback reasons. Use `with sbmlutils.native.use_python():` to disable automatic dispatch in the current context. Explicit native operations such as `edit_document` always require Rust.
 
 The Rust engine supports editable [model history and annotations](annotations.md#editing-model-history), comp, FBC, distrib, factory-authored layouts and scoped local parameter promotion. Supported strict Core writes check construction diagnostics before opening the destination. Unsupported package geometry, complex strict construction and models requiring algebraic authoring hints use the reference path. Document-level notes still produce a preservation warning. [Validation](validation.md#rust-validation) uses Rust for eligible inputs. Pass `ValidationOptions(backend="libsbml")` for reference checks.
 
-For a small change, `edit_sbml` applies all edits together and returns XML without overwriting the source. It can change parameter values, add global parameters, change compartment sizes, set species initial quantities, and change names or units. Setting units does not convert values. Unrelated XML, including package content, remains in place. The function checks supported Core edits with Rust and disables external model resolution. Use the regular file workflow for relative references. `inspect_sbml` returns a projection for querying. Do not rebuild a document from it.
+For a small change, `edit_document` applies all edits together and returns XML without overwriting the source. It can change parameter values, add global parameters, change compartment sizes, set species initial quantities, and change names or units. Setting units does not convert values. Unrelated XML, including package content, remains in place. The function checks supported Core edits with Rust and disables external model resolution. Use the regular file workflow for relative references. `inspect_document` returns a projection for querying. Do not rebuild a document from it.
 
 ### Verification
 
@@ -127,13 +133,40 @@ python -m pytest -q -x --tb=short tests/test_native*.py
 SBMLUTILS_TEST_RUST=1 pytest -q -x -n 4 --tb=short -m sbml_testsuite
 python scripts/profile_rust.py
 python scripts/profile_rust.py --validate
+python scripts/profile_rust.py --rust-validation
 ```
 
-The semantic workers record native reads, writes and fallback reasons in each case directory's `backend.json`. The benchmark warms both paths, then alternates their order for five repetitions. It starts with the same in-memory Galactose XML and changes two parameter values. Factory totals include writing a file. The separate batch edit returns a string without constructing a mutable Python model. The optional validation run includes full libSBML checks in the write or edit time.
+The semantic workers record native reads, writes and fallback reasons in each case directory's `backend.json`. The benchmark warms both paths, then alternates their order for five repetitions. It starts with the same in-memory Galactose XML and changes two parameter values. Factory totals include writing a file. The separate batch edit returns a string without constructing a mutable Python model. Use `--validate` to include full libSBML checks. Use `--rust-validation` to time just the Rust workflow. The latter fails if the factory falls back to another validator.
+
+### Validated Galactose round trip
+
+On Linux x86-64 with Python 3.14.10, the development bindings reduced the median time to read, change two parameters, write and validate Galactose from 140.93 ms to 88.37 ms. Both builds used the Rust specification profile and produced identical XML. These measurements compare local release builds before and after the shared document changes. They include 21 timed round trips per build in three alternating pairs of processes, with a warm-up in each process. Each row has its own median.
+
+| Operation | Before | With document reuse | Speedup |
+| --- | ---: | ---: | ---: |
+| Read into mutable factory objects | 75.35 ms | 45.79 ms | 1.65x |
+| Write to disk and validate | 65.33 ms | 42.30 ms | 1.54x |
+| Entire round trip | 140.93 ms | 88.37 ms | 1.59x |
+
+Rust formats editable formulas from the parsed MathML nodes and keeps their original markup for writing. The factory omits unused metadata and default fields. The Python bindings pass ordinary dictionaries to Rust without serializing them to JSON text. The writer checks MathML fragments against the final tree. Validation reuses that tree only when the file reads back as the same XML, including for compressed output.
+
+If an application already has a [parsed document](rust-coverage.md#reusing-a-parsed-document), validating the resulting Galactose XML took 12.12 ms on its own. Parsing the same XML and validating it took 22.24 ms. Both figures are medians of 11 warm calls. They measure a separate operation and should not be added to the round-trip times.
 
 ### Annotated models
 
 On Linux x86-64 with Python 3.14.10 and libSBML 5.22.0, a model with 1,000 parameters, one biological qualifier per parameter and one creator with a fixed creation date took 32.71 ms to read with `sbml_to_model` and serialize with `Model.get_sbml()` using the development wheel. The reference path took 81.82 ms (2.50x speedup). These are warm medians over five alternating runs in memory without validation. Use `Document.create_sbml()` when you need a mutable libSBML document.
+
+### Galactose factory performance
+
+On Linux with Python 3.14.10 and sbmlsim-core 0.98.0, `python scripts/profile_rust.py --repeat 5` measured these warm medians. The reader skips work for empty metadata. For plain Core models, the writer checks for package use while encoding each element. Models with package content still get a full traversal to find nested extensions.
+
+| Operation | Baseline at `19c4ea56` | Updated Rust-backed factory |
+| --- | ---: | ---: |
+| Read | 73.98 ms | 67.30 ms |
+| Write | 55.53 ms | 40.43 ms |
+| Read, edit two parameters and write | 129.58 ms | 107.80 ms |
+
+These times exclude validation. For an interactive editor, batch related changes with `edit_document` and check the returned XML once. For a final file, use `create_model(..., atomic=True)` and inspect its validation result. Running a separate reference check on the unchanged file repeats the most expensive step.
 
 ### Galactose measurements with the development wheel
 
@@ -173,7 +206,7 @@ The validation work for [issue 529](https://github.com/matthiaskoenig/sbmlutils/
 | Packages | Check FBC bounds, objectives and gene references, comp submodel and port targets and distrib uncertainty types in the supplied XML. | Mutate bundled E. coli, liver and uncertainty models and compare the primary error codes. |
 | Composition | Check the scope of each definition, resolve explicitly supplied dependencies and validate the instantiated model separately. | Compare source and generated XML including nested references, replacements, deletions and empty Version 1 lists. |
 | XML and values | Check version-specific attributes, list membership, cardinality, MathML literals, numeric range, SBO term and metaid syntax. | Mutate isolated fields and compare primary diagnostics. Test interactions between schema, identifiers and units. |
-| Integration | Share the same Rust engine across the simulation and utilities wheels, CLI and WebAssembly. Use libSBML for strict factory writes. | Compare full reports across hosts, including source locations and messages. Verify that final validation still rejects a malformed numeric attribute. |
+| Integration | Share the same Rust engine across the simulation and utilities wheels, CLI and WebAssembly. Use Rust for ordinary and atomic factory writes. | Check backend selection, source locations and messages. Verify that final validation rejects malformed numeric attributes. |
 
 Run these commands with an installed Rust provider. The benchmark alternates execution order, warms each implementation once and measures the time to parse the same in-memory XML, check it and return diagnostics. File I/O is excluded.
 
@@ -183,19 +216,19 @@ python scripts/profile_rust_validation.py --repeat 5
 python scripts/profile_rust_validation.py --semantic --check
 ```
 
-The Galactose tissue model produced zero findings in each run on Linux x86-64 with Python 3.14.10, sbmlsim-core 0.97.0 and libSBML 5.22.0. The table shows wall-clock medians over three warm runs, excluding file I/O.
+On the Galactose tissue model, the default high-level API took 30.99 ms and libSBML took 3,225.03 ms. All runs returned zero findings. These are medians of three warm runs on Linux x86-64 with Python 3.14.10, a local release build of the shared Rust validator and libSBML 5.22.0. They exclude file I/O.
 
 | API | Checks performed | Time |
 | --- | --- | ---: |
-| `validate_sbml_rust` | Raw Rust profile | 24.16 ms |
-| `validate_sbml` with default options | Rust profile and Python result | 24.15 ms |
-| `validate_sbml` with `backend="libsbml"` | Full libSBML reference | 3,090.20 ms |
+| `validate_document` | Native specification report | 29.25 ms |
+| `validate_sbml` | Default specification checks and Python result | 30.99 ms |
+| `ValidationOptions(specification_checks=False)` | Checks shared with libSBML | 28.63 ms |
+| `ValidationOptions.fast()` | Skip dimensional analysis | 27.30 ms |
+| `ValidationOptions.reference()` | libSBML reference | 3,225.03 ms |
 
-The previous default ran both engines and took 3,119.42 ms on the same input. The new default was about 129 times faster on this example. The profiles have different coverage. Request the reference backend for full validation.
+The default was about 104 times faster on this input. The profiles have different coverage. Across 3,303 semantic documents the default and reference agreed on whether a document had errors. The updated specification profile reported different findings on 1,008 documents. The table below counts the shared checks.
 
-With a configurable native build, the same three-repeat benchmark measured 25.62 ms for `ValidationOptions.full()`, 23.63 ms for `ValidationOptions.fast()` and 3,170.84 ms for the libSBML reference. This model has no packages. The full preset includes all implemented Rust checks and has the same coverage as the default on this input.
-
-The Linux Python 3.14 CI job compares all vendored Level 3 Version 1 and Version 2 semantic documents. The default Rust API handled 2,992 of 3,303 inputs in this run. The comparison uses the direct Rust bindings for the remaining inputs, including hierarchical documents with explicit sources. It counts each diagnostic by document, rule ID and severity, including repeated findings. The `--check` option fails on a difference in errors or warnings, an unresolved composition or a truncated report.
+The Linux Python 3.14 CI job compares all vendored Level 3 Version 1 and Version 2 semantic documents. It checks the default specification verdict against libSBML and compares diagnostic counts by rule ID and severity with `specification_checks=False`. The latter comparison includes repeated findings. The `--check` option fails on a verdict difference, a difference in the shared checks, an unexpected fallback, an unresolved composition or a truncated report.
 
 For the flattened comparisons, install sbmlsim-core 0.97.0 or later. This version removes empty lists after deletions in six Level 3 Version 1 cases. The script compares both validators on identical XML and separately flags differences between the embedded and installed flatteners. For the original measurements use the [0.1.0 tag](https://github.com/matthiaskoenig/sbmlsim-core/tree/sbmlutils-core-v0.1.0).
 

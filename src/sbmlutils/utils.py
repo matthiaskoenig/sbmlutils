@@ -1,11 +1,17 @@
 """Utility functions."""
 
 import hashlib
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import libsbml
+
+if TYPE_CHECKING:
+    from sbmlutils.factory import Document
 
 
 def contained_path(output_dir: Path, location: str) -> Path:
@@ -45,25 +51,101 @@ class FrozenClass:
         self.__isfrozen = True
 
 
+def _existing_metaids(source: "Document | libsbml.SBMLDocument") -> Iterator[str]:
+    """Reserve explicit IDs even on elements that have yet to be serialized."""
+    if isinstance(source, libsbml.SBMLDocument):
+        if source.isSetMetaId():
+            yield source.getMetaId()
+        for element in all_elements(source):
+            if element.isSetMetaId():
+                yield element.getMetaId()
+        return
+
+    from sbmlutils.factory.core_elements import Reaction
+    from sbmlutils.factory.model import _iter_sbases_with_model
+
+    for obj, _ in _iter_sbases_with_model(source):
+        if obj.metaId:
+            yield obj.metaId
+        # A SpeciesReference is a dataclass outside the Sbase hierarchy.
+        if isinstance(obj, Reaction):
+            equation = obj.equation
+            for refs in (equation.reactants, equation.products, equation.modifiers):
+                for ref in refs:
+                    if ref.metaId:
+                        yield ref.metaId
+
+
+@dataclass
+class _MetaIds:
+    """One reservation table per write, populated only for generated IDs."""
+
+    source: "Document | libsbml.SBMLDocument"
+    written: set[str] = field(default_factory=set)
+    reserved: set[str] | None = None
+    next_suffix: dict[str, int] = field(default_factory=dict)
+
+    def allocate(self, preferred: str) -> str:
+        if self.reserved is None:
+            self.reserved = set(_existing_metaids(self.source))
+        candidate = preferred
+        suffix = self.next_suffix.get(preferred, 1)
+        while candidate in self.reserved or candidate in self.written:
+            candidate = f"{preferred}_{suffix}"
+            suffix += 1
+        if candidate != preferred:
+            self.next_suffix[preferred] = suffix
+        self.written.add(candidate)
+        return candidate
+
+
+_metaids: ContextVar[_MetaIds | None] = ContextVar("sbmlutils_metaids", default=None)
+
+
+@contextmanager
+def metaid_scope(source: "Document | libsbml.SBMLDocument") -> Generator[None]:
+    """Keep generated RDF subject IDs unique within a single document."""
+    token = _metaids.set(_MetaIds(source))
+    try:
+        yield
+    finally:
+        _metaids.reset(token)
+
+
+def register_metaid(value: str) -> None:
+    """Reject duplicate explicit IDs before writing an ambiguous RDF graph."""
+    scope = _metaids.get()
+    if scope is not None:
+        if value in scope.written:
+            raise ValueError(f"Duplicate SBML metaid '{value}'")
+        scope.written.add(value)
+
+
+def allocate_metaid(preferred: str) -> str:
+    """Choose a deterministic unused metaid in the current write scope."""
+    scope = _metaids.get()
+    return scope.allocate(preferred) if scope is not None else preferred
+
+
 def create_metaid(sbase: libsbml.SBase) -> str:
     """Create a globally unique meta id.
 
     Meta ids are required to store annotations on elements.
     """
-    return f"meta_{create_hash_id(sbase)}"
+    preferred = f"meta_{create_hash_id(sbase)}"
+    if _metaids.get() is None and (doc := sbase.getSBMLDocument()) is not None:
+        return _MetaIds(doc).allocate(preferred)
+    return allocate_metaid(preferred)
 
 
 def create_hash_id(sbase: libsbml.SBase) -> str:
-    """Create hash code."""
-    # FIXME: issues with assignment rules in pancreas model
-    if sbase and hasattr(sbase, "getId") and sbase.isSetId():
-        hash_key = sbase.getId()
-    else:
-        # hash the xml_node
-        xml_node: libsbml.XMLNode = sbase.toXMLNode()
-        xml_str = xml_node.toString().encode("utf-8")
-        hash_key = hashlib.md5(xml_str, usedforsecurity=False).hexdigest()
-    return hash_key
+    """Use the element's own id or hash its complete XML, including math."""
+    # getId() on an assignment rule returns the target variable's id.
+    if sid := sbase.getIdAttribute():
+        return sid
+    return hashlib.md5(
+        sbase.toSBML().encode("utf-8"), usedforsecurity=False
+    ).hexdigest()
 
 
 def all_elements(sbase: libsbml.SBase) -> Iterator[libsbml.SBase]:

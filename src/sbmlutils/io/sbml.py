@@ -1,13 +1,17 @@
 """Utility functions for reading, writing and validating SBML."""
 
 import logging
+import re
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import libsbml
 
 from sbmlutils._native import current_core
 from sbmlutils.io import files
+from sbmlutils.native import DocumentSource, RustDocument, _split_source
 from sbmlutils.validation import (
+    SBMLValidationError,
     ValidationOptions,
     ValidationResult,
     _validate_libsbml,
@@ -19,37 +23,82 @@ logger = logging.getLogger(__name__)
 
 
 def read_sbml(
-    source: Path | str,
+    source: DocumentSource,
     promote: bool = False,
     validate: bool = False,
     validation_options: ValidationOptions | None = None,
     *,
     max_bytes: int | None = None,
     allow_external_models: bool = True,
+    raise_on_error: bool = False,
 ) -> libsbml.SBMLDocument:
-    """Read SBMLDocument from given source.
+    """Read a path, XML string or Rust snapshot into a libSBML document.
 
-    Local parameters can be promoted using the `promote flag.
-    Allows to validate the file during reading via the `validate` flag.
-    The subset of tested features in validation can be set via the
-    `validation_options`.
+    Args:
+        source: SBML path, XML string or open Rust document.
+        promote: Promote local parameters to global parameters.
+        validate: Report findings for the document after promotion.
+        validation_options: Select checks and reporting behavior.
+        max_bytes: Limit UTF-8 string or decompressed file bytes.
+        allow_external_models: Reject external comp references when false.
+        raise_on_error: Validate and raise if the selected checks find errors.
 
-    :param source: SBML path or string
-    :param promote: promote local parameters to global parameters
-    :param validate: validate file; the read errors are then logged by the
-        validation, according to `ValidationOptions.log_errors`
-    :param validation_options: options for validation
-    :param max_bytes: optional limit on UTF-8 string or decompressed file bytes
-    :param allow_external_models: reject comp external model definitions when
-        False, before validation can resolve them
+    Raises:
+        ValueError: If the input cannot be read or exceeds a restriction.
+        SBMLValidationError: If `raise_on_error` is set and validation fails.
 
-    :return: libsbml.SBMLDocument
-
-    :raises ValueError: if the source cannot be read, see `_read_failures`,
-        with the errors libsbml reported for it. A document without a model
-        is returned as it is, SBML allows it; the errors of a document which
-        was read are logged (or validated with `validate`), not raised.
+    Use `read_sbml_checked` to receive the findings alongside the document.
     """
+    if validate or raise_on_error:
+        doc, result = read_sbml_checked(
+            source,
+            promote=promote,
+            validation_options=validation_options,
+            max_bytes=max_bytes,
+            allow_external_models=allow_external_models,
+        )
+        if raise_on_error and not result.is_valid():
+            raise SBMLValidationError(result, "SBML input failed validation")
+        return doc
+    source, _ = _split_source(source)
+    doc, _ = _load_document(
+        source, promote, max_bytes, allow_external_models, validate=False
+    )
+    return doc
+
+
+def read_sbml_checked(
+    source: DocumentSource,
+    *,
+    promote: bool = False,
+    validation_options: ValidationOptions | None = None,
+    max_bytes: int | None = None,
+    allow_external_models: bool = True,
+) -> tuple[libsbml.SBMLDocument, ValidationResult]:
+    """Read as in `read_sbml` and return the document and its validation result."""
+    source, _ = _split_source(source)
+    doc, label = _load_document(
+        source, promote, max_bytes, allow_external_models, validate=True
+    )
+    result = validate_doc(
+        doc,
+        validation_options=validation_options,
+        title=label if files.is_xml_source(source) else str(Path(source).resolve()),
+        max_bytes=max_bytes,
+        allow_external_models=allow_external_models,
+    )
+    return doc, result
+
+
+def _load_document(
+    source: Path | str,
+    promote: bool,
+    max_bytes: int | None,
+    allow_external_models: bool,
+    *,
+    validate: bool,
+) -> tuple[libsbml.SBMLDocument, str]:
+    """Read a usable document and report read errors once."""
     doc, label = _read_document(source, max_bytes=max_bytes)
     unreadable: list[libsbml.SBMLError] = _read_failures(doc)
     if unreadable:
@@ -76,15 +125,7 @@ def read_sbml(
             log_sbml_errors_for_doc(doc)
         logger.error("`read_sbml`: errors encountered while reading the %s.", label)
 
-    if validate:
-        validate_doc(
-            doc=doc,
-            options=validation_options,
-            # an SBML string is named, not repeated in the report
-            title=label if files.is_xml_source(source) else str(Path(source).resolve()),
-        )
-
-    return doc
+    return doc, label
 
 
 #: the errors libsbml reports on the XML declaration; the document itself is
@@ -110,24 +151,60 @@ def _check_size(source: str | Path, max_bytes: int | None) -> None:
         raise files.InputSizeLimitError(f"SBML input exceeds max_bytes={max_bytes}")
 
 
+def _read_xml(xml: str) -> libsbml.SBMLDocument:
+    """Reject NUL before the native string reader can silently truncate XML."""
+    if "\0" not in xml:
+        return libsbml.readSBMLFromString(xml)
+    doc = libsbml.SBMLDocument()
+    doc.getErrorLog().add(
+        libsbml.SBMLError(
+            libsbml.BadlyFormedXML,
+            doc.getLevel(),
+            doc.getVersion(),
+            "Embedded NUL in XML",
+        )
+    )
+    return doc
+
+
+# Restrict the in-memory file path to declared UTF-8. For other encodings
+# and missing declarations libSBML needs the exact original bytes.
+_UTF8_DECLARATION = re.compile(r"""^<\?xml [^?>]*\bencoding\s*=\s*["'](?i:utf-8)["']""")
+
+
+def _read_file_content(content: bytes) -> libsbml.SBMLDocument:
+    """Parse bounded bytes without reopening the original source."""
+    # The string reader prepends a declaration to undeclared XML. This hides
+    # errors and shifts every line by one. Use the file reader on a snapshot
+    # in that case, and for encodings the string reader cannot carry.
+    try:
+        xml = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    else:
+        if _UTF8_DECLARATION.match(xml):
+            return _read_xml(xml)
+    with NamedTemporaryFile(suffix=".xml", delete_on_close=False) as snapshot:
+        snapshot.write(content)
+        snapshot.close()
+        return libsbml.readSBMLFromFile(snapshot.name)
+
+
 def _read_document(
-    source: Path | str, *, max_bytes: int | None = None
+    source: Path | str,
+    *,
+    max_bytes: int | None = None,
+    bounded_content: bytes | None = None,
 ) -> tuple[libsbml.SBMLDocument, str]:
     """Read a document, enforcing an optional decompressed input limit.
 
-    A file is read by libsbml, a path libsbml cannot open on Windows, one
-    with a non-ASCII character, by python, see `sbmlutils.io.files`. The
-    python fallback reads UTF-8, the encoding SBML requires, with or without
-    a byte order mark; a document without an XML declaration gets one from
-    `libsbml.readSBMLFromString`, so its missing declaration is not reported
-    and the line numbers of its errors are one higher than libsbml's reader
-    reports them. A file python cannot read is recorded in the document as
-    libsbml's reader records it, as the error `XMLFileUnreadable`, or
-    `XMLBadUTF8Content` for content which is not UTF-8.
+    Bounded reads decompress once before parsing. The resulting document
+    keeps the original location so relative comp references still resolve.
 
     Args:
         source: SBML path or SBML string
         max_bytes: optional limit on UTF-8 string or decompressed file bytes
+        bounded_content: file bytes already read under this limit for Rust
 
     Returns:
         the document with the errors libsbml reported while parsing it, and
@@ -136,7 +213,7 @@ def _read_document(
     """
     if files.is_xml_source(source):
         _check_size(source, max_bytes)
-        return libsbml.readSBMLFromString(source), "SBML string"
+        return _read_xml(str(source)), "SBML string"
 
     if max_bytes is not None and max_bytes < 0:
         raise ValueError("max_bytes must be nonnegative")
@@ -154,11 +231,17 @@ def _read_document(
 
     doc: libsbml.SBMLDocument
     try:
-        doc = libsbml.readSBMLFromString(
-            files.read_text(path)
-            if max_bytes is None
-            else files.read_text(path, max_bytes=max_bytes)
-        )
+        if max_bytes is None:
+            xml = files.read_text(path)
+            doc = (
+                _read_xml(xml)
+                if _UTF8_DECLARATION.match(xml)
+                else _read_file_content(xml.encode("utf-8"))
+            )
+        else:
+            if bounded_content is None:
+                bounded_content = files.read_bytes(path, max_bytes=max_bytes)
+            doc = _read_file_content(bounded_content)
     except files.InputSizeLimitError:
         raise
     except (OSError, ValueError) as err:
@@ -234,34 +317,64 @@ def write_sbml(
     validation_options: ValidationOptions | None = None,
     program_name: str | None = None,
     program_version: str | None = None,
+    *,
+    raise_on_error: bool = False,
 ) -> str | None:
-    """Write SBMLDocument to file or string.
+    """Write a document to a file, or return XML when no path is supplied.
 
-    To write the SBML to string use 'filepath=None', which returns the SBML string.
+    Args:
+        doc: Document to serialize.
+        filepath: Destination. Parent directories are created automatically.
+        validate: Report findings for the serialized file or XML string.
+        validation_options: Select checks and reporting behavior.
+        program_name: Program name for the SBML writer.
+        program_version: Program version for the SBML writer.
+        raise_on_error: Validate and raise if the selected checks find errors.
+            A written file remains available for diagnosis.
 
-    The file can be validated during writing via the validate flag.
+    Raises:
+        OSError: If the file cannot be written.
+        SBMLValidationError: If `raise_on_error` is set and validation fails.
 
-    :param doc: SBMLDocument to write
-    :param filepath: output file to write
-    :param validate: flag for validation
-    :param validation_options: validation flag
-    :param program_name: Program name for SBML file
-    :param program_version: Program version for SBML file
-
-    :return: None or SBML string
-
-    :raises OSError: if the file could not be written. The parent directory
-        of `filepath` is created if it does not exist, which is the one such
-        failure a writer can repair; anything else is raised, naming the
-        path. A caller who asks for a file and gets none must not be told
-        that the model is valid, which is what happened while the result of
-        libsbml's writer was ignored: it answers `False` and writes nothing,
-        and the validation which follows re-reads the path, gets an empty
-        document from a file which is not there and reports it as valid. A
-        path with a non-ASCII character, which libsbml cannot open on
-        Windows, is written by python, see `sbmlutils.io.files`, compressed
-        by its suffix as libsbml does (`.gz`, `.bz2`, `.zip`).
+    Use `write_sbml_checked` to receive the findings alongside the output.
     """
+    if validate or raise_on_error:
+        xml, result = write_sbml_checked(
+            doc,
+            filepath,
+            validation_options=validation_options,
+            program_name=program_name,
+            program_version=program_version,
+        )
+        if raise_on_error and not result.is_valid():
+            raise SBMLValidationError(result, "SBML output failed validation")
+        return xml
+    return _write_output(doc, filepath, program_name, program_version)
+
+
+def write_sbml_checked(
+    doc: libsbml.SBMLDocument,
+    filepath: Path | None = None,
+    *,
+    validation_options: ValidationOptions | None = None,
+    program_name: str | None = None,
+    program_version: str | None = None,
+) -> tuple[str | None, ValidationResult]:
+    """Return the usual `write_sbml` value and validation of the serialized output."""
+    xml = _write_output(doc, filepath, program_name, program_version)
+    source = filepath if filepath is not None else xml
+    if not source:
+        raise OSError("libSBML could not serialize the document")
+    return xml, validate_sbml(source, validation_options)
+
+
+def _write_output(
+    doc: libsbml.SBMLDocument,
+    filepath: Path | None,
+    program_name: str | None,
+    program_version: str | None,
+) -> str | None:
+    """Serialize a document once, compressing by destination suffix."""
     writer = libsbml.SBMLWriter()
     if program_name:
         writer.setProgramName(program_name)
@@ -269,11 +382,9 @@ def write_sbml(
         writer.setProgramVersion(program_version)
 
     # write file
-    source: str | Path
     sbml_str: str | None = None
     if filepath is None:
         sbml_str = writer.writeSBMLToString(doc)
-        source = str(sbml_str)
     else:
         filepath = Path(filepath)
         try:
@@ -291,20 +402,11 @@ def write_sbml(
                 files.write_text(filepath, text)
         except OSError as err:
             raise OSError(f"SBML could not be written to '{filepath}': {err}") from err
-        source = filepath
-
-    # validation
-    if validate:
-        validate_sbml(
-            source=source,
-            validation_options=validation_options,
-        )
-
     return sbml_str
 
 
 def validate_sbml(
-    source: str | Path,
+    source: DocumentSource,
     validation_options: ValidationOptions | None = None,
     title: str | None = None,
     *,
@@ -317,9 +419,9 @@ def validate_sbml(
     source which cannot be read as SBML, e.g. malformed XML, gives a result
     with the read errors.
 
-    :param source: SBML path or string
+    :param source: SBML path, XML string or open Rust document
     :param validation_options: select checks and backend. By default Rust
-        validates supported Core documents. Its profile is partial. Select
+        validates Core and supported packages. Its profile is partial. Select
         backend="libsbml" for the reference checks or inspect result.complete.
     :param title: title for validation report, the absolute path of a file
         or `SBML string` by default
@@ -332,6 +434,27 @@ def validate_sbml(
     :raises FileNotFoundError: if `source` is no SBML string and no existing file
     :raises ValueError: if an optional input restriction is exceeded
     """
+    source, prepared = _split_source(source)
+    return _validate_sbml(
+        source,
+        validation_options,
+        title,
+        prepared=prepared,
+        max_bytes=max_bytes,
+        allow_external_models=allow_external_models,
+    )
+
+
+def _validate_sbml(
+    source: str | Path,
+    validation_options: ValidationOptions | None,
+    title: str | None,
+    *,
+    max_bytes: int | None = None,
+    allow_external_models: bool = True,
+    prepared: RustDocument | None = None,
+) -> ValidationResult:
+    """Check source bytes, optionally reusing the matching writer tree."""
     is_xml = files.is_xml_source(source)
     if not is_xml:
         if files.is_dir(source):
@@ -344,6 +467,7 @@ def validate_sbml(
     if title is None:
         title = "SBML string" if is_xml else str(Path(source).resolve())
     core = current_core() if options._rust_enabled() else None
+    bounded_content: bytes | None = None
     if core is not None:
         from sbmlutils._native.validation import try_validate
 
@@ -353,25 +477,41 @@ def validate_sbml(
             xml = str(source)
         elif max_bytes is None or max_bytes >= 0:
             try:
-                xml = files.read_text(
-                    Path(source),
-                    max_bytes=max_bytes if max_bytes is not None else 64 * 1024 * 1024,
-                )
+                if max_bytes is None:
+                    xml = files.read_text(Path(source), max_bytes=64 * 1024 * 1024)
+                else:
+                    bounded_content = files.read_bytes(
+                        Path(source), max_bytes=max_bytes
+                    )
+                    xml = bounded_content.decode("utf-8-sig")
             except files.InputSizeLimitError:
                 if max_bytes is not None:
                     raise
             except (OSError, ValueError):
                 # Preserve the reference reader's error diagnostics.
                 pass
-        if xml is not None and (
-            allow_external_models or "externalModelDefinition" not in xml
+        if (
+            xml is not None
+            and "\0" not in xml
+            and (is_xml or _UTF8_DECLARATION.match(xml))
         ):
-            result = try_validate(core, xml, options, title)
+            result = try_validate(
+                core,
+                xml,
+                options,
+                title,
+                source_path=None if is_xml else Path(source),
+                max_bytes=max_bytes,
+                allow_external_models=allow_external_models,
+                prepared=prepared,
+            )
             if result is not None:
                 return result
 
     # Do not retry Rust on a libSBML serialization of a rejected input.
-    doc, _ = _read_document(source, max_bytes=max_bytes)
+    doc, _ = _read_document(
+        source, max_bytes=max_bytes, bounded_content=bounded_content
+    )
     _check_external_models(doc, allow_external_models)
     return _validate_libsbml(doc, options, title)
 

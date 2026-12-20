@@ -29,7 +29,15 @@ from sbmlutils.factory.units import UnitDefinition, _check_unit_type
 from sbmlutils.io import read_sbml, write_sbml
 from sbmlutils.metadata import SBO
 from sbmlutils.notes import Notes
-from sbmlutils.validation import log_sbml_errors_for_doc
+from sbmlutils.validation import (
+    SBMLValidationError,
+    ValidationOptions,
+    _comp_prefix_snapshot,
+    check,
+    log_sbml_error,
+    log_sbml_errors_for_doc,
+    validate_doc,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -325,11 +333,10 @@ class ReplacedElement(SbaseRef):
     assignment and a kinetic law have an id only from SBML L3V2 on, and the
     SBML test suite replaces a rate rule which carries a metaid and no id.
 
-    **The resolution order is the id of an element, then the id of a unit
-    definition, then a metaid**, and it is not disambiguated: an element id
-    and a unit definition id live in different namespaces, and a metaid in a
-    third, so one string can name three different elements of one model, and
-    the first of the three wins. A caller which names an element by its metaid
+    Set `unit_owner=True` to name a unit definition even when another
+    element has the same ID. The parser sets this flag for replacements on
+    unit definitions. Otherwise the resolution order is element ID, unit
+    definition ID, then metaid. A caller which names an element by its metaid
     is responsible for that metaid being the id of nothing else in the same
     model; `sbmlutils.parser` uses a metaid only for an element which has no
     id and reports the replacement as a loss instead of writing it when the
@@ -355,12 +362,15 @@ class ReplacedElement(SbaseRef):
         notes: str | Notes | None = None,
         keyValuePairs: list[KeyValuePair] | None = None,
         sBaseRef: SbaseRef | None = None,
+        *,
+        unit_owner: bool = False,
     ):
         """Create a ReplacedElement.
 
         Args:
             sid: the id of the replacement, which libsbml writes into no
                 document, see the class docstring of `SbaseRef`
+            unit_owner: resolve `elementRef` only in the unit namespace
             elementRef: the element of this model which is replaced, see the
                 class docstring. comp requires it, and it carries an empty
                 default only because the optional `sid` keeps its position in
@@ -404,6 +414,7 @@ class ReplacedElement(SbaseRef):
             sBaseRef=sBaseRef,
         )
         self.elementRef = elementRef
+        self.unit_owner = unit_owner
         self.submodelRef = submodelRef
         self.deletion = deletion
         self.conversionFactor = conversionFactor
@@ -424,15 +435,14 @@ class ReplacedElement(SbaseRef):
         """
         # resolve the element the replacement is written into, see the class
         # docstring on the three things `elementRef` can name
-        e = model.getElementBySId(self.elementRef)
-        if not e:
-            # a unit definition lives in a namespace of its own, which
-            # `getElementBySId` does not search (this shadows an element of
-            # the same id, which SBML allows)
+        if self.unit_owner:
             e = model.getUnitDefinition(self.elementRef)
-        if not e:
-            # an element which has no id at all is named by its metaid
-            e = model.getElementByMetaId(self.elementRef)
+        else:
+            e = (
+                model.getElementBySId(self.elementRef)
+                or model.getUnitDefinition(self.elementRef)
+                or model.getElementByMetaId(self.elementRef)
+            )
         if not e:
             raise ValueError(
                 f"No SBML element, UnitDefinition or metaid found for "
@@ -816,11 +826,13 @@ def flatten_sbml(
     sbml_flat_path: Path | str,
     leave_ports: bool = True,
     validate: bool = False,
+    *,
+    validation_options: ValidationOptions | None = None,
 ) -> libsbml.SBMLDocument:
     """Flatten given SBML file.
 
     For in-memory conversion to Core XML with explicitly supplied external
-    documents and no retained ports, see `sbmlutils.native.flatten_sbml_rust`.
+    documents and no retained ports, see `sbmlutils.native.flatten_document`.
 
     A relative path is relative to the working directory, which is never
     changed. libsbml resolves the `comp:source` of an external model definition
@@ -840,6 +852,7 @@ def flatten_sbml(
     :param validate: validate the comp model before flattening it, see
         `flatten_sbml_doc`
 
+    :param validation_options: checks to run when validate is True
     :return: flattened SBMLDocument
 
     :raises ValueError: if the file cannot be read, has no model, or libsbml
@@ -851,6 +864,7 @@ def flatten_sbml(
         leave_ports=leave_ports,
         sbml_flat_path=Path(sbml_flat_path),
         validate=validate,
+        validation_options=validation_options,
     )
 
 
@@ -859,14 +873,15 @@ def flatten_sbml_doc(
     sbml_flat_path: Path | None = None,
     leave_ports: bool = True,
     validate: bool = False,
+    *,
+    validation_options: ValidationOptions | None = None,
 ) -> libsbml.SBMLDocument:
     """Flatten SBMLDocument.
 
-    The document is flattened in place. The comp model is not validated by
-    default: the validation is the full consistency check of the document and
-    most of the time of the flattening, and a model is usually validated when
-    it is written (`create_model`). Validate an unvalidated comp model first or
-    pass `validate=True`: without the validation an invalid comp model can be
+    The document is flattened in place. Pass `validate=True` to check the
+    original model with the selected backend before conversion. This is
+    optional because `create_model` normally validates the file when it is
+    written. Without this check an invalid model can be
     flattened into a wrong flat model which is itself valid, e.g. a replacement
     of a species by a parameter drops the species, a duplicate id in a model
     definition keeps one of the two elements, and a conversion factor with an
@@ -885,6 +900,8 @@ def flatten_sbml_doc(
     :param leave_ports: flag to leave ports
     :param validate: validate the comp model before flattening it, so that an
         invalid model is not flattened and the document is left as it is
+    :param validation_options: choose validation checks and backend
+    :raises SBMLValidationError: if the selected checks find errors
 
     :return: SBMLDocument
 
@@ -902,14 +919,30 @@ def flatten_sbml_doc(
     if _num_errors(doc) > 0:
         logger.error("SBML errors in doc, see SBMLDocument error log.")
         log_sbml_errors_for_doc(doc)
-        raise ValueError("SBML could not be flattend due to errors.")
+        raise ValueError("SBML could not be flattened due to errors.")
+
+    if validate:
+        validation = validate_doc(doc, validation_options=validation_options)
+        if not validation.is_valid():
+            for error in validation.errors:
+                log_sbml_error(error)
+            raise SBMLValidationError(
+                validation, "SBML could not be flattened due to errors."
+            )
+
+    # The libSBML converter also assumes the literal prefix "comp". Convert
+    # aliased documents on a normalized snapshot, then update the original.
+    original = doc
+    plugin = doc.getPlugin("comp")
+    if plugin is not None and plugin.getPrefix() != "comp":
+        doc = _comp_prefix_snapshot(doc, plugin)
 
     # converter options
     props = libsbml.ConversionProperties()
     props.addOption("flatten comp", True)  # Invokes CompFlatteningConverter
-    props.addOption("leave_ports", leave_ports)  # Indicates whether to leave ports
+    props.addOption("leavePorts", leave_ports)  # Indicates whether to leave ports
     props.addOption("abortIfUnflattenable", "none")
-    props.addOption("performValidation", validate)
+    props.addOption("performValidation", False)
 
     # flatten
     current = time.perf_counter()
@@ -924,7 +957,23 @@ def flatten_sbml_doc(
     if not flattened_status:
         logger.error("Flattening of %s failed after %.3f s.", doc, seconds)
         log_sbml_errors_for_doc(doc)
-        raise ValueError("SBML could not be flattend due to errors.")
+        raise ValueError("SBML could not be flattened due to errors.")
+
+    if original is not doc:
+        if (retained := doc.getPlugin("comp")) is not None:
+            # The original document still declares its own prefix. Put
+            # retained ports in that namespace before attaching the model.
+            doc = _comp_prefix_snapshot(doc, retained, plugin.getPrefix())
+            plugin.getListOfExternalModelDefinitions().clear()
+            plugin.getListOfModelDefinitions().clear()
+        elif not check(
+            original.disablePackage(plugin.getURI(), plugin.getPrefix()),
+            "remove the original comp package",
+        ):
+            raise ValueError("Cannot remove the original comp definitions")
+        if not check(original.setModel(doc.getModel()), "install flattened model"):
+            raise ValueError("Cannot install the flattened model")
+        doc = original
 
     if sbml_flat_path is not None:
         write_sbml(doc, filepath=sbml_flat_path)

@@ -29,17 +29,6 @@ uv run --extra examples python -m examples.tutorial.minimal_model_comp
 
 The minimal model script writes `minimal_model.xml`. The composition script rebuilds this file, reuses it five times in `minimal_model_comp.xml` and writes `minimal_model_comp_flat.xml`. Compare the [ports and replacements](comp.md#ports) with the reactions in the flat model.
 
-```mermaid
-flowchart TD
-    A["Minimal model<br/>S1 to S2"] --> B["Add a second reaction"]
-    A --> C["Reuse five instances"]
-    B --> D[("One merged model")]
-    C --> E[("Hierarchical SBML")]
-    E -->|flatten_sbml| F[("Flat SBML")]
-    classDef file fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e
-    class D,E,F file
-```
-
 | Learn to | Source |
 | --- | --- |
 | Define a compartment, species, parameter and reaction | [Minimal model](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/tutorial/minimal_model.py) |

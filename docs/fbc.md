@@ -1,8 +1,8 @@
 # Flux balance constraints
 
-The SBML [fbc](https://sbml.org/documents/specifications/level-3/version-1/fbc/) package turns a reaction network into a constraint based model: every reaction gets a lower and an upper flux bound, an objective says what to optimize, and gene products link reactions to the genes which encode them.
+Use the SBML [FBC package](https://sbml.org/documents/specifications/level-3/version-1/fbc/) to set limits on reaction rates and choose an objective, such as maximizing biomass production. You can also link reactions to the genes that encode their enzymes.
 
-`sbmlutils` supports fbc version 2 and version 3 ([Olivier *et al.* 2026](references.md#sbml-packages)).
+The factory supports FBC versions 2 and 3 ([Olivier *et al.* 2026](references.md#sbml-packages)).
 
 ## Flux bounds
 
@@ -44,7 +44,7 @@ model.reactions = [
 
 ## Strict models
 
-`fbc:strict` on the model promises that the model is a proper constraint based model: every reaction has both bounds, the bounds are constant parameters with a value, and every species reference is constant. `Model.strict` sets it:
+Set `Model.strict=True` to declare a strict FBC model. Each reaction must have both bounds, the bounds must refer to constant parameters with values, and the species references must be constant.
 
 ```python
 from sbmlutils.factory import Model, Package
@@ -52,7 +52,9 @@ from sbmlutils.factory import Model, Package
 model = Model(sid="strict_model", packages=[Package.FBC_V3], strict=True)
 ```
 
-A model which states `strict` declares fbc for it, with `packages=` or without: the attribute lives on the fbc plugin of the model, so a model which says anything about strictness needs the package. An unset `strict` says nothing and is written as `false` wherever fbc is declared, which is the weakest claim and always valid. fbc version 1 has no such attribute, so a document read from fbc version 1 comes back as `fbc:strict="false"` rather than claiming a strictness its source never stated.
+Setting `Model.strict` enables FBC. If you leave it unset and the model uses FBC, the writer sets `fbc:strict="false"`. FBC v1 has no strictness flag, so the reader leaves `Model.strict` unset and an upgrade to v2 writes `false`.
+
+This setting describes the model. The [`strict` argument to `create_model`](validation.md#structured-construction-diagnostics) controls how the writer handles construction problems.
 
 ## Exchange reactions
 
@@ -92,7 +94,7 @@ model.objectives = [
 
 `fluxObjectives` maps a reaction id to its coefficient. Several objectives can be defined, exactly one is `active`.
 
-A flux objective which states no `variableType` takes the `linear` of the objective, which is the fbc version 3 default. It is written as `fbc:variableType` in an fbc version 3 document and not at all in an fbc version 2 one, which has no such attribute and whose flux objectives are linear by definition; a `quadratic` flux objective cannot be expressed in fbc version 2 and is reported.
+A flux objective inherits the objective’s `variableType`, which defaults to `linear`. FBC v3 stores the type explicitly. FBC v2 only supports linear objectives, so the writer reports a loss if you request a quadratic objective.
 
 ## Gene products
 
@@ -153,7 +155,9 @@ Parameter(
 )
 ```
 
-A reactant, product or modifier takes them too, through the `keyValuePairs` of its `EquationPart`. The pairs are only written into a document which declares fbc version 3: in an fbc version 2 document, or in one without fbc, libsbml has no place for them, so nothing is written and the loss is reported once for the document, with how many pairs on how many elements, an example and what to declare. libsbml writes the `id` and the `name` of a pair into any document but reads them back only from an SBML Level 3 Version 2 one, so write L3V2 for a pair whose id has to survive being read again.
+For a reactant, product or modifier, set `keyValuePairs` on its [`SpeciesReference`](api/reaction_equation.md). Choose FBC v3 to store the pairs. With an earlier version or no FBC declaration, the writer reports how many pairs it omitted and gives an example.
+
+If you also need the ID and name of each pair after reloading the file with libSBML, use SBML Level 3 Version 2.
 
 ## User defined constraints (fbc v3)
 

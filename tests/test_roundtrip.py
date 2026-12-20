@@ -869,7 +869,7 @@ def _unit_references(sbml_path: Path) -> dict[str, Any]:
     udef: libsbml.UnitDefinition
     for udef in model.getListOfUnitDefinitions():
         references[f"unitDefinition {udef.getId()}"] = [
-            (u.getKind(), u.getExponent(), u.getScale(), u.getMultiplier())
+            (u.getKind(), u.getExponentAsDouble(), u.getScale(), u.getMultiplier())
             for u in udef.getListOfUnits()
         ]
     for attribute in ("time", "substance", "extent", "length", "area", "volume"):

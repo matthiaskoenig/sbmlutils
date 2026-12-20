@@ -1,14 +1,14 @@
-# layout
+# Layout
+
+The SBML layout package stores the positions and connections a viewer uses to draw a model. Each drawing object, or *glyph*, refers to a compartment, species or reaction. Moving a glyph leaves compartment volumes, species amounts and reaction rates unchanged.
 
 Import layouts and glyphs from `sbmlutils.factory.layout`. Replace `from sbmlutils.layout.layout import Layout` with `from sbmlutils.factory.layout import Layout`. The shorter `from sbmlutils.layout import Layout` still works.
 
-The SBML layout package stores a diagram alongside the model. A layout defines a canvas and glyphs that refer to compartments, species, and reactions. Compatible viewers can use those positions and connections to draw the network.
-
-Run the examples in order. The first example saves an unwritten model template for the later diagrams. Other examples edit a document read from an earlier file. Layout coordinates describe drawing geometry; they do not change compartment volumes, species amounts or reaction rates.
+Run the examples in order in the same Python session. The first example saves a copy of the model as `template` before writing `pathway_layout.xml`. Later examples reuse the template or edit files from earlier steps.
 
 ## Canvas, compartment, species and reaction glyphs
 
-The factory writes the entries in `Model.layouts` into the SBML document. Each compartment and species glyph refers to its model element by ID. A reaction glyph refers to a reaction ID and connects to **glyph** IDs, which lets a layout show the same species in more than one place.
+Start with a single reaction, `A -> B`. The reaction glyph points to the reaction `step` and connects to `glyph_A` and `glyph_B`. Use **glyph IDs** for these connections so you can choose which occurrence of a species to connect.
 
 ```python
 from copy import deepcopy
@@ -75,7 +75,7 @@ assert stored_layout.getNumSpeciesGlyphs() == 2
 assert stored_layout.getReactionGlyph(0).getNumSpeciesReferenceGlyphs() == 2
 ```
 
-`Layout.width` and `height` define the canvas. The `x` and `y` of a glyph locate its bounding box, while `w` and `h` give its size. A glyph's own ID identifies a drawing object; `species`, `compartment` or `reaction` identifies the corresponding model element.
+`Layout.width` and `height` define the canvas. On each glyph, `x` and `y` locate the bounding box and `w` and `h` set its size. The glyph has its own ID and points to a model element through `species`, `compartment` or `reaction`.
 
 ## Bounding boxes and text labels
 
@@ -92,7 +92,7 @@ assert stored_layout.getDimensions().getWidth() == 300.0
 
 ## Repeated species glyphs
 
-A species can appear more than once in a diagram. Give each occurrence its own glyph ID and reuse the species ID. Here the extra drawing of `A` does not add another species to the model or change the reaction stoichiometry.
+To show `A` twice, give each glyph its own ID and reuse the species ID. Both glyphs refer to the same species, so the reaction stoichiometry stays the same.
 
 ```python
 aliases = deepcopy(template)
@@ -114,7 +114,7 @@ assert sbml_model.getReaction("step").getNumReactants() == 1
 
 `ReactionGlyph.species_glyphs` maps glyph IDs to roles. The factory creates a `SpeciesReferenceGlyph` and an initial straight-line curve for each connection. `substrate` and `product` indicate the reaction sides. Other available roles include `sidesubstrate`, `sideproduct`, `modifier`, `activator`, `inhibitor` and `undefined`.
 
-This example adds an enzyme to both the reaction's modifier list and the diagram. The `activator` role describes the drawing; it does not supply an enzyme-dependent kinetic law.
+This example adds an enzyme to the reaction's modifier list and the layout. To make the rate depend on the enzyme, you also need a kinetic law. The `activator` role only affects the drawing.
 
 ```python
 activated = deepcopy(template)
@@ -146,7 +146,7 @@ assert (segment.getEnd().getXOffset(), segment.getEnd().getYOffset()) == (150, 7
 
 ## Multiple layouts of one model
 
-Store alternative views in `Model.layouts`. Both layouts below refer to the same species and reaction, while each layout and each glyph has its own ID. The second diagram places the product above the substrate.
+Store alternative views in `Model.layouts`. Give each layout and glyph a unique ID. Both views use the same species and reaction, but the second places the product above the substrate.
 
 ```python
 multiple = deepcopy(template)
@@ -235,7 +235,9 @@ The curve's start, end and two control points determine its geometry. A `LineSeg
 
 ## Three-dimensional geometry
 
-The `Layout` constructor accepts `depth`; glyph constructors accept `z` and `d` for their bounding boxes. On an existing factory glyph, the corresponding size attribute is `depth`. Automatic reaction connectors start in the plane `z=0`, so this example uses libSBML to move the substrate connector's endpoint onto the raised species box. Viewer support determines whether the third dimension is displayed.
+Set `depth` on `Layout` and pass `z` and `d` to the glyph constructors. On an existing glyph, change its size with `depth`. Whether you see the third dimension depends on your viewer.
+
+Automatic reaction connectors start at `z=0`. This example uses libSBML to move the substrate connector's endpoint onto the raised species box.
 
 ```python
 spatial_view = deepcopy(template)
@@ -263,6 +265,8 @@ connection = diagram.getReactionGlyph("glyph_step").getSpeciesReferenceGlyph(0)
 assert connection.getCurve().getCurveSegment(0).getEnd().getZOffset() == box.getZ()
 ```
 
-`read_sbml` and `write_sbml` preserve layout through libSBML. Keep the `SBMLDocument` alive while editing its graphical objects. The factory parser `sbml_to_model` omits layouts, so use the libSBML document when changing an existing diagram.
+## Editing an existing layout
+
+Use `read_sbml` and `write_sbml` to preserve custom layout objects. Keep the `SBMLDocument` alive while editing them. The Rust backend of `sbml_to_model` supports factory-generated layouts, but the reference parser can omit layouts. See [round-trip limitations](../io.md#what-is-not-preserved).
 
 See the [layout API](../api/factory.md#sbmlutils.factory.Layout) for factory signatures and `python -m examples.tiny.tiny` for a larger pathway. Rendering and image export with Cytoscape belong to the [cy3sbml Python package](https://pypi.org/project/cy3sbml/).

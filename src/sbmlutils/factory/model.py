@@ -13,14 +13,19 @@ import inspect
 import logging
 import time
 from collections.abc import Iterable, Iterator, Sequence
+from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from types import UnionType
 from typing import (
+    TYPE_CHECKING,
     Any,
     ClassVar,
+    Literal,
     TypeAliasType,
     TypedDict,
     Union,
@@ -54,6 +59,7 @@ from sbmlutils.factory._core import (
     collect_content_losses,
     create_objects,
 )
+from sbmlutils.factory._lists import collect_replacement_lists
 from sbmlutils.factory.comp import (
     Deletion,
     ExternalModelDefinition,
@@ -79,12 +85,12 @@ from sbmlutils.factory.core_elements import (
 from sbmlutils.factory.distrib import _UncertChild
 from sbmlutils.factory.fbc import GeneProduct, Objective, UserDefinedConstraint
 from sbmlutils.factory.layout import Layout
-from sbmlutils.factory.units import ModelUnits, UnitDefinition, Units
+from sbmlutils.factory.units import ModelUnits, Unit, UnitDefinition, Units
 from sbmlutils.io import exports, sbml_to_antimony, write_sbml
-from sbmlutils.io.files import check_output_path
+from sbmlutils.io.files import check_output_path, read_text
 from sbmlutils.metadata import annotator
 from sbmlutils.notes import Notes
-from sbmlutils.utils import FrozenClass, create_metaid
+from sbmlutils.utils import FrozenClass, create_metaid, metaid_scope
 from sbmlutils.validation import (
     ConstructionDiagnostic,
     ConstructionError,
@@ -95,6 +101,9 @@ from sbmlutils.validation import (
     check,
     collect_construction_diagnostics,
 )
+
+if TYPE_CHECKING:
+    from sbmlutils.native import RustDocument
 
 logger = logging.getLogger(__name__)
 
@@ -256,6 +265,8 @@ def _iter_sbases_with_model(
                 yield from _iter_sbases_with_model(attribute, nested, seen)
     elif isinstance(value, (list, tuple, set, frozenset, dict)):
         for item in value.values() if isinstance(value, dict) else value:
+            if isinstance(item, Unit):
+                item = item.metadata
             if isinstance(item, (Sbase, list, tuple, set, frozenset, dict)):
                 yield from _iter_sbases_with_model(item, in_model, seen)
 
@@ -513,6 +524,56 @@ def _report_never_changed(model_id: str, kind: str, never_changed: list[str]) ->
         )
 
 
+def _collect_element_packages(
+    packages: set[Package], sbase: Sbase, in_model: bool, level: int, version: int
+) -> None:
+    """Track package use while walking or encoding an element."""
+    if Package.COMP_V1 not in packages and (
+        # a port which cannot be written is not comp content
+        (
+            getattr(sbase, "port", None) not in (None, False)
+            and sbase._port_loss(in_model, level, version) is None
+        )
+        or bool(getattr(sbase, "replacedBy", None))
+    ):
+        packages.add(Package.COMP_V1)
+    if getattr(sbase, "uncertainties", None):
+        packages.add(Package.DISTRIB_V1)
+    if (
+        # the key-value pairs of fbc version 3, which any element can
+        # carry, and the three fbc lists of a model
+        getattr(sbase, "keyValuePairs", None)
+        or isinstance(sbase, (GeneProduct, Objective, UserDefinedConstraint))
+        # the fbc attributes of a species and of a reaction
+        or (
+            isinstance(sbase, Species)
+            and (sbase.charge is not None or sbase.chemicalFormula is not None)
+        )
+        or (
+            isinstance(sbase, Reaction)
+            and (
+                sbase.lowerFluxBound
+                or sbase.upperFluxBound
+                or sbase.geneProductAssociation
+            )
+        )
+    ):
+        packages.add(Package.FBC_V3)
+
+
+def _unit_signature(unit: UnitDefinition) -> int | list[tuple[str, float, Decimal]]:
+    """Compare unordered SBML factors, folding decimal scale into the multiplier."""
+    factors = unit.units
+    if factors is None:
+        if isinstance(unit.definition, int):
+            return unit.definition
+        factors = unit._units_from_definition()
+    return sorted(
+        (f.kind, f.exponent, Decimal(str(f.multiplier)).scaleb(f.scale))
+        for f in factors
+    )
+
+
 class Model(Sbase, FrozenClass):
     """Model.
 
@@ -602,13 +663,6 @@ class Model(Sbase, FrozenClass):
         return _history_dates(
             self.creators, self.created, self.modified, set_timestamps
         )
-
-    def __str__(self) -> str:
-        """Get string."""
-        # FIXME: issue with access
-        # field_str = ", ".join(f"{a}={v!r}" for a, v in self.__repr_args__() if a and v and not a.startswith("_"))
-        # return f"{self.__class__.__name__}({field_str})"
-        return f"{self.__class__.__name__}"
 
     def __init__(
         self,
@@ -719,6 +773,8 @@ class Model(Sbase, FrozenClass):
         #: `True` when the model was created by `sbmlutils.parser`, which
         #: suppresses the authoring hints when it is written back out
         self.parsed = False
+        self._reader_backend: Literal["rust", "libsbml", "mixed"] | None = None
+        self._reader_fallbacks: tuple[str, ...] = ()
         # The factory returns a Model, so retain metadata owned by the
         # surrounding SBML document separately from model-level annotations.
         self._document_meta_id: str | None = None
@@ -731,6 +787,16 @@ class Model(Sbase, FrozenClass):
 
         self._check_fields()
         self._freeze()  # no new attributes after this point
+
+    @property
+    def reader_backend(self) -> Literal["rust", "libsbml", "mixed"] | None:
+        """Reader used by sbml_to_model, or None for a new definition."""
+        return self._reader_backend
+
+    @property
+    def reader_fallbacks(self) -> tuple[str, ...]:
+        """Reasons for delegating this read to libSBML."""
+        return self._reader_fallbacks
 
     @property
     def preservation_diagnostics(self) -> tuple[ConstructionDiagnostic, ...]:
@@ -857,10 +923,11 @@ class Model(Sbase, FrozenClass):
                 f"written by putting it in the `model_definitions` of a "
                 f"`Model`."
             )
-        if self.parsed:
-            with Sbase.no_authoring_hints():
-                return self._create_sbml(doc)
-        return self._create_sbml(doc)
+        with collect_replacement_lists():
+            if self.parsed:
+                with Sbase.no_authoring_hints():
+                    return self._create_sbml(doc)
+            return self._create_sbml(doc)
 
     def _create_sbml(self, doc: libsbml.SBMLDocument) -> libsbml.Model:
         """Create the libsbml.Model of this model on the document and fill it.
@@ -1092,48 +1159,6 @@ class Model(Sbase, FrozenClass):
                     f"{type(self).__name__} '{self.sid}': {reason}"
                 )
 
-    def _has_comp_content(self, level: int, version: int) -> bool:
-        """Determine whether writing this model requires the comp package.
-
-        The `submodels`/`ports`/`replaced_elements`/`deletions`/
-        `model_definitions`/`external_model_definitions` lists are the
-        explicit comp constructs, but comp is also engaged by the
-        `port=True`/`Port(...)` and `replacedBy=...` shorthand any
-        `Sbase`-derived element can carry (`Sbase.create_port`,
-        `Sbase.create_replaced_by`), which does not populate `ports` at all.
-        Such an element need not be in a list of the model: the parameters
-        and rules of a `Reaction` are written as elements of the model, a
-        `KineticLaw` holds its local parameters, an `Event` its assignments.
-        So every `Sbase` reachable from the model is checked, see
-        `_iter_sbases_with_model`, rather than a list of the places an element
-        can be nested in, which would miss the next one.
-        This is checked here, once every element list of the model is
-        populated, rather than defaulted in `check_packages`, which runs
-        from `__init__` before any of them are.
-
-        **A port which cannot be written is not comp content.** Whether it
-        can is decided by `Sbase._port_loss`, the same predicate the writer
-        asks, so that a model whose only comp construct is such a port
-        declares no comp package instead of leaving an empty comp namespace
-        behind. The writer reports the port, once; this only counts. How a
-        port names its element depends on the SBML level and version being
-        written, so both are handed over, see `Sbase._port_reference_for`.
-
-        Args:
-            level: the SBML level of the document being written, which is
-                required: the answer depends on it and a caller which does
-                not say which document it means would get the answer for a
-                different one
-            version: the SBML version of the document being written
-
-        The answer is read off `_required_packages`, which walks the model
-        once for every package.
-
-        Returns:
-            True if the model uses a comp construct anywhere
-        """
-        return Package.COMP_V1 in self._required_packages(level, version)
-
     def _required_packages(self, level: int, version: int) -> set[Package]:
         """Determine the packages the content of this model requires.
 
@@ -1144,13 +1169,15 @@ class Model(Sbase, FrozenClass):
         `Document._create_sbml`. Every `Sbase` reachable from the model is
         walked, once for all packages, see `_iter_sbases_with_model`, rather
         than a list of the places an element can be nested in, which would
-        miss the next one. What makes content comp content is stated in
-        `_has_comp_content`.
+        miss the next one.
+
+        Nested elements can require comp through `port` or `replacedBy` even
+        when the model has no explicit comp lists. Only writable ports count.
+        As in the writer, `Sbase._port_loss` checks whether the reference
+        is valid for the target document.
 
         Args:
-            level: the SBML level of the document being written, which a port
-                decides by how it names its element; required for the same
-                reason as in `_has_comp_content`
+            level: the SBML level of the document being written
             version: the SBML version of the document being written
 
         Returns:
@@ -1159,6 +1186,13 @@ class Model(Sbase, FrozenClass):
             since the content says that it is fbc content and not which
             version of fbc writes it
         """
+        packages = self._model_packages()
+        for sbase, in_model in _iter_sbases_with_model(self):
+            _collect_element_packages(packages, sbase, in_model, level, version)
+        return packages
+
+    def _model_packages(self) -> set[Package]:
+        """Packages required by fields and lists on the model itself."""
         packages: set[Package] = set()
         if (
             self.submodels
@@ -1176,41 +1210,13 @@ class Model(Sbase, FrozenClass):
         # neither claim leaves `strict` at `None`. A model definition counts
         # alike, it writes `fbc:strict` as the model of the document does, see
         # `ModelDefinition._create_sbml`.
-        if self.strict is not None:
+        if (
+            self.strict is not None
+            or self.gene_products
+            or self.objectives
+            or self.user_defined_constraints
+        ):
             packages.add(Package.FBC_V3)
-
-        for sbase, in_model in _iter_sbases_with_model(self):
-            if Package.COMP_V1 not in packages and (
-                # a port which cannot be written is not comp content
-                (
-                    getattr(sbase, "port", None) not in (None, False)
-                    and sbase._port_loss(in_model, level, version) is None
-                )
-                or bool(getattr(sbase, "replacedBy", None))
-            ):
-                packages.add(Package.COMP_V1)
-            if getattr(sbase, "uncertainties", None):
-                packages.add(Package.DISTRIB_V1)
-            if (
-                # the key-value pairs of fbc version 3, which any element can
-                # carry, and the three fbc lists of a model
-                getattr(sbase, "keyValuePairs", None)
-                or isinstance(sbase, (GeneProduct, Objective, UserDefinedConstraint))
-                # the fbc attributes of a species and of a reaction
-                or (
-                    isinstance(sbase, Species)
-                    and (sbase.charge is not None or sbase.chemicalFormula is not None)
-                )
-                or (
-                    isinstance(sbase, Reaction)
-                    and (
-                        sbase.lowerFluxBound
-                        or sbase.upperFluxBound
-                        or sbase.geneProductAssociation
-                    )
-                )
-            ):
-                packages.add(Package.FBC_V3)
 
         return packages
 
@@ -1229,7 +1235,8 @@ class Model(Sbase, FrozenClass):
             the merged model
 
         Raises:
-            ValueError: if no models are provided or a model is a ModelDefinition
+            ValueError: if no models are provided, a model is a ModelDefinition,
+                or two definitions give the same unit ID different factors
         """
         if isinstance(models, Model):
             _check_document_model(models)
@@ -1241,6 +1248,7 @@ class Model(Sbase, FrozenClass):
         # units are collected over all models and deduplicated by their id, so
         # that two models which define the same unit do not write it twice
         udefs: dict[str, UnitDefinition] = {}
+        owners: dict[str, str | None] = {}
         creators: dict[Creator, Any] = {}  # using a dict to keep order of insertion
         for m2 in models:
             _check_document_model(m2)
@@ -1248,9 +1256,31 @@ class Model(Sbase, FrozenClass):
                 if key == "_preservation_diagnostics":
                     model._preservation_diagnostics += value
                     continue
-                # None means automatic history dates. Preserve that distinction
-                # from an explicitly empty modified list (no timestamps).
-                if key in {"created", "modified"} and value is None:
+                if value is None:
+                    continue
+                if key == "_list_metadata":
+                    for tag, metadata in value.items():
+                        if tag in model.list_metadata:
+                            raise ValueError(
+                                f"Conflicting metadata for '{tag}' in merged models."
+                            )
+                        model.list_metadata[tag] = deepcopy(metadata)
+                    continue
+                if key == "_reader_backend":
+                    if model._reader_backend is None:
+                        model._reader_backend = value
+                    elif model._reader_backend != value:
+                        model._reader_backend = "mixed"
+                    continue
+                if key == "_reader_fallbacks":
+                    model._reader_fallbacks += value
+                    continue
+                if key == "model_units":
+                    if model.model_units is None:
+                        model.model_units = ModelUnits()
+                    for dimension, unit in vars(value).items():
+                        if unit is not None:
+                            setattr(model.model_units, dimension, deepcopy(unit))
                     continue
                 kind = m2._keys.get(key, None)
                 # lists of higher modules are extended
@@ -1271,13 +1301,23 @@ class Model(Sbase, FrozenClass):
                 # the model it was merged from do not share one object
                 elif key == "units":
                     for udef in m2.units:
-                        if udef.sid:
-                            udefs[udef.sid] = deepcopy(udef)
+                        if not udef.sid:
+                            continue
+                        prior = udefs.get(udef.sid)
+                        if prior is not None and _unit_signature(
+                            prior
+                        ) != _unit_signature(udef):
+                            raise ValueError(
+                                f"Conflicting unit '{udef.sid}' in models "
+                                f"'{owners[udef.sid]}' and '{m2.sid}'."
+                            )
+                        udefs[udef.sid] = deepcopy(udef)
+                        owners[udef.sid] = m2.sid
                 elif key == "creators":
                     if m2.creators:
                         for c in m2.creators:
                             creators[c] = None
-                # !everything else is overwritten
+                # Explicit scalar values, including False, override earlier ones.
                 else:
                     setattr(model, key, value)
 
@@ -1609,6 +1649,7 @@ class Document(Sbase):
             the created libsbml.SBMLDocument
         """
         with (
+            metaid_scope(self),
             annotator.collect_resource_losses(),
             collect_attribute_losses(),
             collect_content_losses(),
@@ -1733,94 +1774,27 @@ class FactoryResult:
     diagnostics: tuple[ConstructionDiagnostic, ...] = ()
     preservation_diagnostics: tuple[ConstructionDiagnostic, ...] = ()
     report_path: Path | None = None
+    writer_backend: Literal["rust", "libsbml"] | None = None
+    writer_fallbacks: tuple[str, ...] = ()
 
 
-def create_model(
-    model: Model | Iterable[Model],
+def _write_model(
+    m: Model,
     filepath: Path,
-    sbml_level: int = SBML_LEVEL,
-    sbml_version: int = SBML_VERSION,
-    validate: bool = True,
-    validation_options: ValidationOptions | None = None,
-    show_sbml: bool = False,
-    annotations: Path | None = None,
-    create_antimony: bool = False,
-    create_markdown: bool = False,
-    raise_on_error: bool = False,
-    strict: bool = False,
-    strict_preservation: bool = False,
+    sbml_level: int,
+    sbml_version: int,
+    strict: bool,
+    annotations: Path | None,
     *,
-    create_report: bool = False,
-) -> FactoryResult:
-    """Create SBML model from models.
-
-    For multiple definitions, `Model.merge_definitions` combines their elements
-    in memory before writing a single SBML document.
-
-    Additional model annotations can be provided via a file.
-
-    Optional Antimony, Markdown and HTML outputs use the final SBML file.
-    Their paths are available on the returned `FactoryResult`.
-
-    :param model: Model or iterable of Model instances which are merged in single model
-    :param filepath: Path to write the SBML model to
-    :param sbml_level: set SBML level for model generation
-    :param sbml_version: set SBML version for model generation
-    :param validate: boolean flag to validate the SBML file
-    :param validation_options: options for model validation
-    :param show_sbml: print the created SBML with syntax highlighting on the console of the package, see `sbmlutils.console`
-    :param annotations: Path to annotations file
-    :param create_antimony: write the antimony serialization to `*.ant`
-    :param create_markdown: export the ODE system to `*.md` with sbmlsim-core
-    :param create_report: write a standalone SBML4Humans report to `*.html`
-    :param raise_on_error: validate the final file and raise if it has errors,
-        even when `validate=False`; the file remains available for diagnosis
-
-    :param strict: reject reported construction losses and undeclared assignment
-        targets before writing; independent of final SBML validation
-
-    :param strict_preservation: reject known parser losses before writing
-
-    :return: FactoryResult
-
-    :raises ValueError: if `model` is neither a `Model` nor an iterable of them,
-        or `raise_on_error=True` and validation fails (`SBMLValidationError`,
-        whose `result` contains the findings)
-    :raises PreservationError: if strict preservation rejects known parser losses
-        before output is constructed or written
-    :raises ConstructionError: if `strict=True` and construction reports losses
-        or undeclared assignment targets; no output is written by this call
-    :raises OSError: if the SBML could not be written to `filepath`, see
-        `write_sbml`. The parent directory is created if it does not exist.
-        Validation only raises when `raise_on_error=True`. Otherwise the final
-        validation result is returned in `FactoryResult.validation`, or `None`
-        when validation was skipped.
-    """
-    filepath = Path(filepath)
-    for enabled, suffix in (
-        (create_antimony, ".ant"),
-        (create_markdown, ".md"),
-        (create_report, ".html"),
-    ):
-        if enabled:
-            check_output_path(filepath, filepath.with_suffix(suffix))
-    if validation_options is None:
-        validation_options = ValidationOptions()
-    start = time.perf_counter()
-
-    # merge models (a Model is iterable itself, so it is checked first)
-    m: Model
-    if isinstance(model, Model):
-        m = model
-    elif isinstance(model, Iterable):
-        m = Model.merge_definitions(model)
-    else:
-        raise ValueError(f"Unsupported `model` type: {type(model)}")
-
-    if strict_preservation and m.preservation_diagnostics:
-        raise PreservationError(m.preservation_diagnostics)
-
-    # create and write SBML; creating the document and annotating it from a
+    prepare: bool,
+) -> tuple[
+    tuple[ConstructionDiagnostic, ...],
+    Literal["rust", "libsbml"],
+    tuple[str, ...],
+    RustDocument | None,
+]:
+    """Construct and serialize one model, keeping diagnostics local to this write."""
+    # Creating the document and annotating it from a
     # file both write annotation resources, and one call writes one document,
     # so both report into one collector, see `collect_resource_losses`. The
     # attributes the document has no place for and the content its fbc
@@ -1845,17 +1819,21 @@ def create_model(
             else None
         )
         written = False
+        prepared = None
+        first_fallback = 0
         if session := current_session():
+            first_fallback = len(session.fallbacks)
             from sbmlutils._native.strict import supports_strict
             from sbmlutils._native.writer import try_write
 
             if strict and not supports_strict(definition):
-                session.fallbacks.append("write: strict construction requires libSBML")
+                session.fallback("write: strict construction requires libSBML")
             else:
-                written = try_write(
+                written, prepared = try_write(
                     session,
                     definition,
                     filepath,
+                    prepare=prepare,
                     before_write=check_construction if strict else None,
                     external=external,
                 )
@@ -1872,8 +1850,163 @@ def create_model(
             # Release the native tree before validation reads the file into a new one.
             del doc
 
-    # printed after the scopes reported their findings, which belong to the
-    # writing; the validation of the file follows
+    reasons = tuple(session.fallbacks[first_fallback:]) if session else ()
+    return construction.diagnostics, "rust" if written else "libsbml", reasons, prepared
+
+
+def create_model(
+    model: Model | Iterable[Model],
+    filepath: Path,
+    sbml_level: int = SBML_LEVEL,
+    sbml_version: int = SBML_VERSION,
+    validate: bool = True,
+    validation_options: ValidationOptions | None = None,
+    show_sbml: bool = False,
+    annotations: Path | None = None,
+    create_antimony: bool = False,
+    create_markdown: bool = False,
+    raise_on_error: bool = False,
+    strict: bool = False,
+    strict_preservation: bool = False,
+    *,
+    create_report: bool = False,
+    atomic: bool = False,
+    reference_validation: bool | None = None,
+) -> FactoryResult:
+    """Create SBML model from models.
+
+    For multiple definitions, `Model.merge_definitions` combines their elements
+    in memory before writing a single SBML document.
+
+    Additional model annotations can be provided via a file.
+
+    Optional Antimony, Markdown and HTML outputs use the final SBML file.
+    Their paths are available on the returned `FactoryResult`.
+
+    :param model: Model or iterable of Model instances which are merged in single model
+    :param filepath: Path to write the SBML model to
+    :param sbml_level: set SBML level for model generation
+    :param sbml_version: set SBML version for model generation
+    :param validate: boolean flag to validate the SBML file
+    :param validation_options: options for model validation
+    :param show_sbml: print the created SBML with syntax highlighting on the console of the package, see `sbmlutils.console`
+    :param annotations: Path to annotations file
+    :param create_antimony: write the antimony serialization to `*.ant`
+    :param create_markdown: export the ODE system to `*.md` with sbmlsim-core
+    :param create_report: write a standalone SBML4Humans report to `*.html`
+    :param raise_on_error: validate the final file and raise if it has errors,
+        even when `validate=False`. By default the file remains available for diagnosis.
+    :param atomic: stage and validate the SBML before replacing the destination.
+        Implies `raise_on_error=True`. Optional exports run after replacement.
+    :param reference_validation: set True to require libSBML. Otherwise the
+        selected options apply equally to regular, raising and atomic writes.
+
+    :param strict: reject reported construction losses and undeclared assignment
+        targets before writing; independent of final SBML validation
+
+    :param strict_preservation: reject known parser losses before writing
+
+    :return: FactoryResult
+
+    :raises ValueError: if `model` is neither a `Model` nor an iterable of them,
+        or `raise_on_error=True` and validation fails (`SBMLValidationError`,
+        whose `result` contains the findings)
+    :raises PreservationError: if strict preservation rejects known parser losses
+        before output is constructed or written
+    :raises ConstructionError: if `strict=True` and construction reports losses
+        or undeclared assignment targets; no output is written by this call
+    :raises OSError: if the SBML could not be written to `filepath`, see
+        `write_sbml`. The parent directory is created if it does not exist.
+        Validation raises with `raise_on_error=True` or `atomic=True`. Otherwise the final
+        validation result is returned in `FactoryResult.validation`, or `None`
+        when validation was skipped.
+    """
+    filepath = Path(filepath)
+    for enabled, suffix in (
+        (create_antimony, ".ant"),
+        (create_markdown, ".md"),
+        (create_report, ".html"),
+    ):
+        if enabled:
+            check_output_path(filepath, filepath.with_suffix(suffix))
+    raise_on_error = raise_on_error or atomic
+    if validation_options is None:
+        validation_options = ValidationOptions()
+    if reference_validation:
+        validation_options = validation_options.for_final_output()
+    start = time.perf_counter()
+
+    # merge models (a Model is iterable itself, so it is checked first)
+    m: Model
+    if isinstance(model, Model):
+        m = model
+    elif isinstance(model, Iterable):
+        m = Model.merge_definitions(model)
+    else:
+        raise ValueError(f"Unsupported `model` type: {type(model)}")
+
+    if strict_preservation and m.preservation_diagnostics:
+        raise PreservationError(m.preservation_diagnostics)
+
+    validation: ValidationResult | None = None
+    with ExitStack() as cleanup:
+        target = filepath
+        if atomic:
+            filepath.parent.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(
+                dir=filepath.parent, suffix=filepath.suffix, delete=False
+            ) as tmp:
+                target = Path(tmp.name)
+            cleanup.callback(target.unlink, missing_ok=True)
+        output = target
+        if atomic and filepath.suffix == ".zip":
+            # The ZIP member name comes from the filename. Move the archive
+            # beside its destination before resolving relative comp sources.
+            directory = cleanup.enter_context(TemporaryDirectory(dir=filepath.parent))
+            output = Path(directory) / filepath.name
+        check_output = validate or raise_on_error or bool(reference_validation)
+        diagnostics, writer_backend, writer_fallbacks, prepared = _write_model(
+            m,
+            output,
+            sbml_level,
+            sbml_version,
+            strict,
+            annotations,
+            prepare=check_output and validation_options._rust_enabled(),
+        )
+        if output != target:
+            output.replace(target)
+        if check_output:
+            from sbmlutils.io.sbml import _validate_sbml, validate_sbml
+
+            if prepared is not None:
+                validation = _validate_sbml(
+                    target,
+                    validation_options,
+                    str(filepath.resolve()),
+                    prepared=prepared,
+                )
+                del prepared
+            elif atomic:
+                validation = validate_sbml(
+                    target, validation_options, title=str(filepath.resolve())
+                )
+            else:
+                validation = validate_sbml(
+                    target, validation_options=validation_options
+                )
+            if raise_on_error and not validation.is_valid():
+                action = "prepared for" if atomic else "written to"
+                raise SBMLValidationError(
+                    validation,
+                    f"SBML {action} '{filepath}' failed validation with "
+                    f"{validation.error_count} error(s).",
+                )
+        if atomic:
+            if filepath.is_file():
+                target.chmod(filepath.stat().st_mode & 0o777)
+            target.replace(filepath)
+
     console.print(
         Text.assemble(
             ("SBML", "bold"),
@@ -1882,25 +2015,6 @@ def create_model(
             (f"  model '{m.sid}', {time.perf_counter() - start:.2f} s", "dim"),
         )
     )
-
-    # Check the serialized final file: libsbml checks constructed documents
-    # differently, especially when external comp models are involved.
-    validation: ValidationResult | None = None
-    if validate or raise_on_error:
-        from sbmlutils.io.sbml import validate_sbml
-
-        validation = validate_sbml(
-            filepath,
-            validation_options=validation_options.for_final_output()
-            if raise_on_error
-            else validation_options,
-        )
-        if raise_on_error and not validation.is_valid():
-            raise SBMLValidationError(
-                validation,
-                f"SBML written to '{filepath}' failed validation with "
-                f"{validation.error_count} error(s).",
-            )
 
     # Convert the final file, including any annotations.
     antimony_path: Path | None = None
@@ -1922,9 +2036,7 @@ def create_model(
 
     # print created sbml
     if show_sbml:
-        console.print(
-            Syntax(filepath.read_text(encoding="utf-8"), "xml", word_wrap=True)
-        )
+        console.print(Syntax(read_text(filepath), "xml", word_wrap=True))
 
     logger.debug("Model '%s' created in %.2f s", m.sid, time.perf_counter() - start)
 
@@ -1935,6 +2047,8 @@ def create_model(
         markdown_path=markdown_path,
         report_path=report_path,
         validation=validation,
-        diagnostics=construction.diagnostics,
+        diagnostics=diagnostics,
+        writer_backend=writer_backend,
+        writer_fallbacks=writer_fallbacks,
         preservation_diagnostics=m.preservation_diagnostics,
     )

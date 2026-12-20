@@ -82,8 +82,8 @@ def _links(
         segment = _node(
             "layout:curveSegment",
             [
-                _node("layout:start", x=start[0], y=start[1], z=0),
-                _node("layout:end", x=end[0], y=end[1], z=0),
+                _node("layout:start", x=start[0], y=start[1], z=start[2]),
+                _node("layout:end", x=end[0], y=end[1], z=end[2]),
             ],
         )
         segment["attributes"] = {"xsi:type": "LineSegment"}

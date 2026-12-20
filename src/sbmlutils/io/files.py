@@ -18,6 +18,8 @@ is used.
 
 import bz2
 import gzip
+import os
+import re
 import zipfile
 import zlib
 from pathlib import Path
@@ -45,15 +47,20 @@ def is_file(source: Path | str) -> bool:
         return False
 
 
+_XML_START = re.compile(r"[\ufeff \t\r\n]*<")
+
+
 def is_xml_source(source: Path | str) -> bool:
     """Recognize XML content, including namespace-prefixed or malformed SBML.
 
     An existing string filename takes precedence; a Path always names a file.
     """
+    # Match the prefix in place. Constructing a Path splits a whole XML
+    # document at every slash, including each closing tag and resource URL.
     return (
         isinstance(source, str)
-        and source.lstrip("\ufeff \t\r\n").startswith("<")
-        and not is_file(source)
+        and _XML_START.match(source) is not None
+        and not os.path.isfile(source)  # noqa: PTH113
     )
 
 
@@ -147,6 +154,11 @@ def read_text(path: Path, *, max_bytes: int | None = None) -> str:
             requires
         ValueError: if the decompressed content exceeds `max_bytes`
     """
+    return read_bytes(path, max_bytes=max_bytes).decode("utf-8-sig")
+
+
+def read_bytes(path: Path, *, max_bytes: int | None = None) -> bytes:
+    """Read decompressed bytes, retaining the file's original XML encoding."""
     content: bytes
     try:
         if path.suffix == ".gz":
@@ -164,7 +176,7 @@ def read_text(path: Path, *, max_bytes: int | None = None) -> str:
         # a truncated or corrupt stream, which is no `OSError` of its own
         raise OSError(f"'{path}' could not be decompressed: {err}") from err
 
-    return content.decode("utf-8-sig")
+    return content
 
 
 def _read_zip_entry(path: Path, *, max_bytes: int | None = None) -> bytes:
@@ -181,8 +193,12 @@ def _read_zip_entry(path: Path, *, max_bytes: int | None = None) -> bytes:
         names = archive.namelist()
         if not names:
             raise OSError(f"zip archive has no entry: '{path}'")
-        with archive.open(names[0]) as stream:
-            return _read_limited(stream, max_bytes)
+        try:
+            with archive.open(names[0]) as stream:
+                return _read_limited(stream, max_bytes)
+        except RuntimeError as err:
+            # zipfile reports encrypted and unsupported entries as RuntimeError.
+            raise OSError(f"Cannot read ZIP entry in '{path}': {err}") from err
 
 
 def write_text(path: Path, text: str) -> None:

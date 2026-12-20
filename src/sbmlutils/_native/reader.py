@@ -3,15 +3,14 @@
 from pathlib import Path
 from typing import Any
 
-import libsbml
-
 from sbmlutils import factory as f
 from sbmlutils._native import Session, current_core, packages
 from sbmlutils._native.metadata import read_metadata
 from sbmlutils.factory._core import _ParsedFormula
-from sbmlutils.native import _xml
+from sbmlutils.factory._lists import LIST_OWNERS
+from sbmlutils.native import RustDocument, _xml
 from sbmlutils.parser import _record_document_metadata
-from sbmlutils.reaction_equation import EquationPart, ReactionEquation
+from sbmlutils.reaction_equation import ReactionEquation, SpeciesReference
 from sbmlutils.validation import ValidationOptions, collect_construction_diagnostics
 
 
@@ -26,47 +25,67 @@ def _notes(row: dict[str, Any]) -> str | None:
 
 
 def _metadata(
-    row: dict[str, Any], *, uncertainties: bool = True, model: bool = False
+    row: dict[str, Any],
+    *,
+    uncertainties: bool = True,
+    model: bool = False,
+    lists: bool = False,
 ) -> dict[str, Any]:
-    if row.get("extensions", {}).keys() - {
-        "notes",
-        "attributes",
-        "children",
-        "annotation",
-    }:
-        raise ValueError("unsupported metadata or package content")
+    ext = row.get("extensions")
     sbo = row.get("sbo_term")
-    return {
+    fields: dict[str, Any] = {
         "sid": row.get("id"),
         "name": row.get("name"),
         "metaId": row.get("meta_id"),
         "sboTerm": f"SBO:{sbo:07d}" if sbo is not None else None,
-        "notes": _notes(row),
-        **read_metadata(row, model=model),
-        **({"uncertainties": []} if uncertainties else {}),
     }
+    if uncertainties:
+        fields["uncertainties"] = []
+    if ext:
+        if (not lists and "lists" in ext) or ext.keys() - {
+            "lists",
+            "notes",
+            "attributes",
+            "children",
+            "annotation",
+        }:
+            raise ValueError("unsupported metadata or package content")
+        fields["notes"] = _notes(row)
+        fields.update(read_metadata(row, model=model))
+    else:
+        fields["annotations"] = []
+        fields["keyValuePairs"] = []
+    return fields
 
 
-def _math(xml: str | None) -> str:
+def _list_fields(owner: f.Sbase, row: dict[str, Any]) -> None:
+    """Preserve list fields on the owner even when it has no other metadata."""
+    if ext := row.get("extensions"):
+        for tag, fields in ext.get("lists", {}).items():
+            if tag not in LIST_OWNERS:
+                raise ValueError(f"unsupported list {tag}")
+            owner.list_metadata[tag] = f.Sbase(**_metadata(fields))
+
+
+def _math(xml: str | dict[str, str] | None) -> str:
+    if isinstance(xml, dict):
+        return _ParsedFormula.from_mathml(xml["mathml"], xml["formula"])
     if xml is None:
         raise ValueError("unset math")
     core = current_core()
-    if core is not None and hasattr(core, "mathml_formula"):
-        return _ParsedFormula.from_mathml(xml, core.mathml_formula(xml))
-    ast = libsbml.readMathMLFromString(xml)
-    if ast is None or not ast.isWellFormedASTNode():
-        raise ValueError("unrecognized MathML")
-    return _ParsedFormula(ast)
+    if core is None or not hasattr(core, "mathml_formula"):
+        raise ValueError("requires native MathML support")
+    return _ParsedFormula.from_mathml(xml, core.mathml_formula(xml))
 
 
-def _optional_math(xml: str | None) -> str | None:
+def _optional_math(xml: str | dict[str, str] | None) -> str | None:
     return None if xml is None else _math(xml)
 
 
 def _reaction(row: dict[str, Any]) -> f.Reaction:
-    def refs(key: str) -> list[EquationPart]:
+    def refs(key: str) -> list[SpeciesReference]:
         return [
-            EquationPart(
+            SpeciesReference(
                 species=ref["species"],
                 stoichiometry=ref.get("stoichiometry"),
                 constant=ref.get("constant", True),
@@ -78,13 +97,8 @@ def _reaction(row: dict[str, Any]) -> f.Reaction:
     law = None
     if "math" in row or row.get("empty_kinetic_law"):
         metadata = row.get("kinetic_law_metadata", {})
-        # libSBML leaves an empty list after promotion in L3V2. Factory
-        # objects model both an absent list and an empty one as [].
-        ext = metadata.get("extensions", {})
-        if ext.get("lists") == {"listOfLocalParameters": {}}:
-            del ext["lists"]
         law = f.KineticLaw(
-            **_metadata(metadata),
+            **_metadata(metadata, lists=True),
             math=_optional_math(row.get("math")),
             local_parameters=[
                 f.LocalParameter(
@@ -93,7 +107,8 @@ def _reaction(row: dict[str, Any]) -> f.Reaction:
                 for p in row["local_parameters"]
             ],
         )
-    return f.Reaction(
+        _list_fields(law, metadata)
+    reaction = f.Reaction(
         equation=ReactionEquation(
             refs("reactants"), refs("products"), [*refs("modifiers")], row["reversible"]
         ),
@@ -101,13 +116,15 @@ def _reaction(row: dict[str, Any]) -> f.Reaction:
         fast=row.get("fast", False),
         reversible=row["reversible"],
         compartment=row.get("compartment"),
-        **_metadata(row),
+        **_metadata(row, lists=True),
     )
+    _list_fields(reaction, row)
+    return reaction
 
 
 def _event(row: dict[str, Any]) -> f.Event:
     empty = row.get("empty_math", ())
-    return f.Event(
+    event = f.Event(
         trigger=f.Trigger(
             **_metadata(row.get("trigger_metadata", {})),
             math=_optional_math(row.get("trigger")),
@@ -136,8 +153,10 @@ def _event(row: dict[str, Any]) -> f.Event:
             )
             for a in row["assignments"]
         ],
-        **_metadata(row),
+        **_metadata(row, lists=True),
     )
+    _list_fields(event, row)
+    return event
 
 
 def _number(value: float | str | None) -> float | None:
@@ -151,7 +170,7 @@ def _number(value: float | str | None) -> float | None:
 
 def _model(data: dict[str, Any]) -> f.Model:
     model = f.Model(
-        **_metadata(data, uncertainties=False, model=True),
+        **_metadata(data, uncertainties=False, model=True, lists=True),
         conversionFactor=data.get("conversion_factor"),
         model_units=f.ModelUnits(
             **{
@@ -160,16 +179,25 @@ def _model(data: dict[str, Any]) -> f.Model:
             }
         ),
     )
+    _list_fields(model, data)
     model.parsed = True
     for u in data["units"]:
-        if any("metadata" in factor for factor in u["factors"]):
-            raise ValueError("unit factor metadata")
+        factors = []
+        for factor in u["factors"]:
+            fields = factor.get("metadata")
+            if fields is not None:
+                if fields.get("extensions", {}).keys() - {"annotation", "notes"}:
+                    raise ValueError("unsupported unit factor extensions")
+                factor = factor.copy()
+                factor["metadata"] = f.Sbase(**_metadata(fields))
+            factors.append(f.Unit(**factor))
         model.units.append(
             f.UnitDefinition(
-                units=[f.Unit(**factor) for factor in u["factors"]],
-                **_metadata(u, uncertainties=False),
+                units=factors,
+                **_metadata(u, uncertainties=False, lists=True),
             )
         )
+        _list_fields(model.units[-1], u)
     for p in data["parameters"]:
         model.parameters.append(
             f.Parameter(
@@ -246,18 +274,36 @@ def try_read(
     session: Session,
     source: Path | str,
     *,
+    prepared: RustDocument | None = None,
     promote: bool = False,
     strict_preservation: bool,
     validation_options: ValidationOptions | None,
 ) -> f.Model | None:
     """Delegate incompatible inputs to the full parser before returning a model."""
     try:
-        xml = _xml(source)
+        xml = (
+            source if prepared is not None and isinstance(source, str) else _xml(source)
+        )
         if promote:
+            prepared = None
             if not hasattr(session.core, "promote_local_variables"):
                 raise ValueError("local parameter promotion")
             xml = session.core.promote_local_variables(xml)
-        data = session.core.decode_document(xml)
+        # New providers format Core expressions while the XML tree is in memory.
+        if (
+            prepared is None
+            and validation_options is not None
+            and validation_options._rust_enabled()
+            and hasattr(session.core, "Document")
+        ):
+            prepared = session.core.Document(xml)
+        if prepared is not None:
+            data = prepared.decode_factory()
+        else:
+            decode = getattr(
+                session.core, "decode_factory", session.core.decode_document
+            )
+            data = decode(xml)
         upgrade_fbc = data.get("packages", {}).get("fbc") == 1 and hasattr(
             session.core, "decode_fbc_v2"
         )
@@ -272,8 +318,6 @@ def try_read(
         if upgrade_fbc:
             # FBC v1 makes no strictness claim. Only the v2 writer needs a boolean.
             model.strict = None
-        if validation_options is not None and model.external_model_definitions:
-            raise ValueError("validate external references relative to the source file")
         if document := data.get("document"):
             ext = document.get("extensions", {})
             if document.keys() - {"extensions", "meta_id", "sbo_term"} or ext.keys() - {
@@ -293,18 +337,36 @@ def try_read(
                     _record_document_metadata()
                 model._preservation_diagnostics = preservation.diagnostics
     except (OSError, ValueError) as error:
-        session.fallbacks.append(f"read: {error}")
+        session.fallback(f"read: {error}")
         return None
     if validation_options is not None:
         from sbmlutils.io import files, validate_sbml
 
-        # Validate the same decoded snapshot. External models have already
-        # fallen back to the file reader for relative model resolution.
-        title = (
-            "SBML string"
-            if files.is_xml_source(source)
-            else str(Path(source).resolve())
-        )
-        validate_sbml(xml, validation_options, title, allow_external_models=False)
+        # Retain the document location for relative comp sources.
+        path = None if files.is_xml_source(source) else Path(source).resolve()
+        title = str(path) if path else "SBML string"
+        if path and model.external_model_definitions:
+            from sbmlutils._native.validation import try_validate
+
+            if not validation_options._rust_enabled():
+                validate_sbml(path, validation_options)
+            elif (
+                try_validate(
+                    session.core,
+                    xml,
+                    validation_options,
+                    title,
+                    source_path=path,
+                    prepared=prepared,
+                )
+                is None
+            ):
+                # The reference reader needs the original file location.
+                session.fallback("validate: unsupported hierarchy")
+                validate_sbml(path, validation_options.for_final_output())
+        else:
+            validate_sbml(
+                prepared if prepared is not None else xml, validation_options, title
+            )
     session.reads += 1
     return model

@@ -1,8 +1,6 @@
 # Notes
 
-SBML notes are the human readable description of an element. The specification requires them to be valid XHTML, which is unpleasant to write by hand.
-
-`sbmlutils` accepts markdown and converts it, so the description is written the way documentation is written:
+Use notes to explain a modeling choice or tell readers where a value came from. Write the text in Markdown and sbmlutils will convert it to the XHTML that SBML expects. For links that software can interpret, add [annotations](annotations.md) as well.
 
 ```python
 from sbmlutils.factory import Model, Species
@@ -43,7 +41,7 @@ notes = Notes("# Heading\n\nSome *text*.")
 sbase.setNotes(notes.xml)
 ```
 
-`NotesFormat.HTML` takes the string as XHTML and does not render it. SBML allows three forms of notes: a `<body>` and a complete XHTML document rooted at `<html>`, the form CellDesigner writes, are kept as they are, and a sequence of elements such as `<p>` is wrapped into a `<body>`:
+If you already have XHTML, choose `NotesFormat.HTML`. A `<body>` or a complete `<html>` document stays intact. The writer wraps fragments such as `<p>` in a `<body>`.
 
 ```python
 Notes("<p>already xhtml</p>", format=NotesFormat.HTML)

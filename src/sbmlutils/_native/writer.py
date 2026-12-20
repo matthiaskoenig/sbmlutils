@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from math import isfinite, isnan
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import libsbml
 
@@ -11,10 +11,14 @@ from sbmlutils import factory as f
 from sbmlutils._native import Session, packages
 from sbmlutils._native.metadata import apply_external, write_metadata
 from sbmlutils.factory._core import _ParsedFormula, _sbo_term
-from sbmlutils.factory.model import _report_never_changed
+from sbmlutils.factory.model import _collect_element_packages, _report_never_changed
 from sbmlutils.io import files
 from sbmlutils.metadata.annotator import ExternalAnnotation
-from sbmlutils.reaction_equation import EquationPart
+from sbmlutils.reaction_equation import SpeciesReference
+from sbmlutils.utils import metaid_scope, register_metaid
+
+if TYPE_CHECKING:
+    from sbmlutils.native import RustDocument
 
 _unit = f.UnitDefinition.get_uid_for_unit
 
@@ -29,12 +33,22 @@ def _number(value: float | str | None) -> float | str | None:
 
 
 def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, Any]:
-    def _named(obj: Any) -> dict[str, Any]:
+    def _named(obj: Any, *, core_value: bool = False) -> dict[str, Any]:
         """Decline any metadata that the portable writer cannot carry yet."""
         if getattr(obj, "port", None):
             raise ValueError("unsupported metadata or automatic port")
-        if hints is not None and isinstance(obj, f.Sbase):
-            hints.append(obj)
+        if isinstance(obj, f.Sbase):
+            if hints is not None:
+                hints.append(obj)
+            # Exact Core parameter and compartment types can only use packages
+            # through SBase extensions. Other owners may carry package fields.
+            if not required and (
+                not core_value
+                or obj.replacedBy
+                or obj.uncertainties
+                or obj.keyValuePairs
+            ):
+                _collect_element_packages(required, obj, True, 3, version)
         row: dict[str, Any] = {}
         if obj.notes is not None:
             if not obj.notes.startswith(("<body", "<html")):
@@ -48,6 +62,7 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
             if not libsbml.SyntaxChecker.isValidXMLID(obj.metaId):
                 raise ValueError("invalid XML metaid")
             row["meta_id"] = obj.metaId
+            register_metaid(obj.metaId)
         if obj.sboTerm is not None:
             term = _sbo_term(obj.sboTerm)
             if (
@@ -57,14 +72,26 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
             ):
                 raise ValueError("nonstandard SBO term")
             row["sbo_term"] = int(term[4:])
-        write_metadata(obj, row, document.sbml_version)
+        # Models still check history dates even without any creators.
+        if (
+            obj.annotations
+            or obj.keyValuePairs
+            or obj._annotation_extra
+            or isinstance(obj, f.Model)
+        ):
+            write_metadata(obj, row, version)
+        if owned := getattr(obj, "_list_metadata", None):
+            lists = {k: _named(v) for k, v in owned.items() if ":" not in k}
+            if lists:
+                row.setdefault("extensions", {})["lists"] = lists
         return row
 
-    def _ref(part: EquationPart, *, modifier: bool = False) -> dict[str, Any]:
+    def _ref(part: SpeciesReference, *, modifier: bool = False) -> dict[str, Any]:
         row = _named(part)
         row["species"] = part.species
         if not modifier:
-            row.update(stoichiometry=part.stoichiometry, constant=part.constant)
+            row["stoichiometry"] = part.stoichiometry
+            row["constant"] = part.constant
         return row
 
     m = document.model
@@ -75,86 +102,122 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
         raise ValueError("model-scoped algebraic authoring hints")
     m._check_fields()
     version = document.sbml_version
+    # Core owners already pass through _named. Only walk the whole graph
+    # when there is package content, which can itself own more extensions.
+    required = m._model_packages()
+    required.update(m.packages)
     data = _named(m)
-    data.update(
-        version=version,
-        level3_formulas=True,
-        document_notes=document.notes,
-        conversion_factor=m.conversionFactor,
-    )
+    data["version"] = version
+    data["level3_formulas"] = True
+    if document.notes is not None:
+        data["document_notes"] = document.notes
+    if m.conversionFactor is not None:
+        data["conversion_factor"] = m.conversionFactor
     if m.model_units:
         for key in ("time", "extent", "substance", "volume", "length", "area"):
-            data[f"{key}_units"] = _unit(getattr(m.model_units, key))
+            if (unit := _unit(getattr(m.model_units, key))) is not None:
+                data[f"{key}_units"] = unit
 
     units = []
     for u in m.units:
         if u.units is None and isinstance(u.definition, int):
             continue
         if u.units is None and isinstance(u.definition, str):
-            units.append(dict(**_named(u), expression=u.definition))
+            row = _named(u)
+            row["expression"] = u.definition
+            units.append(row)
             continue
         factors = u.units if u.units is not None else u._units_from_definition()
-        units.append(dict(**_named(u), factors=[vars(factor) for factor in factors]))
+        encoded = []
+        for factor in factors:
+            row = vars(factor).copy()
+            metadata = row.pop("metadata")
+            if metadata is not None:
+                if (
+                    metadata.uncertainties
+                    or metadata.replacedBy
+                    or (version == 1 and (metadata.sid or metadata.name))
+                ):
+                    raise ValueError("unit factor extensions require libSBML")
+                row["metadata"] = _named(metadata)
+            encoded.append(row)
+        row = _named(u)
+        row["factors"] = encoded
+        units.append(row)
     data["units"] = units
 
-    params: dict[str, bool] = {}
+    # Index known targets only when needed. Initial assignments can name
+    # constant parameters, but rules on them require the reference writer.
+    check_targets = bool(m.assignments or m.rules or m.rate_rules)
+    target_is_constant_parameter: dict[str, bool] = {}
     parameters = []
     for p in m.parameters:
         if type(p) is not f.Parameter or isinstance(p.value, str):
             raise ValueError("custom parameter or implicit assignment")
-        params[p.sid] = p.constant
-        parameters.append(
-            dict(
-                **_named(p),
-                value=_number(p.value),
-                units=_unit(p.unit),
-                constant=p.constant,
-            )
-        )
+        if check_targets:
+            target_is_constant_parameter[p.sid] = p.constant
+        row = _named(p, core_value=True)
+        if p.value is not None:
+            row["value"] = _number(p.value)
+        if p.unit is not None:
+            row["units"] = _unit(p.unit)
+        if p.constant is not True:
+            row["constant"] = p.constant
+        parameters.append(row)
     data["parameters"] = parameters
 
     compartments = []
     for c in m.compartments:
         if type(c) is not f.Compartment or isinstance(c.value, str):
             raise ValueError("custom compartment or implicit assignment")
-        compartments.append(
-            dict(
-                **_named(c),
-                size=_number(c.value),
-                units=_unit(c.unit),
-                spatial_dimensions=c.spatialDimensions,
-                constant=c.constant,
-            )
-        )
+        if check_targets and c.sid:
+            target_is_constant_parameter.setdefault(c.sid, False)
+        row = _named(c, core_value=True)
+        if c.value is not None:
+            row["size"] = _number(c.value)
+        if c.unit is not None:
+            row["units"] = _unit(c.unit)
+        if c.spatialDimensions is not None:
+            row["spatial_dimensions"] = c.spatialDimensions
+        if c.constant is not True:
+            row["constant"] = c.constant
+        compartments.append(row)
     data["compartments"] = compartments
     species = []
     for s in m.species:
         if type(s) is not f.Species:
             raise ValueError("custom species")
-        species.append(
-            dict(
-                **_named(s),
-                compartment=s.compartment,
-                initial_amount=_number(s.initialAmount),
-                initial_concentration=_number(s.initialConcentration),
-                substance_units=_unit(s.substanceUnits)
-                if s.substanceUnits is not None
-                else data.get("substance_units"),
-                has_only_substance_units=s.hasOnlySubstanceUnits,
-                boundary_condition=s.boundaryCondition,
-                constant=s.constant,
-                conversion_factor=s.conversionFactor,
-            )
+        if check_targets and s.sid:
+            target_is_constant_parameter.setdefault(s.sid, False)
+        row = _named(s)
+        row["compartment"] = s.compartment
+        if s.initialAmount is not None:
+            row["initial_amount"] = _number(s.initialAmount)
+        if s.initialConcentration is not None:
+            row["initial_concentration"] = _number(s.initialConcentration)
+        substance = (
+            _unit(s.substanceUnits)
+            if s.substanceUnits is not None
+            else data.get("substance_units")
         )
+        if substance is not None:
+            row["substance_units"] = substance
+        if s.hasOnlySubstanceUnits is not False:
+            row["has_only_substance_units"] = s.hasOnlySubstanceUnits
+        if s.boundaryCondition is not False:
+            row["boundary_condition"] = s.boundaryCondition
+        if s.constant is not False:
+            row["constant"] = s.constant
+        if s.conversionFactor is not None:
+            row["conversion_factor"] = s.conversionFactor
+        species.append(row)
     data["species"] = species
 
-    symbols = set(params)
-    symbols.update(c.sid for c in m.compartments if c.sid)
-    symbols.update(s.sid for s in m.species if s.sid)
-    for r in m.reactions:
-        for part in (*r.equation.reactants, *r.equation.products):
-            if part.sid:
-                symbols.add(part.sid)
+    if check_targets:
+        for r in m.reactions:
+            for part in (*r.equation.reactants, *r.equation.products):
+                if part.sid:
+                    target_is_constant_parameter.setdefault(part.sid, False)
 
     def math(value: str | float | None) -> str:
         if value is None:
@@ -172,45 +235,38 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
             .strip()
         )
 
-    def optional_math(value: str | float | None) -> str | None:
-        return None if value is None else math(value)
+    def _math_row(obj: f.Sbase, value: str | float | None) -> dict[str, Any]:
+        row = _named(obj)
+        if value is not None:
+            row["math"] = math(value)
+        return row
 
-    data["functions"] = [
-        dict(**_named(fn), math=optional_math(fn.formula)) for fn in m.functions
-    ]
+    data["functions"] = [_math_row(fn, fn.formula) for fn in m.functions]
     assignments = []
     assigned = set()
     for a in m.assignments:
-        if a.symbol not in symbols or a.symbol in assigned:
+        if a.symbol not in target_is_constant_parameter or a.symbol in assigned:
             raise ValueError("implicit target or duplicate assignment")
         assigned.add(a.symbol)
-        assignments.append(
-            {**_named(a), "symbol": a.symbol, "math": optional_math(a.value)}
-        )
+        row = _math_row(a, a.value)
+        row["symbol"] = a.symbol
+        assignments.append(row)
     data["assignments"] = assignments
     rules = []
     ruled = set()
     for rule in (*m.rules, *m.rate_rules):
         target = rule.variable
-        if target not in symbols or params.get(target) or target in ruled:
+        if target_is_constant_parameter.get(target, True) or target in ruled:
             raise ValueError("implicit target, constant parameter or duplicate rule")
         ruled.add(target)
-        rules.append(
-            {
-                **_named(rule),
-                "kind": "rate" if isinstance(rule, f.RateRule) else "assignment",
-                "variable": target,
-                "math": optional_math(rule.value),
-            }
-        )
-    rules.extend(
-        {
-            **_named(algebraic),
-            "kind": "algebraic",
-            "math": optional_math(algebraic.value),
-        }
-        for algebraic in m.algebraic_rules
-    )
+        row = _math_row(rule, rule.value)
+        row["kind"] = "rate" if isinstance(rule, f.RateRule) else "assignment"
+        row["variable"] = target
+        rules.append(row)
+    for algebraic in m.algebraic_rules:
+        row = _math_row(algebraic, algebraic.value)
+        row["kind"] = "algebraic"
+        rules.append(row)
     data["rules"] = rules
 
     reactions = []
@@ -218,14 +274,13 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
         if type(r) is not f.Reaction or r.pars or r.rules:
             raise ValueError("non-core reaction or nested definitions")
         eq = r.equation
-        row = dict(
-            **_named(r),
-            compartment=r.compartment,
-            reversible=eq.reversible if r.reversible is None else r.reversible,
-            reactants=[_ref(part) for part in eq.reactants],
-            products=[_ref(part) for part in eq.products],
-            modifiers=[_ref(part, modifier=True) for part in eq.modifiers],
-        )
+        row = _named(r)
+        if r.compartment is not None:
+            row["compartment"] = r.compartment
+        row["reversible"] = eq.reversible if r.reversible is None else r.reversible
+        row["reactants"] = [_ref(part) for part in eq.reactants]
+        row["products"] = [_ref(part) for part in eq.products]
+        row["modifiers"] = [_ref(part, modifier=True) for part in eq.modifiers]
         if r.fast:
             row["fast"] = True
         law = r.formula
@@ -236,18 +291,22 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
                 row["empty_kinetic_law"] = True
             else:
                 row["math"] = math(law.math)
-            row["local_parameters"] = [
-                dict(
-                    **_named(local), units=_unit(local.unit), value=_number(local.value)
-                )
-                for local in law.local_parameters
-            ]
+            local_parameters = []
+            for local in law.local_parameters:
+                fields = _named(local)
+                if local.unit is not None:
+                    fields["units"] = _unit(local.unit)
+                if local.value is not None:
+                    fields["value"] = _number(local.value)
+                local_parameters.append(fields)
+            row["local_parameters"] = local_parameters
         reactions.append(row)
     data["reactions"] = reactions
     events = []
     for e in m.events:
         empty: list[str] = []
-        row = dict(**_named(e), use_values_from_trigger_time=e.useValuesFromTriggerTime)
+        row = _named(e)
+        row["use_values_from_trigger_time"] = e.useValuesFromTriggerTime
         if e.trigger is not None:
             row.update(
                 persistent=e.trigger.persistent, initial_value=e.trigger.initialValue
@@ -266,23 +325,19 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
                     row[key] = math(part_math.math)
         if empty:
             row["empty_math"] = empty
-        row["assignments"] = [
-            {
-                **_named(action),
-                "variable": action.variable,
-                "math": optional_math(action.value),
-            }
-            for action in e.assignments
-        ]
+        actions = []
+        for action in e.assignments:
+            fields = _math_row(action, action.value)
+            fields["variable"] = action.variable
+            actions.append(fields)
+        row["assignments"] = actions
         events.append(row)
     data["events"] = events
     constraints = []
     for constraint in m.constraints:
         if constraint.message is not None:
             raise ValueError("XHTML constraint message")
-        constraints.append(
-            {**_named(constraint), "math": optional_math(constraint.math)}
-        )
+        constraints.append(_math_row(constraint, constraint.math))
     data["constraints"] = constraints
 
     def model_writer(child: f.Model) -> dict[str, Any]:
@@ -290,10 +345,12 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
             f.Document(model=child, sbml_level=3, sbml_version=version), hints=hints
         )
 
-    packages.encode(m, data, named=_named, math=math, model_writer=model_writer)
+    if required or m.layouts:
+        packages.encode(m, data, named=_named, math=math, model_writer=model_writer)
     if document.metaId or document.sboTerm or document._annotation_extra:
         root = data.setdefault("document", {})
         if document.metaId:
+            register_metaid(document.metaId)
             root["meta_id"] = document.metaId
         if document.sboTerm:
             term = _sbo_term(document.sboTerm)
@@ -338,20 +395,37 @@ def try_xml(
     external: list[ExternalAnnotation] | None = None,
 ) -> str | None:
     """Encode the same native snapshot for file and string output."""
+    xml, _ = _build(session, document, external, prepare=False)
+    return xml
+
+
+def _build(
+    session: Session,
+    document: f.Document,
+    external: list[ExternalAnnotation] | None,
+    *,
+    prepare: bool,
+) -> tuple[str | None, "RustDocument | None"]:
+    prepared = None
     hints: list[f.Sbase] | None = (
         [] if not document.model.parsed and f.Sbase._authoring_hints.get() else None
     )
     try:
-        data = _encode(document, hints=hints)
-        if external is not None:
-            apply_external(data, external)
-        xml = session.core.build(data)
+        with metaid_scope(document):
+            data = _encode(document, hints=hints)
+            if external is not None:
+                apply_external(data, external)
+            if prepare and hasattr(session.core, "Document"):
+                prepared = session.core.Document.from_model(data)
+                xml = prepared.xml
+            else:
+                xml = session.core.build(data)
     except (TypeError, ValueError) as error:
-        session.fallbacks.append(f"write: {error}")
-        return None
+        session.fallback(f"write: {error}")
+        return None, None
     if hints is not None:
         _report_hints(document.model, hints)
-    return xml
+    return xml, prepared
 
 
 def try_write(
@@ -359,13 +433,14 @@ def try_write(
     document: f.Document,
     path: Path,
     *,
+    prepare: bool,
     before_write: Callable[[], None] | None = None,
     external: list[ExternalAnnotation] | None = None,
-) -> bool:
+) -> tuple[bool, "RustDocument | None"]:
     """Finish translation before touching the destination, or defer to libSBML."""
-    xml = try_xml(session, document, external=external)
+    xml, prepared = _build(session, document, external, prepare=prepare)
     if xml is None:
-        return False
+        return False, None
     if before_write is not None:
         before_write()
     try:
@@ -374,4 +449,4 @@ def try_write(
     except OSError as err:
         raise OSError(f"SBML could not be written to '{path}': {err}") from err
     session.writes += 1
-    return True
+    return True, prepared

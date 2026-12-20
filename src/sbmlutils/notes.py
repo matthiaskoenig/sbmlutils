@@ -89,11 +89,3 @@ class Notes:
     def __str__(self) -> str:
         """Get string representation."""
         return str(self.xml.toXMLString())
-
-
-if __name__ == "__main__":
-    from sbmlutils.console import console
-
-    notes = Notes("** Test")
-    console.print(notes, markup=False)
-    console.print(notes.xml, markup=False)

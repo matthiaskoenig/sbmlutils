@@ -1659,7 +1659,7 @@ def test_reaction_modifier_keeps_sbase_fields() -> None:
     `annotations` were silently dropped, for reactants, products and
     modifiers alike. This asserts against the actual created
     `libsbml.ModifierSpeciesReference`, not against the python `EquationPart`
-    it was built from, so it fails if `_SpeciesReference` stops writing any
+    it was built from, so it fails if `_SpeciesReferenceWriter` stops writing any
     of these.
     """
     _doc, model = _reaction_test_model()

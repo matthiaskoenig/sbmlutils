@@ -1,12 +1,10 @@
 # Units
 
-Every quantity in a model has a unit, and SBML requires those units to be declared as `UnitDefinition` elements built from base unit kinds, exponents, scales and multipliers. Writing them out by hand is tedious and easy to get wrong.
-
-`sbmlutils` lets you write a unit as the string you would say out loud, e.g. `mmole/min/l`, and parses it with [pint](https://pint.readthedocs.io) into the SBML representation.
+A rate of `5` is hard to interpret without knowing whether it means five millimoles per second or per minute. Give your units short IDs and reuse them across the model. The factory translates expressions such as `mmole/min/l` into SBML unit definitions using Rust or [Pint](https://pint.readthedocs.io).
 
 ## Defining units
 
-Units are collected in a class which subclasses `Units`. Every attribute is a `UnitDefinition` with an id and, unless the id is already a unit expression, the expression it stands for:
+Create a subclass of `Units` and give each definition an SBML identifier. If the ID already describes the unit, you can omit the expression.
 
 ```python
 from sbmlutils.factory import UnitDefinition, Units
@@ -27,15 +25,11 @@ class U(Units):
     m3 = UnitDefinition("m3", "meter^3")
 ```
 
-The id of a unit definition must be a valid SBML identifier and must **not** be the name of an SBML base unit kind. `UnitDefinition("litre")` is invalid for that reason; give the definition another id and put the base unit in the expression, e.g. `UnitDefinition("l", "liter")`.
-
-The class is passed to the model as `units=U` and its definitions are written into the SBML model.
+Pass `units=U` to `Model` to include these definitions. SBML reserves the names of its base unit kinds, so `UnitDefinition("litre")` would use a reserved ID. Choose another ID, as in `UnitDefinition("l", "liter")`.
 
 ## Explicit units
 
-A pint expression compiles into the units SBML stores, but not every unit definition can be written as one. pint folds a prefix into the multiplier: `mmole` is written as `mole` with `multiplier="0.001"` and `scale="0"`, so a definition with `scale="-3"` cannot be reproduced. And some SBML unit kinds, such as `katal`, `becquerel` or `lux`, have no pint expression which maps onto them.
-
-`Unit(kind, exponent, scale, multiplier)` is one `<unit>` of a definition, exactly as SBML stores it: the unit is `(multiplier * 10^scale * kind)^exponent`, and `kind` is an SBML base unit kind. `UnitDefinition(sid, units=[...])` lists them, and the explicit units take precedence over a pint expression:
+When the exact XML representation matters, specify each factor yourself. For example, a parser can write millimoles as moles with `multiplier="0.001"` and `scale="0"`. To keep `scale="-3"` instead, use an explicit `Unit`. You can also use this form for SBML kinds such as `katal`, `becquerel` and `lux`.
 
 ```python
 from sbmlutils.factory import Unit, UnitDefinition, Units
@@ -54,13 +48,13 @@ class U(Units):
     substance = UnitDefinition("substance", units=[Unit("mole", scale=-3)])
 ```
 
-`exponent`, `scale` and `multiplier` default to `1`, `0` and `1`. A definition with explicit units gets no name from its expression, give it a `name` if it should have one. Unit definitions can also be passed to the model as a plain list, `Model(..., units=[U.mM, U.substance])`, and an element can reference a unit by its id, e.g. `Parameter("c", value=1.0, unit="mM")`.
+The defaults are `exponent=1`, `scale=0` and `multiplier=1`. Set `name` explicitly if you want a display name. You can also pass a list of definitions to `Model(..., units=[U.mM, U.substance])` and refer to a unit by ID, as in `Parameter("c", value=1.0, unit="mM")`.
 
-Write a unit as a pint expression when you author a model by hand: it is short, readable and checked by pint. Use explicit units when the exact SBML representation matters, i.e. a `scale` rather than a `multiplier`, or a unit kind pint cannot express. The explicit form is also what `sbml_to_model` reads from a file, so a model which is read and written back keeps its unit definitions as they were, see [Reading and writing](io.md#round-tripping).
+For a new model, start with a short unit expression. When you [read an existing file](io.md#round-tripping), `sbml_to_model` keeps each factor's exponent, scale and multiplier, including fractional and negative exponents. A factor can carry its own metadata. For example, if a `unit` element has a `metaid`, you can read it from `factor.metadata.metaId`. For a factor with no metadata, `factor.metadata` is `None`.
 
 ## The units of the model
 
-The model level units say what a quantity without an explicit unit means. They are set with `ModelUnits`:
+Use `ModelUnits` to set the model’s defaults for time, substance, extent and compartment size.
 
 ```python
 from sbmlutils.factory import Model, ModelUnits
@@ -94,7 +88,7 @@ Reaction(
 )
 ```
 
-A reaction formula is a `(formula, unit)` tuple: the unit is the unit of the rate, which is what the unit consistency check compares the formula against.
+For a reaction, pass `(formula, unit)`. The second item gives the expected unit of the rate. Validation checks that the formula produces a rate with those dimensions.
 
 ## Unit consistency
 
@@ -110,7 +104,7 @@ create_model(
 )
 ```
 
-Unit errors are reported like any other validation problem, see [Validation](validation.md). A model which is not unit consistent is still written; the check reports, it does not block.
+By default, you can still inspect the saved file if units disagree. To stop your script when the check finds errors, pass [`raise_on_error=True`](validation.md#while-the-model-is-created).
 
 ## Rendering a unit
 

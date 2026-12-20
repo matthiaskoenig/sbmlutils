@@ -1,8 +1,10 @@
 # Model creation
 
-A model is a python object. `Model` holds the elements of the model - compartments, species, parameters, reactions, rules, events - and `create_model` turns that definition into an SBML file.
+Define a model in Python with `Model`, then call `create_model` to validate it and write an SBML file.
 
 ## The model definition
+
+This example models the conversion of glucose (`glc`) to glucose 6-phosphate (`g6p`) in one compartment. The `equation` specifies which species participate. The `formula` sets the reaction rate in millimoles per minute.
 
 ```python
 from pathlib import Path
@@ -67,7 +69,14 @@ model = Model(
 result = create_model(model=model, filepath=Path("glycolysis.xml"))
 ```
 
-`create_model` returns a `FactoryResult` with the `sbml_path` it wrote and the created `Model`. It validates the model by default, see [Validation](validation.md). The steps it runs, and what to tune for a large model, are drawn in [How it works](architecture.md#creating-a-model).
+`create_model` returns a `FactoryResult` with the output path (`sbml_path`) and the created `Model`. It [validates the model](validation.md) by default. See [How it works](architecture.md#creating-a-model) for the construction steps and tips for large models.
+
+To protect a previous version of your model, write with `atomic=True`. The factory validates the new file with your selected checks (Rust by default) before replacing the old one. If validation fails, catch `SBMLValidationError` and inspect its `result`. [Validation options](validation.md#while-the-model-is-created) let you choose a different profile.
+
+```python
+result = create_model(model, Path("glycolysis.xml"), atomic=True)
+print(result.writer_backend, result.writer_fallbacks)
+```
 
 ### Optional output files
 
@@ -93,7 +102,7 @@ A disabled output has a `None` path. For models without kinetic laws, leave `cre
 
 ### Add elements programmatically
 
-The elements can be passed to the constructor or assigned afterwards, which is useful when they are built programmatically:
+You can pass elements to the constructor or build collections later in a loop.
 
 ```python
 model.species += [
@@ -104,11 +113,11 @@ model.species += [
 ]
 ```
 
-`objects=[...]` accepts elements of any kind in one list; they are sorted into the right collection by their type.
+Use `objects=[...]` to pass a mix of elements. The factory sorts them into collections by type.
 
 ## The elements
 
-| element | what it is |
+| Element | Purpose |
 | --- | --- |
 | `Compartment` | a compartment, `value` is its size |
 | `Species` | a species, given as `initialConcentration` or `initialAmount` |
@@ -116,18 +125,20 @@ model.species += [
 | `Reaction` | a reaction, with an `equation` and a rate `formula` |
 | `InitialAssignment` | the initial value of a symbol as a formula |
 | `AssignmentRule`, `RateRule`, `AlgebraicRule` | the rules of the model |
-| `Event` | a discrete event with a trigger, assignments and an optional priority and delay, given as formulas, e.g. `Event("e1", trigger="time >= 10", assignments={"S1": 5.0})`; a `Trigger`, `EventAssignment`, `Priority` or `Delay` gives each of them its own metadata |
+| `Event` | apply assignments when a trigger fires, with optional priority and delay |
 | `Function` | a function definition |
 | `Constraint` | a constraint on the state of the model |
 | `Objective`, `FluxObjective`, `GeneProduct` | the [fbc](fbc.md) elements |
 | `Submodel`, `Port`, `ReplacedElement`, `ReplacedBy`, `Deletion` | the [comp](comp.md) elements |
 | `Uncertainty`, `UncertParameter`, `UncertSpan` | the [distrib](distrib.md) elements |
 
-Every element is an `Sbase` and accepts the attributes every SBML element has: `sid`, `name`, `metaId`, `sboTerm`, `notes`, `annotations`, `port`, `uncertainties` and `keyValuePairs`.
+For example, `Event("e1", trigger="time >= 10", assignments={"S1": 5.0})` sets `S1` to 5 when time reaches 10. Use `Trigger`, `EventAssignment`, `Priority` or `Delay` objects to attach metadata to individual parts of an event.
+
+Elements inherit common fields from `Sbase`, including `sid`, `name`, `metaId`, `sboTerm`, `notes`, `annotations`, `port`, `uncertainties` and `keyValuePairs`.
 
 ## Reactions
 
-The stoichiometry of a reaction is written as an equation string, which is parsed by `sbmlutils.reaction_equation`:
+An equation string describes the participants in a reaction. Here are six ways to write one.
 
 ```python
 Reaction("R1", equation="2 glc + atp -> g6p + adp")  # stoichiometries
@@ -138,11 +149,28 @@ Reaction("R5", equation="=> cit")  # no reactants
 Reaction("R6", equation="acoa =>")  # no products
 ```
 
-Use a `KineticLaw` for a reaction with local parameters. For simple rates, pass a math string or a `(math, unit)` tuple as `formula`. Both forms become a `KineticLaw`. The tuple also supplies the rate unit for [unit checks](units.md#unit-consistency). The full grammar of the equations is documented in `sbmlutils.reaction_equation`.
+Use a `KineticLaw` for a reaction with local parameters. For simple rates, pass a math string or a `(math, unit)` tuple as `formula`. Both forms become a `KineticLaw`. The tuple also supplies the rate unit for [unit checks](units.md#unit-consistency). See [reaction equations](api/reaction_equation.md) for all supported arrow and coefficient formats.
+
+### Give a reactant its own metadata
+
+Sometimes you want to describe how a species participates in one reaction. For example, a note on a reactant can explain why the reaction consumes two molecules. Attach that note to the `SpeciesReference` so it stays with this reaction even if you reuse the species elsewhere.
+
+```python
+from sbmlutils.factory import ReactionEquation, SpeciesReference
+
+equation = ReactionEquation(
+    reactants=[SpeciesReference("A", 2.0, notes="Two monomers form one dimer.")],
+    products=[SpeciesReference("A2", 1.0)],
+    reversible=False,
+)
+print(equation.to_string())  # 2.0 A => A2
+```
 
 ## Packages
 
-SBML packages are activated on the model and their elements are then available:
+The factory detects packages from the model and its embedded definitions. For example, gene products, objectives and key-value pairs activate fbc. Uncertainties activate distrib. Ports, submodels and replacements activate comp.
+
+Set `packages` to choose a version or declare a package before adding its content, for example when calling `sbmlutils.factory.comp.create_ports` on the written document.
 
 ```python
 from sbmlutils.factory import Model, Package
@@ -152,19 +180,17 @@ model = Model(
 )
 ```
 
-| package | guide |
+| Package | Guide |
 | --- | --- |
 | `Package.COMP_V1` | [Model composition](comp.md) |
 | `Package.FBC_V2`, `Package.FBC_V3` | [Flux balance constraints](fbc.md) |
 | `Package.DISTRIB_V1` | [Distributions and uncertainties](distrib.md) |
 
-A model also declares what its content needs: gene products, an objective or key value pairs declare fbc, an uncertainty declares distrib, and a port, a submodel or a replacement declares comp, in the main model as well as in a model definition. `packages` states the version to use and declares a package for content which is only added later, e.g. by `sbmlutils.factory.comp.create_ports` on the written document.
-
-The layout package needs no entry in `packages`: assigning `model.layouts` with the objects of `sbmlutils.factory.layout` activates it.
+Assign [layouts](packages/layout.md) to `model.layouts` to activate the layout package automatically.
 
 ## Several models at once
 
-`create_model` accepts an iterable of models, which are merged into one before the file is written. This keeps a large model in several files:
+To split a large model across Python files, pass the definitions together to `create_model`. It merges them before writing a single SBML file.
 
 ```python
 from pathlib import Path
@@ -179,15 +205,18 @@ contents = Model(
 create_model(model=[space, contents], filepath=Path("model.xml"))
 ```
 
-`create_model` calls `Model.merge_definitions` to concatenate element lists and deduplicate units and creators. For scalar fields, the last model that sets a value wins. Call `Model.merge_definitions` directly to inspect the combined definition before writing. Its original name, `Model.merge_models`, remains available. To combine existing files as submodels, use [`merge_sbml_files`](comp.md#merging-models).
+`create_model` calls `Model.merge_definitions` to concatenate element lists and deduplicate units and creators. For scalar fields, the last model that sets a value wins. An omitted value leaves the earlier value in place. This applies to each dimension of `ModelUnits` separately. You can override `strict=True` with `strict=False`, or clear an inherited field on the merged definition by assigning `None` to it.
+
+If two definitions use the same unit ID, their factors must agree after accounting for order and decimal scale. For example, defining `tick` as a second in one model and a minute in another raises `ValueError` before writing. Give the units distinct IDs and update the references in their respective models.
+
+Call `Model.merge_definitions` directly to inspect the combined definition before writing. Its original name, `Model.merge_models`, remains available. To combine existing files as submodels, use [`merge_sbml_files`](comp.md#merging-models).
 
 ## Examples
 
-Browse the [example models](examples.md) by task, or run the following modules from the checkout after installing the example dependencies.
+Browse [example models](examples.md) by task. To run these examples from the source checkout, install the example dependencies first.
 
 ```bash
+uv sync --extra examples
 python -m examples.species
 python -m examples.tutorial.minimal_model
 ```
-
-The example scripts live in the source checkout. Run `uv sync --extra examples` before using them.

@@ -20,6 +20,7 @@ import libsbml
 from sbmlutils.metadata import BQB, BQM, SBO, annotator
 from sbmlutils.metadata.annotator import Annotation
 from sbmlutils.notes import Notes, NotesFormat, detect_format
+from sbmlutils.utils import allocate_metaid, register_metaid
 from sbmlutils.validation import (
     ScopedLossCollector,
     check,
@@ -78,20 +79,24 @@ def _create_object(obj: Any, container: Any) -> libsbml.SBase | None:
 def create_objects(
     model: libsbml.Model, obj_iter: list[Any], key: str | None = None
 ) -> dict[str, libsbml.SBase]:
-    """Create the objects in the model.
+    """Add elements to a model in the order you supply them.
 
-    This function calls the respective create_sbml function of all objects
-    in the order of the objects.
+    Args:
+        model: The libSBML model to populate.
+        obj_iter: Factory objects to create.
+        key: Name of the input collection for error messages.
 
-    :param model: SBMLModel instance
-    :param obj_iter: iterator of given model object classes like Parameter, ...
-    :param key: object key
-    :return: dictionary of SBML objects
-    :raises ValueError: if an object is `None`
+    Returns:
+        Created elements keyed by their SBML ID. For an element without an
+        ID, the key combines its tag and zero-based position in the input,
+        for example `algebraicRule[2]`.
+
+    Raises:
+        ValueError: If the input contains `None`.
     """
     sbml_objects: dict[str, libsbml.SBase] = {}
 
-    for obj in obj_iter:
+    for index, obj in enumerate(obj_iter):
         if obj is None:
             raise ValueError(
                 f"An object of '{key or 'objects'}' is 'None', check for an "
@@ -104,8 +109,11 @@ def create_objects(
             # which refused it has reported why, e.g. an
             # `<fbc:userDefinedConstraint>` in an fbc version 2 document
             continue
-        # FIXME: what happens for objects without id?
-        sbml_objects[sbml_obj.getId()] = sbml_obj
+        # getId() can return a reference, e.g. the variable of a rule.
+        identifier = (
+            sbml_obj.getIdAttribute() or f"{sbml_obj.getElementName()}[{index}]"
+        )
+        sbml_objects[identifier] = sbml_obj
 
     return sbml_objects
 
@@ -623,8 +631,8 @@ def _sbo_term(sbo_term: Any) -> Any:
     `SBO:0000011` of the document or as the `SBO_0000011` of the ontology
     file; libsbml accepts only the first spelling and answers the second with
     `LIBSBML_INVALID_ATTRIBUTE_VALUE`. Every element normalizes through this in
-    `Sbase._set_fields`, the species reference of an `EquationPart` included,
-    see `_SpeciesReference`.
+    `Sbase._set_fields`, including each `SpeciesReference`,
+    see `_SpeciesReferenceWriter`.
 
     Args:
         sbo_term: the SBO term as the model definition states it
@@ -780,11 +788,14 @@ type OptionalAnnotationsType = Sequence[AnnotationType] | None
 
 
 class _ParsedAnnotations(list[AnnotationType]):
-    """Carry unrecognized XML through the existing factory constructors."""
+    """Carry additional parsed metadata through the existing factory constructors."""
 
-    def __init__(self, extra: str) -> None:
+    def __init__(
+        self, extra: str | None = None, lists: dict[str, Sbase] | None = None
+    ) -> None:
         super().__init__()
         self.extra = extra
+        self.lists = lists
 
 
 def set_notes(
@@ -924,7 +935,7 @@ def _comp_plugin(sbase: libsbml.SBase, what: str) -> Any:
     Raises:
         ValueError: if the object has no comp plugin, which `create_model`
             gives every model with comp content, see
-            `Model._has_comp_content`
+            `Model._required_packages`
     """
     return _package_plugin(sbase, "comp", what)
 
@@ -953,6 +964,15 @@ def _fbc_plugin(sbase: libsbml.SBase, what: str) -> Any:
 class Sbase:
     """Base class of all SBML objects."""
 
+    _list_metadata: dict[str, Sbase] | None = None
+
+    @property
+    def list_metadata(self) -> dict[str, Sbase]:
+        """Fields on the XML lists owned by this element, keyed by SBML list name."""
+        if self._list_metadata is None:
+            self._list_metadata = {}
+        return self._list_metadata
+
     def __init__(
         self,
         sid: str | None = None,
@@ -978,6 +998,8 @@ class Sbase:
         self._annotation_extra = (
             annotations.extra if isinstance(annotations, _ParsedAnnotations) else None
         )
+        if isinstance(annotations, _ParsedAnnotations) and annotations.lists:
+            self._list_metadata = annotations.lists
         self.annotations: list[AnnotationType] = (
             list(annotations) if annotations else []
         )
@@ -1180,6 +1202,7 @@ class Sbase:
         if Sbase._authoring_hints.get():
             self._report_missing_fields()
         if self.metaId is not None:
+            register_metaid(self.metaId)
             _check_attribute(
                 sbase.setMetaId(self.metaId), sbase, "metaid", self.metaId, self
             )
@@ -1208,6 +1231,12 @@ class Sbase:
 
         if self.keyValuePairs is not None:
             self.create_key_value_pairs(sbase, model)
+
+        if self._list_metadata:
+            from sbmlutils.factory._lists import write_list_fields
+
+            for tag, fields in self._list_metadata.items():
+                write_list_fields(sbase, tag, fields, model)
 
     @classmethod
     def _port_reference_for(
@@ -1295,7 +1324,7 @@ class Sbase:
 
         The one predicate which decides whether a port is written. Both users
         ask it: `create_port`, which reports the reason and writes nothing,
-        and `Model._has_comp_content`, which does not count such a port as
+        and `Model._required_packages`, which does not count such a port as
         comp content, so that a model whose only comp construct is a port
         which cannot be written declares no comp package and leaves no empty
         comp namespace behind. Both hand over the SBML level and version of
@@ -1374,7 +1403,7 @@ class Sbase:
         A port which references nothing of its own is made to reference this
         element, by the reference `_port_reference_for` names for the
         document being written: its id, its unit id or its metaid. A port which cannot be written is
-        reported here, once, and `Model._has_comp_content` asks the same
+        reported here, once, and `Model._required_packages` asks the same
         predicate so that it does not declare comp for it, see `_port_loss`.
 
         Args:
@@ -1426,7 +1455,7 @@ class Sbase:
                 # its id where it has one, even when the port references it
                 # by its metaid
                 p.setName(f"Port of {self.sid if self.sid is not None else target}")
-                p.setMetaId(port_sid)
+                p.setMetaId(allocate_metaid(port_sid))
                 sbo = SBO.PORT.curie
                 p.setSBOTerm(sbo)
 
@@ -1461,7 +1490,6 @@ class Sbase:
         if not self.uncertainties:
             return None
 
-        # FIXME: check that distrib package is activated
         return [
             uncertainty.create_sbml(obj, model) for uncertainty in self.uncertainties
         ]
@@ -1619,7 +1647,7 @@ class KeyValuePair(Sbase):
         The one place which decides whether a `<fbc:keyValuePair>` can be
         written at all, asked by `Sbase.create_key_value_pairs` for every
         element, the species reference a `Reaction` writes for each
-        `EquationPart` of its equation included, see `_SpeciesReference`.
+        `SpeciesReference` of its equation included, see `_SpeciesReferenceWriter`.
 
         A key-value pair is fbc **version 3**. In an fbc version 2 document
         libsbml creates the element and answers `setKey`, `setValue`,

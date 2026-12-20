@@ -1,12 +1,12 @@
 # Model composition
 
-Import composition helpers from `sbmlutils.factory.comp`. This replaces the old `sbmlutils.comp.comp` and `sbmlutils.comp.flatten` modules. Existing imports such as `from sbmlutils.comp import flatten_sbml` still work.
+Use the SBML [comp package](https://sbml.org/documents/specifications/level-3/version-1/comp/) to assemble a model from reusable parts. For example, define one cell, add five copies as *submodels*, and connect neighboring cells with transport reactions.
 
-Large models are built from smaller ones. The SBML [comp](https://sbml.org/documents/specifications/level-3/version-1/comp/) package makes this explicit: a model includes other models as *submodels*, exposes elements through *ports*, and connects them by *replacing* an element of a submodel with one of the parent model.
+Import composition helpers from `sbmlutils.factory.comp`. This replaces `sbmlutils.comp.comp` and `sbmlutils.comp.flatten`. Existing imports such as `from sbmlutils.comp import flatten_sbml` still work.
 
 ## Ports
 
-A port is the interface of a model - the elements another model is allowed to connect to. Any element is exported by setting `port=True`:
+A port gives the parent model a named connection to an element in a submodel. Set `port=True` to expose the compartment and species in this cell.
 
 ```python
 from sbmlutils.factory import Compartment, Model, Package, Species
@@ -19,17 +19,24 @@ model = Model(
 )
 ```
 
-A model declares the comp package when it has comp content: a `port` or a `replacedBy` on any of its elements, also on a parameter or a rule of a reaction, a submodel, a port, a replaced element, a deletion or a model definition. `Package.COMP_V1` in `packages` declares it explicitly, for a model which gets its comp content later, e.g. from `sbmlutils.factory.comp.create_ports` on the written document.
+The factory declares comp automatically for ports, submodels, replacements, deletions and model definitions. It also checks for `port` and `replacedBy` on parameters and rules inside reactions. Specify `Package.COMP_V1` explicitly if you plan to add ports later with `sbmlutils.factory.comp.create_ports`.
 
-The port of an element gets the id of the element plus `PORT_SUFFIX` (`_port`), so the port of `cell` is `cell_port`. A unit port uses `PORT_UNIT_SUFFIX` (`_unit_port`). A `Port` object is created explicitly when the id or the reference has to be different.
+The factory appends `PORT_SUFFIX` (`_port`) to the element identifier, giving `cell_port` and `S1_port` here. Unit ports use `PORT_UNIT_SUFFIX` (`_unit_port`). Create a `Port` explicitly to choose another ID or reference.
 
-A port names most elements by their id (`comp:idRef`), a unit definition by `comp:unitRef`, and an initial assignment, a rule, an event assignment and a local parameter by their metaid (`comp:metaIdRef`): libsbml resolves a `comp:idRef` with `Model.getElementBySId`, which answers with none of those four. Such an element needs a `metaId` for its port, which its port is then named after; an element without one is reported and gets no port.
+### How ports identify their targets
 
-A kinetic law, a trigger, a priority, a delay, a constraint and a key-value pair are named by their id from SBML Level 3 Version 2 on and by their metaid below it, where an SBML document carries no id for them. `create_model` writes Level 3 Version 1 by default, so a port on one of those needs a `metaId` unless the document is written as Level 3 Version 2.
+| Target | Reference |
+| --- | --- |
+| Most elements | `comp:idRef` |
+| Unit definition | `comp:unitRef` |
+| Initial assignment, rule, event assignment or local parameter | `comp:metaIdRef` |
+| Kinetic law, trigger, priority, delay, constraint or key-value pair | `comp:metaIdRef` in Level 3 Version 1, `comp:idRef` from Level 3 Version 2 onward |
+
+`create_model` defaults to Level 3 Version 1. When a port needs `comp:metaIdRef`, set `metaId` on its target. The factory uses that value to name the port. If you omit it, the factory reports the missing `metaId` and skips the port. Initial assignments, rules, event assignments and local parameters always need this form because libSBML's `Model.getElementBySId` cannot resolve them.
 
 ## Submodels
 
-A submodel refers to a model definition, which is either inside the same file (`ModelDefinition`) or in another file (`ExternalModelDefinition`):
+A submodel can refer to a definition in another file (`ExternalModelDefinition`) or in the same document (`ModelDefinition`). Here the parent model uses `cell` from `cell.xml`.
 
 ```python
 from sbmlutils.factory import ExternalModelDefinition, Submodel
@@ -40,7 +47,7 @@ model.external_model_definitions = [
 model.submodels = [Submodel(sid="submodel0", modelRef="emd0")]
 ```
 
-A `ModelDefinition` is a `Model`, so it takes everything a model takes - unit definitions, compartments, species, parameters, reactions, rules, events, its own submodels and ports, and the fbc and distrib content of the model - and all of it is written into the `<comp:modelDefinition>`:
+To keep the cell in the same file, use `ModelDefinition`. It accepts the same elements as `Model`, including units, reactions, rules, events, submodels, ports, fbc and distrib content. The factory writes them inside `<comp:modelDefinition>`.
 
 ```python
 from sbmlutils.factory import (
@@ -70,11 +77,11 @@ tissue = Model(
 )
 ```
 
-The document declares the packages the content of a model definition needs, so a model definition with gene products or uncertainties does not have to repeat them. `packages`, `model_definitions` and `external_model_definitions` belong to the document and are refused on a model definition.
+The factory declares any required packages on the document. Set `packages`, `model_definitions` and `external_model_definitions` on the top-level model. A `ModelDefinition` rejects these fields.
 
 ## Replacements
 
-A replacement says that an element of the parent model *is* an element of a submodel, so the two are one element after flattening:
+Use `ReplacedElement` to make the parent's `cell0` compartment take the place of the submodel's `cell` compartment. After flattening, both refer to the same compartment.
 
 ```python
 from sbmlutils.factory import PORT_SUFFIX, ReplacedElement
@@ -89,11 +96,13 @@ model.replaced_elements = [
 ]
 ```
 
-A replacement takes no id: libsbml writes the core `id` and the core `name` of a `<comp:replacedElement>` into no document, see below, so `ReplacedElement`, `ReplacedBy` and `SbaseRef` are written without either, and a value given for one of the two is reported. The `metaId` is written and is what an annotation of the replacement refers to.
+If a parameter and a unit definition share an ID, pass `unit_owner=True` to `ReplacedElement` to attach the replacement to the unit definition. For example, `ReplacedElement(elementRef="x", unit_owner=True, submodelRef="s", unitRef="y")` attaches to unit `x` in the parent and points to unit `y` in submodel `s`. The parser sets this flag when it reads a replacement on a unit definition.
 
-`ReplacedBy` is the other direction - an element of this model is replaced *by* one of a submodel - and `Deletion` removes an element of a submodel.
+Use `metaId` to annotate a replacement. If you also need a core `id` or `name`, write [Level 3 Version 2](#what-round-trips).
 
-A reference reaches one level deep by itself. To continue it into a submodel of the submodel it names, a `Port`, a `ReplacedElement`, a `ReplacedBy` and a `Deletion` take a nested `sBaseRef`, which is an `SbaseRef` of its own and can be nested again to any depth:
+Use `ReplacedBy` when the submodel supplies the element that should survive flattening. Use `Deletion` to remove an element from the submodel.
+
+To reach inside a nested submodel, add an `SbaseRef` for each additional level. `Port`, `ReplacedElement`, `ReplacedBy` and `Deletion` all accept `sBaseRef`. This example reaches `S1` inside `submodel1`, which is itself inside `submodel0`.
 
 ```python
 from sbmlutils.factory import ReplacedElement, SbaseRef
@@ -107,30 +116,17 @@ ReplacedElement(
 )
 ```
 
-A nested level is written as a plain `<comp:sBaseRef>`, which has only the four reference attributes, so a `Port` or a `ReplacedElement` reused as one drops what a `<comp:sBaseRef>` does not have.
+The factory writes each nested reference as `<comp:sBaseRef>`. If you reuse a `Port` or `ReplacedElement` there, only its four possible reference attributes carry over.
 
 ## A grid of coupled cells
 
-The diagram shows two neighboring cells in the five-cell example. Each top-level species replaces the internal `S1` exposed by its submodel. A transport reaction connects the top-level species. Dotted lines identify the replacement targets.
+Build a row of five cells from `cell.xml`. For each cell, a species in the parent model replaces the internal `S1` through `S1_port`. Only `S0` starts with a nonzero concentration. Four reversible transport reactions connect neighboring species, starting with `J0` between `S0` and `S1`.
 
-```mermaid
-flowchart TB
-    J["Transport rate<br/>J0 = D(S0 − S1)"]
-    J -->|"−J0"| A(["S0 in cell0"])
-    J -->|"+J0"| B(["S1 in cell1"])
-    A -.-> P["submodel0<br/>S1_port"]
-    B -.-> Q["submodel1<br/>S1_port"]
-    P --> X["Local species S1"]
-    Q --> Y["Local species S1"]
-    classDef model fill:#ccfbf1,stroke:#0f766e,stroke-width:2px,color:#134e4a
-    classDef file fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e
-    class A,B model
-    class P,Q file
-```
-
-Because the model definition is python, a composite model is built in a loop. This couples `n_cells` copies of the same model through a transport reaction:
+Change `n_cells` to adjust the length of the row.
 
 ```python
+from sbmlutils.factory import Parameter, Reaction
+
 n_cells = 5
 
 model = Model(sid="coupled_cells", packages=[Package.COMP_V1])
@@ -160,7 +156,6 @@ model.submodels = [
 ]
 model.replaced_elements = [
     ReplacedElement(
-        sid=f"S{k}_RE",
         metaId=f"S{k}_RE",
         elementRef=f"S{k}",
         submodelRef=f"submodel{k}",
@@ -170,11 +165,11 @@ model.replaced_elements = [
 ]
 ```
 
-The complete example is `examples/tutorial/minimal_model_comp.py`, the whole body physiological model in `examples/icg/` shows the same pattern at scale.
+See `examples/tutorial/minimal_model_comp.py` for the complete example. The whole-body model in `examples/icg/` uses the same approach.
 
 ## Flattening
 
-Most simulators do not read comp models. `flatten_sbml` resolves the submodels, applies the replacements and writes a single flat model:
+For simulators that cannot read comp, use `flatten_sbml` to resolve the submodels, apply replacements and write a single model.
 
 ```python
 from sbmlutils.factory.comp import flatten_sbml
@@ -182,17 +177,21 @@ from sbmlutils.factory.comp import flatten_sbml
 flatten_sbml(sbml_path="model_comp.xml", sbml_flat_path="model_flat.xml")
 ```
 
-`leave_ports=False` removes the ports from the flat model as well. `flatten_sbml_doc` does the same for a document which is already read.
+Set `leave_ports=False` to remove ports from the flat model. If you already have an `SBMLDocument`, use `flatten_sbml_doc`.
 
-The comp model is not validated before the flattening, since the full consistency check takes most of the time of it and a model is validated when `create_model` writes it. `validate=True` validates it first and refuses an invalid model. Validate a comp model which was not validated, otherwise an invalid one can be flattened into a wrong flat model which is itself valid, e.g. a replacement of a species by a parameter drops the species. A model which cannot be flattened, e.g. with a submodel or a replaced element which cannot be resolved, raises a `ValueError` either way.
+**Pass `validate=True` for a model you haven't validated yet.** The default skips this step because `create_model` already validates its output. An invalid replacement can produce a valid but incorrect flat model. For example, replacing a species with a parameter can silently remove the species.
 
-External model definitions are resolved relative to the file they are referenced from, so the comp model and the models it includes stay together.
+With `validate=True`, Rust checks supported models before conversion. To compare with libSBML, pass `validation_options=ValidationOptions.reference()` as well. If the check fails, `SBMLValidationError.result` holds the findings and the document stays unchanged. Unresolved submodels or replacement targets raise `ValueError` even when validation is off.
 
-libsbml opens the file of an external model definition itself, and on Windows it does so with the narrow (ANSI) file API, which cannot open a path with a non-ASCII character. On Windows a comp model with external model definitions, and the output directory of `merge_sbml_files`, must therefore be in a directory without non-ASCII characters; a comp model whose definitions are all in the document is flattened in any directory.
+### External files
+
+Keep each referenced file in the same position relative to the file that references it.
+
+On Windows, use ASCII-only paths for models with external definitions and for the output directory of `merge_sbml_files`. libSBML opens external files through the Windows ANSI file API. Models with only embedded definitions can be flattened in any directory.
 
 ## What round trips
 
-`sbml_to_model` reads the comp content of a document, so a hierarchical model can be read, changed in python and written back, see [Reading and writing](io.md#the-packages):
+You can edit a hierarchical model in Python with `sbml_to_model` and write it back with `create_model`. The [package tests](io.md#the-packages) check the following content.
 
 | Construct | After a round trip |
 | --- | --- |
@@ -203,9 +202,9 @@ libsbml opens the file of an external model definition itself, and on Windows it
 | model definitions | preserved, with everything inside them, core as well as fbc and distrib, and their `fbc:strict` |
 | external model definitions | preserved as the reference they are, `source`, `modelRef` and `md5` |
 
-What the round trip does not keep:
+### Keeping external references valid
 
-- **An external model definition is never resolved.** The file it names is not opened and its content is not pulled into the document, which is what makes the round trip faithful; resolving is what `flatten_sbml` is for. A hierarchical model therefore has to be written next to the files it references to be simulated or fully validated. libsbml resolves a `comp:source` only against a document of the same SBML level and version, so a model whose external files are Level 3 Version 1 has to be written as Level 3 Version 1 as well, or those files have to be converted with it. `create_model` writes the level and version it is given:
+`sbml_to_model` keeps the external reference without opening the file. Use `flatten_sbml` to resolve it. For simulation or full validation, preserve the relative paths and match the SBML level and version across files. If `cell.xml` uses Level 3 Version 1, write the parent at that version too, or convert both files together.
 
 ```python
 from pathlib import Path
@@ -214,13 +213,24 @@ from sbmlutils.factory import create_model
 
 create_model(model=model, filepath=Path("model_comp.xml"), sbml_level=3, sbml_version=1)
 ```
-- **The core `id` and `name` of a `ReplacedElement`, a `ReplacedBy` and a nested `sBaseRef` below Level 3 Version 2.** Both attributes are generic `SBase` attributes of SBML Level 3 Version 2 and have no place in an earlier document, so they are written and read back at Level 3 Version 2 only, and a value given for either in a Level 3 Version 1 document is reported once per document and per kind of element, as every other attribute of a later version. A `Port` and a `Deletion` are not affected: comp gives both an id and a name of their own, written as `comp:id` and `comp:name` at both versions.
 
-The verification uses the 123 comp cases of the [SBML test suite](https://github.com/sbmlteam/sbml-test-suite) - three of which nest an `sBaseRef`, to a depth of three - and the comp files of the repository, among them the whole-body model `icg_body.xml` with its external model definition.
+When you call `validate_sbml(path)`, the Rust validator checks the assembled model. Each relative source is resolved from the directory of the file that declares it, including nested references. Local file URIs, percent-encoded spaces and compressed files are supported. `validate_doc(doc)` uses the document's local file URI, so you can edit a model after reading it and validate those edits against its dependencies.
+
+For untrusted models, pass `allow_external_models=False` to reject external references before reading dependencies. By default, local sources can point outside the model directory. The Rust validator never downloads remote models. A missing or unsupported source prevents successful validation of the assembled model.
+
+The `max_bytes` limit applies separately to the input file and to the combined decompressed size of its dependencies. The Rust engine also limits the composition to 4,096 dependencies and 64 MiB in total, including the parent XML and source names. For a `comp:md5` check, the input is the decompressed XML as stored, including any UTF-8 byte order mark and original line endings. Older Rust wheels such as `sbmlsim-core` 0.98.0 only check the checksum syntax.
+
+An XML string has no implicit base directory. To supply the dependencies yourself, use `validate_document(xml, sources={"cell.xml": cell_xml})` from `sbmlutils.native`. This lower-level API only uses the files or XML strings you supply, even if you pass a path for the parent.
+
+### Version-specific attributes
+
+`ReplacedElement`, `ReplacedBy` and nested `sBaseRef` can carry core `id` and `name` attributes from Level 3 Version 2 onward. At Version 1 the factory omits these attributes and reports each omission once per element kind and attribute per document. `Port` and `Deletion` have their own `comp:id` and `comp:name` at both versions.
+
+The tests cover all 123 comp cases in the [SBML test suite](https://github.com/sbmlteam/sbml-test-suite), including three with nested `sBaseRef` chains up to three levels deep. Repository fixtures include `icg_body.xml` and its external model definition.
 
 ## Merging models
 
-Merging is the other way to combine models: several independent models become the submodels of one comp model, without ports or replacements.
+Use `merge_sbml_files` to put independent models into a single comp document as submodels without defining ports or replacements.
 
 ```python
 from pathlib import Path
@@ -231,7 +241,11 @@ model_paths = {
     "BIOMD0000000001": Path("BIOMD0000000001.xml"),
     "BIOMD0000000002": Path("BIOMD0000000002.xml"),
 }
-doc = merge_sbml_files(model_paths, output_dir=Path("merged"))
+output = Path("merged")
+output.mkdir(exist_ok=True)
+doc = merge_sbml_files(model_paths, output_dir=output)
 ```
+
+Each input key determines a filename. For example, the key `liver` produces `liver_L3.xml` in the output directory. The merge checks every generated path before writing and rejects collisions with source files or other outputs, including links to the same file. It finishes converting all inputs before replacing earlier conversions.
 
 `merge_sbml_files` writes a hierarchical model and, by default, a flattened copy. Its original name, `sbmlutils.manipulation.merge_models`, remains available. To combine Python definitions in memory, use [`Model.merge_definitions`](creation.md#several-models-at-once).

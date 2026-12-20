@@ -37,7 +37,7 @@ from sbmlutils.factory.units import (
     _check_unit_type,
 )
 from sbmlutils.notes import Notes
-from sbmlutils.reaction_equation import EquationPart, ReactionEquation
+from sbmlutils.reaction_equation import ReactionEquation, SpeciesReference
 from sbmlutils.validation import allow_implicit_parameter, check
 
 logger = logging.getLogger(__name__)
@@ -1178,22 +1178,15 @@ def _gene_product_ids(association: str) -> list[str]:
     ]
 
 
-class _SpeciesReference(Sbase):
-    """The species reference a `Reaction` writes for one part of its equation.
-
-    A part of a reaction equation is an `EquationPart`, which cannot be an
-    `Sbase` because `sbmlutils.reaction_equation` is imported by the factory.
-    Its `SBase` fields are written through this class, so that a species
-    reference gets them exactly as every other element does, its notes
-    normalized by `Sbase._process_notes` included.
-    """
+class _SpeciesReferenceWriter(Sbase):
+    """Write an equation reference through the shared libSBML metadata path."""
 
     # a species reference is written from an equation string, which has no
     # place for its name or sboTerm
     _hint_name: ClassVar[bool] = False
     _hint_sbo_term: ClassVar[bool] = False
 
-    def __init__(self, part: EquationPart):
+    def __init__(self, part: SpeciesReference):
         """Construct the species reference of a part of an equation.
 
         Args:
@@ -1381,13 +1374,13 @@ class Reaction(Sbase):
 
         # equation
         for reactant in self.equation.reactants:
-            _SpeciesReference(reactant)._set_fields(r.createReactant(), model)
+            _SpeciesReferenceWriter(reactant)._set_fields(r.createReactant(), model)
 
         for product in self.equation.products:
-            _SpeciesReference(product)._set_fields(r.createProduct(), model)
+            _SpeciesReferenceWriter(product)._set_fields(r.createProduct(), model)
 
         for modifier in self.equation.modifiers:
-            _SpeciesReference(modifier)._set_fields(r.createModifier(), model)
+            _SpeciesReferenceWriter(modifier)._set_fields(r.createModifier(), model)
 
         # kinetics
         if self.formula is not None:

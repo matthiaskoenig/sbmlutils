@@ -2,6 +2,13 @@
 
 from sbmlutils.metadata import BQB
 
+# These pools represent plasma draining a region, without resolving individual veins.
+_venous_plasma = [
+    (BQB.IS, "bto/BTO:0000131"),  # plasma
+    (BQB.IS, "ncit/C13356"),  # plasma
+    (BQB.IS_PART_OF, "fma/FMA:50723"),  # vein
+]
+
 compartments = {
     # liver
     "li": [
@@ -27,8 +34,7 @@ compartments = {
         (BQB.IS, "fma/FMA:62971"),
         (BQB.IS, "ncit/C13192"),
     ],
-    # rest
-    # FIXME: rest compartment is not the organism
+    # The rest compartment groups unmodeled tissues, hence IS_PART_OF for organism.
     "re": [
         (BQB.IS_VERSION_OF, "fma/FMA:62955"),  # anatomical entity
         (BQB.IS_PART_OF, "ncit/C14250"),  # Organism
@@ -69,11 +75,7 @@ compartments = {
         (BQB.IS, "bto/BTO:0000763"),
         (BQB.IS, "ncit/C12468"),
     ],
-    "ve": [
-        (BQB.IS, "bto/BTO:0000131"),  # plasma
-        (BQB.IS, "ncit/C13356"),  # plasma
-        (BQB.IS_PART_OF, "fma/FMA:50723"),  # vein
-    ],
+    "ve": _venous_plasma.copy(),
     "ar": [
         (BQB.IS, "bto/BTO:0000131"),  # plasma
         (BQB.IS, "ncit/C13356"),  # plasma
@@ -90,18 +92,8 @@ compartments = {
         (BQB.IS, "ncit/C13356"),  # plasma
         (BQB.IS_PART_OF, "fma/FMA:14337"),  # hepatic vein
     ],
-    # rest vein
-    "rev": [
-        (BQB.IS, "bto/BTO:0000131"),  # plasma
-        (BQB.IS, "ncit/C13356"),  # plasma
-        # fixme: be more specific
-    ],
-    # hepatic vein
-    "kiv": [
-        (BQB.IS, "bto/BTO:0000131"),  # plasma
-        (BQB.IS, "ncit/C13356"),  # plasma
-        # fixme: be more specific
-    ],
+    "rev": _venous_plasma.copy(),  # remaining tissues
+    "kiv": _venous_plasma.copy(),  # kidneys
     "stomach": [
         (BQB.IS, "fma/FMA:7148"),
         (BQB.IS, "ncit/C12391"),
@@ -125,12 +117,7 @@ compartments = {
         (BQB.IS, "ncit/C32628"),  # forearm
         (BQB.IS, "fma/FMA:9663"),  # forearm
     ],
-    # hepatic vein
-    "fov": [
-        (BQB.IS, "bto/BTO:0000131"),  # plasma
-        (BQB.IS, "ncit/C13356"),  # plasma
-        # fixme: be more specific
-    ],
+    "fov": _venous_plasma.copy(),  # forearm
     # pancreas
     "pa": [
         (BQB.IS, "fma/FMA:7198"),

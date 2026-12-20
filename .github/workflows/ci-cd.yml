@@ -231,7 +231,8 @@ jobs:
 
         core = current_core()
         assert core is not None and core.__name__ == "sbmlsim_core.sbml"
-        assert core.validate(core.build({"id": "m"}))["findings"] == []
+        document = core.Document(core.build({"id": "m"}))
+        assert document.validate()["findings"] == []
         PY
     - name: Check the package
       run: uvx "twine@${TWINE_VERSION}" check --strict dist/*

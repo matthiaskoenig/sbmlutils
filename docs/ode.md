@@ -13,16 +13,6 @@ program = export_ode(source, "kinetics.py")
 
 For the reaction `S1 -> S2`, the same rate `k1 * S1` enters the two amount derivatives with opposite signs. Compare the rate in the Markdown document with the generated Python function.
 
-```mermaid
-flowchart LR
-    A(["S1"]) --> J["J0 = k1 × S1"]
-    J --> B(["S2"])
-    J -.-> L["dS1/dt = −J0"]
-    J -.-> R["dS2/dt = +J0"]
-    classDef rate fill:#ccfbf1,stroke:#0f766e,color:#134e4a
-    class J rate
-```
-
 ## Choose a format
 
 The output suffix usually selects the format. Pass `fmt` to override it, for example `export_ode(source, "solver.py", fmt="diffrax")`.

@@ -118,20 +118,45 @@ class Reader:
                 if key in kw:
                     kw[key] = float(kw[key])
         children = node.get("children", [])
+        group = None
         if children and children[0]["tag"] == "distrib:listOfUncertParameters":
             (group,) = children
-            _fields(group, "")
             children = group["children"]
         if any(
             c["tag"] not in ("distrib:uncertSpan", "distrib:uncertParameter")
             for c in children
         ):
             raise ValueError("unsupported uncertainty children")
-        return cls(**kw, uncertParameters=[self._uncertainty(c) for c in children])
+        obj = cls(**kw, uncertParameters=[self._uncertainty(c) for c in children])
+        if group is not None:
+            if isinstance(obj, f.Uncertainty):
+                raise ValueError("unexpected list wrapper on an uncertainty")
+            self._list_fields(obj, group)
+            _fields(group, "")
+        return obj
+
+    def _list_fields(self, owner: f.Sbase, node: Row) -> None:
+        """Keep list-specific attributes on the node and move SBase fields to the owner."""
+        attrs = node.get("attributes", {})
+        if not (
+            node.get("notes")
+            or node.get("annotation")
+            or any(key in attrs for key in ("metaid", "sboTerm", "id", "name"))
+        ):
+            return
+        meta = {
+            k: attrs.pop(k) for k in ("metaid", "sboTerm", "id", "name") if k in attrs
+        }
+        item = {"tag": node["tag"], "attributes": meta}
+        for name in ("notes", "annotation"):
+            if name in node:
+                item[name] = node.pop(name)
+        owner.list_metadata[node["tag"]] = f.Sbase(**self._named(item, ""))
 
     def _model_list(self, node: Row) -> None:
         model = self.model
         tag = node["tag"]
+        self._list_fields(model, node)
         attrs = _fields(
             node, "activeObjective" if tag == "fbc:listOfObjectives" else ""
         )
@@ -153,6 +178,7 @@ class Reader:
                 model.submodels.append(f.Submodel(**kw))
                 if sub.get("children"):
                     (group,) = _items(sub, "comp:listOfDeletions")
+                    self._list_fields(model.submodels[-1], group)
                     _fields(group, "")
                     for d in _items(group, "comp:deletion"):
                         model.deletions.append(
@@ -170,7 +196,6 @@ class Reader:
                 kw = self._named(objective, "type")
                 kw["objectiveType"] = kw.pop("type")
                 (group,) = _items(objective, "fbc:listOfFluxObjectives")
-                _fields(group, "")
                 fluxes = []
                 for flux in _items(group, "fbc:fluxObjective"):
                     _leaf(flux)
@@ -185,6 +210,8 @@ class Reader:
                         variableType=None,
                     )
                 )
+                self._list_fields(model.objectives[-1], group)
+                _fields(group, "")
             if active and not any(o.active for o in model.objectives):
                 raise ValueError("unresolved active objective")
         elif tag == "fbc:listOfUserDefinedConstraints":
@@ -193,7 +220,6 @@ class Reader:
                 (group,) = _items(
                     constraint, "fbc:listOfUserDefinedConstraintComponents"
                 )
-                _fields(group, "")
                 components = []
                 for c in _items(group, "fbc:userDefinedConstraintComponent"):
                     _leaf(c)
@@ -207,10 +233,15 @@ class Reader:
                         **kw, components=components, variableType=None
                     )
                 )
+                self._list_fields(model.user_defined_constraints[-1], group)
+                _fields(group, "")
         else:
             raise ValueError(f"unsupported model extension {tag}")
 
     def owner(self, obj: Any, ext: Row) -> None:
+        for tag, fields in ext.get("lists", {}).items():
+            if nested := fields.get("extensions"):
+                self.owner(obj.list_metadata[tag], nested)
         attrs = dict(ext.get("attributes", {}))
         if obj is self.model and "fbc:strict" in attrs:
             obj.strict = {"true": True, "false": False, "0": False, "1": True}[
@@ -238,6 +269,7 @@ class Reader:
                 and isinstance(obj, f.Sbase)
                 and not isinstance(obj, f.UnitDefinition)
             ):
+                self._list_fields(obj, child)
                 _fields(child, "")
                 obj.uncertainties = [
                     self._uncertainty(u) for u in _items(child, "distrib:uncertainty")
@@ -252,6 +284,8 @@ class Reader:
                     **self._reference(child, "submodelRef"),
                 )
             elif tag == "comp:listOfReplacedElements":
+                if isinstance(obj, f.Sbase):
+                    self._list_fields(obj, child)
                 _fields(child, "")
                 ref = obj.sid or obj.metaId
                 if not obj.sid and obj.metaId:
@@ -262,6 +296,7 @@ class Reader:
                     self.model.replaced_elements.append(
                         f.ReplacedElement(
                             elementRef=ref,
+                            unit_owner=isinstance(obj, f.UnitDefinition),
                             **self._reference(
                                 replacement, "submodelRef deletion conversionFactor"
                             ),
@@ -279,6 +314,7 @@ class Reader:
         if ext.get("attributes"):
             raise ValueError("unsupported document attributes")
         for group in ext.get("children", []):
+            self._list_fields(self.model, group)
             _fields(group, "")
             if (
                 group["tag"] == "comp:listOfExternalModelDefinitions"

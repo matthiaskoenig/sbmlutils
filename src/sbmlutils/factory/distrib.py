@@ -15,6 +15,7 @@ from sbmlutils.factory._core import (
     KeyValuePair,
     OptionalAnnotationsType,
     Sbase,
+    _package_plugin,
     _set_math,
 )
 from sbmlutils.factory.units import UnitDefinition, UnitType, _check_unit_type
@@ -804,7 +805,9 @@ class Uncertainty(Sbase):
         Returns:
             the created libsbml.Uncertainty
         """
-        sbase_distrib: libsbml.DistribSBasePlugin = sbase.getPlugin("distrib")
+        sbase_distrib: libsbml.DistribSBasePlugin = _package_plugin(
+            sbase, "distrib", str(self)
+        )
         uncertainty: libsbml.Uncertainty = sbase_distrib.createUncertainty()
 
         self._set_fields(uncertainty, model)

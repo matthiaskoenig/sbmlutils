@@ -185,3 +185,141 @@ def test_model_xml_without_building_mutable_document(
     assert parsed.creators == model.creators
     assert parsed.created
     assert parsed.modified == [parsed.created]
+
+
+def test_generated_metaids_reserve_later_ids_across_model_definitions(
+    tmp_path: Path,
+) -> None:
+    """History and annotations share the same document-wide ID namespace."""
+    source = f.Model(
+        "m",
+        creators=[f.Creator("Example", "Ann", "", "")],
+        parameters=[
+            f.Parameter(
+                "k", 1, unit="dimensionless", annotations=[(BQB.IS, "pubmed/123")]
+            ),
+            f.Parameter("n", 1, unit="dimensionless", metaId="meta_m"),
+        ],
+        model_definitions=[
+            f.ModelDefinition(
+                "child",
+                parameters=[
+                    f.Parameter("a", 1, unit="dimensionless", metaId="meta_k"),
+                    f.Parameter("b", 1, unit="dimensionless", metaId="meta_k_1"),
+                ],
+            )
+        ],
+    )
+    for mode in (use_python, use_rust):
+        path = tmp_path / f"{mode.__name__}.xml"
+        with mode() as backend:
+            f.create_model(source, path, sbml_version=2, raise_on_error=True)
+        if backend is not None:
+            assert backend.writes == 1, backend.fallbacks
+        doc = read_sbml(path)
+        model = doc.getModel()
+        assert model.getMetaId() == "meta_m_1"
+        assert model.getModelHistory().getNumCreators() == 1
+        assert model.getParameter("k").getMetaId() == "meta_k_2"
+        assert model.getParameter("k").getNumCVTerms() == 1
+        assert 'rdf:about="#meta_k_2"' in path.read_text()
+
+
+def test_explicit_metaid_collision_keeps_destination(tmp_path: Path) -> None:
+    """A second explicit metaid cannot be renamed without changing references."""
+    model = f.Model(
+        "m", metaId="shared", parameters=[f.Parameter("k", 1, metaId="shared")]
+    )
+    path = tmp_path / "m.xml"
+    path.write_text("original")
+    for mode in (use_python, use_rust):
+        with mode(), pytest.raises(ValueError, match="Duplicate SBML metaid 'shared'"):
+            f.create_model(model, path, validate=False)
+        assert path.read_text() == "original"
+
+
+def test_metaids_reserved_across_document_and_unit(tmp_path: Path) -> None:
+    """Reserve both root and unit metadata before allocating a model's RDF subject."""
+    source = sbml_to_model(
+        f'<sbml xmlns="{CORE}" level="3" version="2" metaid="meta_m">'
+        '<model id="m"><listOfUnitDefinitions><unitDefinition id="tick"><listOfUnits>'
+        '<unit metaid="meta_m_1" kind="second" exponent="1" multiplier="1" scale="0"/>'
+        "</listOfUnits></unitDefinition></listOfUnitDefinitions></model></sbml>"
+    )
+    source.creators = [f.Creator("Example", "Ann", "", "")]
+    for mode in (use_python, use_rust):
+        path = tmp_path / f"{mode.__name__}.xml"
+        with mode() as backend:
+            f.create_model(source, path, sbml_version=2, raise_on_error=True)
+        if backend is not None:
+            assert backend.writes == 1, backend.fallbacks
+        doc = read_sbml(path)
+        assert doc.getMetaId() == "meta_m"
+        assert doc.getModel().getMetaId() == "meta_m_2"
+        assert doc.getModel().getUnitDefinition(0).getUnit(0).getMetaId() == "meta_m_1"
+
+
+def test_sparse_native_rows_preserve_defaults_and_explicit_zero() -> None:
+    """The native contract fills omitted defaults and retains explicit values."""
+    from sbmlutils._native.writer import _encode
+
+    source = f.Model(
+        "sparse",
+        compartments=[f.Compartment("c", 1, constant=False, spatialDimensions=0)],
+        parameters=[
+            f.Parameter("unset"),
+            f.Parameter("zero", 0, constant=False, unit="dimensionless"),
+        ],
+        species=[
+            f.Species("S", "c", initialAmount=0),
+            f.Species("B", "c", initialConcentration=0, boundaryCondition=True),
+        ],
+    )
+    with use_rust(allow_fallback=False):
+        data = _encode(f.Document(source), hints=None)
+        assert data["parameters"][0] == {"id": "unset"}
+        assert data["species"][0] == {
+            "id": "S",
+            "compartment": "c",
+            "initial_amount": 0,
+        }
+        document = read_sbml(source.get_sbml())
+    model = document.getModel()
+    assert model.getParameter("unset").getConstant()
+    assert not model.getParameter("unset").isSetValue()
+    assert not model.getParameter("zero").getConstant()
+    assert model.getParameter("zero").getValue() == 0
+    assert model.getParameter("zero").getUnits() == "dimensionless"
+    assert not model.getCompartment("c").getConstant()
+    assert model.getCompartment("c").getSpatialDimensions() == 0
+    assert model.getSpecies("S").getInitialAmount() == 0
+    assert not model.getSpecies("S").getBoundaryCondition()
+    assert model.getSpecies("B").getInitialConcentration() == 0
+    assert model.getSpecies("B").getBoundaryCondition()
+
+
+def test_plain_table_annotations_stay_structured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Rust document writer can emit CV terms without per-row XML builds."""
+
+    def unexpected(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Simple CV terms should use the document writer")
+
+    monkeypatch.setattr(_core(), "build_annotation", unexpected)
+    source = f.Model("m", parameters=[f.Parameter("k", 1)])
+    table = tmp_path / "table.csv"
+    table.write_text(
+        "pattern,sbml_type,annotation_type,qualifier,resource\n"
+        "^k$,parameter,rdf,BQB_IS,chebi/CHEBI:15377\n"
+        "^k$,parameter,rdf,BQB_IS,chebi/CHEBI:15377\n",
+        encoding="utf-8",
+    )
+    path = tmp_path / "model.xml"
+    with use_rust(allow_fallback=False):
+        f.create_model(source, path, annotations=table, validate=False)
+    doc = read_sbml(path)
+    param = doc.getModel().getParameter("k")
+    assert param.getNumCVTerms() == 1
+    assert param.getCVTerm(0).getNumResources() == 1
+    assert param.getCVTerm(0).getResourceURI(0) == "https://identifiers.org/CHEBI:15377"
