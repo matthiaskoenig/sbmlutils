@@ -48,10 +48,19 @@ jobs:
       - name: Build the documentation
         # the API reference is rendered from the docstrings by mkdocstrings,
         # so the package has to be importable
-        run: uv run zensical build --clean
+        run: uv run zensical build --clean --strict
       - name: Generate the agent facing files
         # llms.txt, llms-full.txt and the markdown of every page
         run: uv run python scripts/llms_txt.py
+      - name: Bundle the Pyodide scratchpad
+        run: uv run python scripts/build_playground.py
+      - name: Run the scratchpad in Chrome
+        run: |
+          npm ci --prefix .github/playground --ignore-scripts
+          python -m http.server 8792 --bind 127.0.0.1 --directory site &
+          server=$!
+          trap 'kill "$server"' EXIT
+          npm test --prefix .github/playground
       - name: Upload the site
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
         with:

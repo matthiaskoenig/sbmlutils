@@ -37,6 +37,7 @@ from typing import (
 
 import libsbml
 from pymetadata.core.creator import Creator
+from rich.console import Console
 from rich.syntax import Syntax
 from rich.text import Text
 
@@ -1146,6 +1147,55 @@ class Model(Sbase, FrozenClass):
                 return xml
         return document.get_sbml()
 
+    def _validation_document(
+        self, filepath: Path | None, sbml_version: int
+    ) -> libsbml.SBMLDocument:
+        """Build a snapshot with the intended base URI for comp dependencies."""
+        doc = Document(model=self, sbml_version=sbml_version).create_sbml()
+        if filepath is not None:
+            doc.setLocationURI(f"file:{filepath.resolve()}")
+        return doc
+
+    def plot(
+        self,
+        validation_options: ValidationOptions | None = None,
+        *,
+        filepath: Path | None = None,
+        sbml_version: int = SBML_VERSION,
+        max_bytes: int | None = None,
+        allow_external_models: bool = True,
+        console: Console | None = None,
+        interactive: bool = False,
+        limit: int = 8,
+    ) -> ValidationResult:
+        """Plot the reaction network and validate this definition in memory.
+
+        Args:
+            validation_options: Backend and consistency checks for validation.
+            filepath: Intended parent location for relative comp sources.
+            sbml_version: Level 3 version shared by the hierarchy.
+            max_bytes: Decompressed external dependency limit in Rust.
+            allow_external_models: Set to False to reject external references.
+            console: Rich output destination, by default the package console.
+            interactive: Prompt for finding numbers and page navigation.
+            limit: Maximum rows per element type and findings per page.
+
+        Returns:
+            All validation findings for this snapshot.
+        """
+        from sbmlutils.plot import plot_model
+
+        doc = self._validation_document(filepath, sbml_version)
+        return plot_model(
+            doc,
+            validation_options,
+            max_bytes=max_bytes,
+            allow_external_models=allow_external_models,
+            console=console,
+            interactive=interactive,
+            limit=limit,
+        )
+
     def validate(
         self,
         validation_options: ValidationOptions | None = None,
@@ -1170,9 +1220,7 @@ class Model(Sbase, FrozenClass):
             Findings for this document. Construction errors can still raise
             before validation starts.
         """
-        doc = Document(model=self, sbml_version=sbml_version).create_sbml()
-        if filepath is not None:
-            doc.setLocationURI(f"file:{filepath.resolve()}")
+        doc = self._validation_document(filepath, sbml_version)
         return validate_doc(
             doc,
             validation_options=validation_options,

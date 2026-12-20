@@ -26,6 +26,8 @@ Install a release with `python -m pip install sbmlutils` or the current checkout
 
 Use [`model.add(...)`](https://matthiaskoenig.github.io/sbmlutils/creation/#add-elements-programmatically) to add elements by type. Access them by SId with `model["HK"]` or `model.reaction.HK`. [Unit declarations](https://matthiaskoenig.github.io/sbmlutils/units/#defining-units) use the attribute name as the unit ID.
 
+[Try sbmlutils in your browser](https://matthiaskoenig.github.io/sbmlutils/#try-sbmlutils) to edit Python, validate a model and download its SBML. The current checkout also supports [interactive validation in the terminal](https://matthiaskoenig.github.io/sbmlutils/validation/#plot-and-inspect-a-model) with `model.plot(interactive=True)`.
+
 Browse the [example models](https://matthiaskoenig.github.io/sbmlutils/examples/). The documentation is available at [https://matthiaskoenig.github.io/sbmlutils](https://matthiaskoenig.github.io/sbmlutils).
 
 If you have any questions or issues please [open an issue](https://github.com/matthiaskoenig/sbmlutils/issues).

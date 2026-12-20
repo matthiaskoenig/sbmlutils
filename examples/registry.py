@@ -36,6 +36,7 @@ from examples.fbc import (
 )
 from examples.tiny import tiny
 from examples.tutorial import (
+    decay,
     linear_chain,
     minimal_model,
     minimal_model_comp,
@@ -53,6 +54,7 @@ examples_create = [
 ]
 
 examples_models = [
+    decay,
     algebraic_rule,
     annotation,
     assignment,
