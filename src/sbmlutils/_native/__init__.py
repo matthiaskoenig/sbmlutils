@@ -45,9 +45,10 @@ def _core() -> ModuleType:
             and getattr(core, "CONTRACT", None) == "sbmlutils/1"
             and hasattr(core, "decode_document")
             and hasattr(core, "Document")
+            and hasattr(core, "annotation_resources")
         ):
             return core
-    raise ImportError("Install sbmlsim-core>=0.100.0 or sbmlutils-core>=0.4.0")
+    raise ImportError("Install sbmlsim-core>=0.102.0 or sbmlutils-core>=0.5.0")
 
 
 @cache

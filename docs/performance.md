@@ -58,7 +58,7 @@ Compare ordered error IDs, severity, package, location and messages across build
 
 ## Using the Rust backend
 
-See [What still needs Python](rust-coverage.md) for the capabilities and limits of [sbmlutils-core 0.4.0](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.4.0).
+See [What still needs Python](rust-coverage.md) for the capabilities and limits of [sbmlutils-core 0.5.0](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.5.0).
 
 The implementation for [issue 529](https://github.com/matthiaskoenig/sbmlutils/issues/529) has three layers. The `sbmlsim-utils` crate in sbmlsim-core owns Core authoring, decoding, definition merging, document inspection, batch editing and partial validation. The sbmlutils-core workspace provides the Rust facade, Python wheel, CLI and JavaScript/WebAssembly module. The sbmlutils package keeps the mutable Python definitions, formula handling, preservation diagnostics, package support, file I/O and libSBML validation.
 
@@ -70,11 +70,11 @@ Install the high-level Python API and the Rust engine together.
 python -m pip install sbmlutils
 ```
 
-For sbmlutils 0.30.1, pip installs the authoring engine through sbmlsim-core 0.100.0 or later. Its wheels include `sbmlsim_core.sbml` on Linux, macOS and Windows. No Rust compiler or separate GitHub download is needed. To install a local checkout use `python -m pip install .`.
+For sbmlutils 0.31.0, pip installs the authoring engine through sbmlsim-core 0.102.0 or later. Its wheels include `sbmlsim_core.sbml` on Linux, macOS and Windows. No Rust compiler or separate GitHub download is needed. To install a local checkout use `python -m pip install .`.
 
 ### Building locally
 
-For development use `uv sync --locked --extra dev`. If you install a standalone sbmlutils-core 0.4.0 wheel as well, the high-level API prefers it. Use `use_python()` to exercise the Python fallback.
+For development use `uv sync --locked --extra dev`. If you install a standalone sbmlutils-core 0.5.0 wheel as well, the high-level API prefers it. Use `use_python()` to exercise the Python fallback.
 
 To build the small wheel, run the following from the sbmlutils checkout with the matching sbmlsim-core sources alongside it. The portable workspace uses the shared Rust crates from that same checkout. No solver submodules are required.
 

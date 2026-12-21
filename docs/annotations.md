@@ -166,7 +166,7 @@ With Rust, `create_model` applies supported table entries to the native definiti
 
 ## Validating annotations
 
-`validate_sbml_annotations` checks CV terms on the document and its elements against the identifiers.org registry. The result has the columns `id`, `object`, `name` and `resource`, even when every resource passes.
+`validate_sbml_annotations` checks CV terms on the document and its elements against the identifiers.org registry. The result has the columns `id`, `object`, `name` and `resource`, even when every resource passes. Install `sbmlutils[tables]` for the pandas report. The Rust reader extracts resources from the document, core elements and package elements, including SBML-qual. It matches RDF subjects by meta ID and ignores inline labels between resources. `pymetadata` checks identifier formats without contacting the databases. Use `use_python()` with the optional libSBML bindings to compare the reference implementation.
 
 ```python
 from sbmlutils.metadata.validator import validate_sbml_annotations
