@@ -23,7 +23,7 @@ Features include
 - **reading and writing** - read and write SBML files and strings, convert between SBML and Antimony
 - **exports** - equations and executable code with [sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/odes/) and standalone HTML reports with [SBML4Humans](https://github.com/matthiaskoenig/sbml4humans)
 
-Install a release with `python -m pip install sbmlutils` or the current checkout with `python -m pip install .`. Both install the [Rust backend](https://matthiaskoenig.github.io/sbmlutils/performance/#installation) through sbmlsim-core. Version 0.30.0 uses Rust by default for supported Level 3 Core validation. The Rust profile is partial. libSBML is optional. Install `python -m pip install "sbmlutils[libsbml]"` for legacy conversion, direct libSBML APIs and reference checks with `ValidationOptions.reference()`. Install `"sbmlutils[antimony]"` for Antimony conversion and `"sbmlutils[tables]"` for spreadsheet annotations.
+Install a release with `python -m pip install sbmlutils` or the current checkout with `python -m pip install .`. Both install the [Rust backend](https://matthiaskoenig.github.io/sbmlutils/performance/#installation) through sbmlsim-core. sbmlutils uses Rust by default for supported Level 3 Core validation. The Rust profile is partial. libSBML is optional. Install `python -m pip install "sbmlutils[libsbml]"` for legacy conversion, direct libSBML APIs and reference checks with `ValidationOptions.reference()`. Install `"sbmlutils[antimony]"` for Antimony conversion and `"sbmlutils[tables]"` for spreadsheet annotations.
 
 **Start with SBML Level 3.** For legacy Level 1 or Level 2 models, [convert and validate a Level 3 copy](https://matthiaskoenig.github.io/sbmlutils/io/#convert-legacy-models-to-level-3) before working with it in sbmlutils.
 
@@ -41,7 +41,7 @@ If you have any questions or issues please [open an issue](https://github.com/ma
 
 If you use `sbmlutils` please cite the archived software on [Zenodo](https://doi.org/10.5281/zenodo.597149):
 
-> König, M. (2026). *sbmlutils: Python utilities for SBML* (Version 0.30.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25454658
+> König, M. (2026). *sbmlutils: Python utilities for SBML* (Version 0.30.1) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25476020
 
 ```bibtex
 @software{konig_sbmlutils,
@@ -49,10 +49,10 @@ If you use `sbmlutils` please cite the archived software on [Zenodo](https://doi
   title     = {sbmlutils: Python utilities for SBML},
   year      = {2026},
   month     = dec,
-  version   = {0.30.0},
+  version   = {0.30.1},
   publisher = {Zenodo},
-  doi       = {10.5281/zenodo.25454658},
-  url       = {https://doi.org/10.5281/zenodo.25454658},
+  doi       = {10.5281/zenodo.25476020},
+  url       = {https://doi.org/10.5281/zenodo.25476020},
 }
 ```
 
