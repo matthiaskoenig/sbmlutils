@@ -2,7 +2,7 @@
 
 The [0.4.0 release](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.4.0) adds reusable snapshots to the Python and Rust APIs alongside model history, annotation editing and configurable validation. See [installation](performance.md#installation) for the shared bindings included with sbmlsim-core and the standalone wheel.
 
-The standard sbmlutils 0.30.0 installation includes these operations through sbmlsim-core 0.99.0. See the [build instructions](performance.md#building-locally) to test a local wheel.
+The standard sbmlutils 0.30.1 installation includes these operations through sbmlsim-core 0.100.0. See the [build instructions](performance.md#building-locally) to test a local wheel.
 
 ## Choosing an API
 
@@ -48,7 +48,9 @@ The standalone wheel exposes `sbmlutils_core` directly. The `sbmlutils.native` m
 
 ## Reusing a parsed document
 
-If you validate several times or only need to change a few values, keep a snapshot. The standard installation includes this API. With older wheels, the existing string and file APIs still work and `open_document` raises `ImportError`.
+For Level 2 Versions 1 through 5, use `doc = native.open_document(xml)` to retain the original XML in `doc.xml` and inspect model fields with `native.inspect_document(doc)`. This read-only support requires the shared sbmlsim-core bindings.
+
+For Level 3, keep a snapshot if you validate several times or only need to change a few values. The standard installation includes this API. With older wheels, the existing string and file APIs still work and `open_document` raises `ImportError`.
 
 ```python
 from sbmlutils.native import open_document

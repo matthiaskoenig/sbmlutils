@@ -1,4 +1,4 @@
-"""Read, edit and validate Level 3 documents with the Rust backend."""
+"""Read Level 2 and 3 documents and edit and validate Level 3 with Rust."""
 
 from __future__ import annotations
 
@@ -254,7 +254,10 @@ def edit_document(
 
 
 def open_document(source: DocumentSource) -> RustDocument:
-    """Parse Level 3 XML once for repeated validation, edits and decoding.
+    """Open an immutable SBML snapshot.
+
+    The shared sbmlsim-core bindings support Level 2 for XML access and
+    inspection. Level 3 supports repeated validation, edits and decoding.
 
     The snapshot owns the input. Editing it never changes the original file.
     External dependencies must be supplied explicitly to validate or flatten.
