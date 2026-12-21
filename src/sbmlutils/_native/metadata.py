@@ -59,6 +59,8 @@ def read_metadata(row: dict[str, Any], *, model: bool) -> dict[str, Any]:
     pairs = [KeyValuePair(**item) for item in data["key_value_pairs"]]
     terms = data["cv_terms"]
     for term in terms:
+        if term.get("resource_notes"):
+            raise ValueError("the editable factory cannot preserve inline RDF labels")
         qualifier = _QUALIFIERS.get(term["qualifier"])
         if qualifier is None:
             raise ValueError("unknown RDF qualifier")

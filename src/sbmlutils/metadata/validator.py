@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import logging
+from collections.abc import Iterator
 from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -12,17 +12,42 @@ from pymetadata.core.miriam import BQB
 from rich.table import Table
 from rich.text import Text
 
-from sbmlutils._libsbml import libsbml
+from sbmlutils._native import current_session
 from sbmlutils.console import console, path_text
-from sbmlutils.io.sbml import read_sbml
 from sbmlutils.metadata import _require_tables
-from sbmlutils.utils import all_elements
+from sbmlutils.native import _xml
 
 if TYPE_CHECKING:
     import pandas as pd
 
-logger = logging.getLogger(__name__)
 _COLUMNS = ("id", "object", "name", "resource")
+
+
+def _resources(source: Path | str) -> Iterator[dict[str, str]]:
+    """Read direct CV resources using the active backend."""
+    session = current_session()
+    if session is not None:
+        rows = session.core.annotation_resources(_xml(source))
+        session.reads += 1
+        yield from rows
+        return
+
+    # Keep the optional reference implementation available through use_python().
+    from sbmlutils.io.sbml import read_sbml
+    from sbmlutils.utils import all_elements
+
+    doc = read_sbml(source)
+    for element in chain((doc,), all_elements(doc)):
+        if not element.isSetAnnotation():
+            continue
+        for term in element.getCVTerms():
+            for index in range(term.getNumResources()):
+                yield {
+                    "id": element.getId(),
+                    "object": type(element).__name__,
+                    "name": element.getName(),
+                    "resource": term.getResourceURI(index),
+                }
 
 
 def validate_sbml_annotations(source: Path | str) -> pd.DataFrame:
@@ -35,31 +60,13 @@ def validate_sbml_annotations(source: Path | str) -> pd.DataFrame:
     _require_tables()
     import pandas as pd
 
-    doc: libsbml.SBMLDocument = read_sbml(source=source)
-
-    element: libsbml.SBase
-    invalid_annotations: list = []
-    for element in chain((doc,), all_elements(doc)):
-        if element.isSetAnnotation():
-            cvterm: libsbml.CVTerm
-            cvterms = element.getCVTerms()
-
-            for cvterm in cvterms:
-                for k in range(cvterm.getNumResources()):
-                    resource_uri = cvterm.getResourceURI(k)
-                    annotation = RDFAnnotation(
-                        qualifier=BQB.IS, resource=resource_uri, validate=False
-                    )
-                    valid: bool = annotation.validate()
-                    if not valid:
-                        invalid_annotations.append(
-                            {
-                                "id": element.getId(),
-                                "object": type(element).__name__,
-                                "name": element.getName(),
-                                "resource": resource_uri,
-                            }
-                        )
+    invalid_annotations = [
+        row
+        for row in _resources(source)
+        if not RDFAnnotation(
+            qualifier=BQB.IS, resource=row["resource"], validate=False
+        ).validate()
+    ]
     df = pd.DataFrame(invalid_annotations, columns=_COLUMNS)
     _print_invalid_annotations(source, invalid_annotations)
     return df

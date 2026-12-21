@@ -179,7 +179,7 @@ options = ValidationOptions(
 )
 ```
 
-The standard installation includes the configurable validator through sbmlsim-core 0.100.0. For a standalone wheel, use sbmlutils-core 0.4.0 or later. With an older standalone wheel, customized categories and package inputs use libSBML in the high-level API. The direct Rust API rejects unsupported category overrides.
+The standard installation includes the configurable validator through sbmlsim-core 0.102.0. For a standalone wheel, use sbmlutils-core 0.5.0 or later. If the standalone wheel predates 0.5.0, the high-level API uses the bindings bundled with sbmlsim-core. The direct Rust API rejects unsupported category overrides.
 
 Pass `validation_options=ValidationOptions(comp_flat_model=False)` to `validate_document` to check the source and internal definitions without instantiating the hierarchy. When enabled, flattened models inherit the same category settings. XML reader diagnostics remain active when consistency checks are disabled. The internal pass can report a persisted invalid field a second time.
 

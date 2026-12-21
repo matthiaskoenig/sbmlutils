@@ -1,8 +1,8 @@
 # What still needs Python
 
-The [0.4.0 release](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.4.0) adds reusable snapshots to the Python and Rust APIs alongside model history, annotation editing and configurable validation. See [installation](performance.md#installation) for the shared bindings included with sbmlsim-core and the standalone wheel.
+The [0.5.0 release](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/sbmlutils-core-v0.5.0) adds document-wide annotation extraction to the shared Rust reader. It supports the document root, core elements and package elements, including SBML-qual. See [installation](performance.md#installation) for the shared bindings included with sbmlsim-core and the standalone wheel.
 
-The standard sbmlutils 0.30.1 installation includes these operations through sbmlsim-core 0.100.0. See the [build instructions](performance.md#building-locally) to test a local wheel.
+The standard sbmlutils 0.31.0 installation includes these operations through sbmlsim-core 0.102.0. See the [build instructions](performance.md#building-locally) to test a local wheel.
 
 ## Choosing an API
 
