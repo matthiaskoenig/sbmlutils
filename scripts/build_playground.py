@@ -34,8 +34,8 @@ LICENSES = {
         "b0e25a78cffb43f4d92de8b61ccfa1f1f98ecbc22330b54b5251e7b6ba010231",
     ),
 }
-CORE = "0.4.0"
-CORE_SHA256 = "9372736e717dae0d10aa51a533cf399147a527f52ee4e8eff8423136cf473664"
+CORE = "0.5.0"
+CORE_SHA256 = "3898d8021b910e471cff0043e473126432ab0eed544c3fe6993cf50cddd9dbf0"
 LEGACY_ABI = "cp315-cp315-pyemscripten_2026_5_wasm32.whl"
 # The authoring, parsing and validation imports. Desktop-only backends stay lazy.
 PACKAGES = (

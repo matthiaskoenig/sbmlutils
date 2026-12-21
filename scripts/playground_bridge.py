@@ -114,6 +114,11 @@ def build_annotation(annotation: Fields, meta_id: str = "", *, version: int = 2)
     )
 
 
+def annotation_resources(source: str | bytes) -> list[dict[str, str]]:
+    """Read the owners and URIs of direct CV resources in an SBML document."""
+    return _call("annotation_resources", xml=_xml(source))
+
+
 def annotation_terms(xml: str, meta_id: str) -> list[Fields]:
     """Read the biological and model qualifiers of a fragment."""
     return _call("annotation_terms", xml=xml, meta_id=meta_id)
