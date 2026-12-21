@@ -41,7 +41,7 @@ If you have any questions or issues please [open an issue](https://github.com/ma
 
 If you use `sbmlutils` please cite the archived software on [Zenodo](https://doi.org/10.5281/zenodo.597149):
 
-> König, M. (2026). *sbmlutils: Python utilities for SBML* (Version 0.30.1) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25476020
+> König, M. (2026). *sbmlutils: Python utilities for SBML* (Version 0.31.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25488254
 
 ```bibtex
 @software{konig_sbmlutils,
@@ -49,10 +49,10 @@ If you use `sbmlutils` please cite the archived software on [Zenodo](https://doi
   title     = {sbmlutils: Python utilities for SBML},
   year      = {2026},
   month     = dec,
-  version   = {0.30.1},
+  version   = {0.31.0},
   publisher = {Zenodo},
-  doi       = {10.5281/zenodo.25476020},
-  url       = {https://doi.org/10.5281/zenodo.25476020},
+  doi       = {10.5281/zenodo.25488254},
+  url       = {https://doi.org/10.5281/zenodo.25488254},
 }
 ```
 
