@@ -24,7 +24,7 @@ assert inspect_document(updated)["parameters"][0]["value"] == 3
 | `flatten_document` | Flattened XML string, without validation |
 | `validate_document` | Raw Rust report with findings, skipped checks and completion status |
 
-Choose [`io.validate_sbml`](io.md) for a `ValidationResult` with `is_valid()`, backend selection and automatic fallback. Use `validate_document` for the raw Rust report. Both take `validation_options`. To [reuse a parsed document](../rust-coverage.md#reusing-a-parsed-document), pass the snapshot directly to either function. The snapshot API is included in sbmlsim-core 0.99.0 and sbmlutils-core 0.4.0 or later.
+Choose [`io.validate_sbml`](io.md) for a `ValidationResult` with `is_valid()`, backend selection and automatic fallback. Use `validate_document` for the raw Rust report. Both take `validation_options`. To [reuse a parsed document](../rust-coverage.md#reusing-a-parsed-document), pass the snapshot directly to either function. Level 3 snapshots are available with sbmlsim-core 0.99.0 or sbmlutils-core 0.4.0 and later. The standard installation includes sbmlsim-core 0.100.0 or later and also opens Level 2 snapshots for inspection.
 
 For external comp models, pass `sources` to `validate_document` or `flatten_document`. Each key is a source name relative to the main model. Each value can be XML, a trusted path or a snapshot. Only pass trusted file names as inputs. References inside a document cannot open files on their own.
 

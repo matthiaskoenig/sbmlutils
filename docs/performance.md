@@ -70,7 +70,7 @@ Install the high-level Python API and the Rust engine together.
 python -m pip install sbmlutils
 ```
 
-For sbmlutils 0.30.0, pip installs the authoring engine through sbmlsim-core 0.99.0 or later. Its wheels include `sbmlsim_core.sbml` on Linux, macOS and Windows. No Rust compiler or separate GitHub download is needed. To install a local checkout use `python -m pip install .`.
+For sbmlutils 0.30.1, pip installs the authoring engine through sbmlsim-core 0.100.0 or later. Its wheels include `sbmlsim_core.sbml` on Linux, macOS and Windows. No Rust compiler or separate GitHub download is needed. To install a local checkout use `python -m pip install .`.
 
 ### Building locally
 

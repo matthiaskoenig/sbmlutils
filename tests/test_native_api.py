@@ -38,6 +38,19 @@ def test_document_sources(tmp_path: Path) -> None:
     assert files.read_text(path) == xml
 
 
+def test_level_two_snapshot() -> None:
+    """The shared bindings expose the original XML and Level 2 model fields."""
+    xml = (
+        '<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4">'
+        '<model id="m"><listOfParameters><parameter id="k" value="2.000"/>'
+        "</listOfParameters></model></sbml>"
+    )
+    with patch.dict("sys.modules", {"sbmlutils_core": None}):
+        doc = native.open_document(xml)
+        assert doc.xml == xml
+        assert native.inspect_document(doc)["parameters"][0]["value"] == 2
+
+
 @pytest.mark.skipif(not hasattr(core, "Document"), reason="requires snapshot support")
 def test_snapshot_interoperability() -> None:
     """Validation and decoding reuse the tree even through the high-level API."""
