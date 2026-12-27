@@ -9,12 +9,18 @@ from typing import Any
 import libsbml
 import pytest
 from structural import roundtrip_document, snapshot, structural_diff
-from test_roundtrip import requires_testsuite, suite_case
+from test_roundtrip import (
+    _simulate,
+    requires_roadrunner,
+    requires_testsuite,
+    suite_case,
+)
 
 from sbmlutils.factory import *
 from sbmlutils.factory import PortType, SbaseRef, comp, create_objects
 from sbmlutils.io import read_sbml
 from sbmlutils.metadata import SBO
+from sbmlutils.resources import COMP_ICG_BODY
 from sbmlutils.utils import all_elements
 from sbmlutils.validation import ValidationOptions, validate_doc
 
@@ -3342,11 +3348,13 @@ def test_flatten_does_not_inherit_from_the_model_of_the_document(
 
     # the elements of the model of the document carry its values
     assert _inherited_values(model, "") == _expected_inherited_values("")
+    # the attributes which an element of the submodel would take are removed
     assert not model.isSetConversionFactor()
     assert not model.isSetSubstanceUnits()
     assert not model.isSetVolumeUnits()
-    assert not model.isSetAreaUnits()
-    assert not model.isSetLengthUnits()
+    # the submodel has no compartment of two or one dimensions
+    assert model.getAreaUnits() == "area"
+    assert model.getLengthUnits() == "metre"
     # the model of the submodel declares none of them
     species: libsbml.Species = model.getSpecies("A__S1")
     assert not species.isSetConversionFactor()
@@ -3398,3 +3406,130 @@ def test_flatten_raises_if_an_inherited_value_cannot_be_set(
     with pytest.raises(ValueError, match="conversionFactor"):
         comp.flatten_sbml(sbml_path, tmp_path / "flat.xml")
     assert not (tmp_path / "flat.xml").exists()
+
+
+def test_flatten_keeps_the_attributes_no_submodel_element_would_take(
+    tmp_path: Path,
+) -> None:
+    """A model whose submodels have all values of their own keeps its attributes."""
+    definition = INHERITING_MODEL.format(
+        tag="comp:modelDefinition", sid="sub", submodels=""
+    )
+    sbml_path = tmp_path / "top.xml"
+    sbml_path.write_text(
+        COMP_DOCUMENT.format(
+            model=INHERITING_MODEL.format(
+                tag="model",
+                sid="top",
+                submodels="<comp:listOfSubmodels>"
+                '<comp:submodel comp:id="A" comp:modelRef="sub"/>'
+                "</comp:listOfSubmodels>",
+            ),
+            definitions=f"<comp:listOfModelDefinitions>{definition}"
+            "</comp:listOfModelDefinitions>",
+        )
+    )
+
+    model: libsbml.Model = comp.flatten_sbml(
+        sbml_path, tmp_path / "flat.xml"
+    ).getModel()
+
+    assert model.getConversionFactor() == "cf_model"
+    assert model.getSubstanceUnits() == "mole"
+    assert model.getVolumeUnits() == "litre"
+    assert model.getAreaUnits() == "area"
+    assert model.getLengthUnits() == "metre"
+    # the elements of the model of the document are left as they were
+    assert not model.getSpecies("S1").isSetConversionFactor()
+    assert not model.getCompartment("c3").isSetUnits()
+    assert _inherited_values(model, "A__") == _expected_inherited_values("A__")
+
+
+def test_flatten_keeps_the_model_units_of_a_whole_body_model(tmp_path: Path) -> None:
+    """Every element of the submodels has units, so the model keeps its own."""
+    source: libsbml.Model = read_sbml(COMP_ICG_BODY).getModel()
+
+    model: libsbml.Model = comp.flatten_sbml(
+        COMP_ICG_BODY, tmp_path / "flat.xml"
+    ).getModel()
+
+    assert source.isSetSubstanceUnits()
+    assert source.isSetVolumeUnits()
+    for attribute in ["SubstanceUnits", "VolumeUnits", "AreaUnits", "LengthUnits"]:
+        assert getattr(model, f"get{attribute}")() == (
+            getattr(source, f"get{attribute}")()
+        )
+
+
+SIMULATED_DOCUMENT = COMP_DOCUMENT.format(
+    model="""
+  <model id="top" conversionFactor="cf">
+    <listOfCompartments>
+      <compartment id="c" spatialDimensions="3" size="1" constant="true"/>
+    </listOfCompartments>
+    <listOfSpecies>
+      <species id="T" compartment="c" initialAmount="0"
+               hasOnlySubstanceUnits="true" boundaryCondition="false"
+               constant="false"/>
+    </listOfSpecies>
+    <listOfParameters>
+      <parameter id="cf" value="4" constant="true"/>
+    </listOfParameters>
+    <listOfReactions>
+      <reaction id="r" reversible="false" fast="false">
+        <listOfProducts>
+          <speciesReference species="T" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML"><cn>1</cn></math>
+        </kineticLaw>
+      </reaction>
+    </listOfReactions>
+    <comp:listOfSubmodels>
+      <comp:submodel comp:id="A" comp:modelRef="sub"/>
+    </comp:listOfSubmodels>
+  </model>
+""",
+    definitions="""
+  <comp:listOfModelDefinitions>
+    <comp:modelDefinition id="sub">
+      <listOfCompartments>
+        <compartment id="c" spatialDimensions="3" size="1" constant="true"/>
+      </listOfCompartments>
+      <listOfSpecies>
+        <species id="S" compartment="c" initialAmount="0"
+                 hasOnlySubstanceUnits="true" boundaryCondition="false"
+                 constant="false"/>
+      </listOfSpecies>
+      <listOfReactions>
+        <reaction id="r" reversible="false" fast="false">
+          <listOfProducts>
+            <speciesReference species="S" stoichiometry="1" constant="true"/>
+          </listOfProducts>
+          <kineticLaw>
+            <math xmlns="http://www.w3.org/1998/Math/MathML"><cn>1</cn></math>
+          </kineticLaw>
+        </reaction>
+      </listOfReactions>
+    </comp:modelDefinition>
+  </comp:listOfModelDefinitions>
+""",
+)
+
+
+@requires_roadrunner
+def test_flat_model_simulates_each_species_with_the_factor_of_its_model(
+    tmp_path: Path,
+) -> None:
+    """Only the species of the model with the conversion factor is scaled by it."""
+    sbml_path = tmp_path / "top.xml"
+    sbml_path.write_text(SIMULATED_DOCUMENT)
+    comp.flatten_sbml(sbml_path, tmp_path / "flat.xml")
+
+    columns, data = _simulate(tmp_path / "flat.xml")
+
+    time = data[:, columns.index("time")]
+    # the model of the document has the conversion factor 4
+    assert data[:, columns.index("T")] == pytest.approx(4 * time)
+    # the model of the submodel has none
+    assert data[:, columns.index("A__S")] == pytest.approx(time)

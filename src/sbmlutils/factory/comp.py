@@ -899,9 +899,15 @@ def flatten_sbml_doc(
     submodel inherit from their own model are therefore written on these
     elements before the conversion, which does not change what a model means.
     An element with a value of its own keeps it. This includes the models of
-    external model definitions, whose files are not changed. The elements of
-    the model of the document get its values in the same way, and the model
-    then loses these attributes, so that nothing moved into it inherits them.
+    external model definitions, whose files are not changed.
+
+    The flat model keeps the attributes of the model of the document. If an
+    element of a submodel has no such value from its own model, it would take
+    the attribute of the model of the document. That attribute is then set on
+    the elements of the model of the document and removed from the model.
+    libSBML alone and tools which flatten with it, such as RoadRunner, let
+    the element of the submodel take the attribute instead. `timeUnits` and
+    `extentUnits` stay on the model in any case.
 
     If an output path is provided the file is written to the output path.
 
@@ -1053,28 +1059,52 @@ def _inline_model_defaults(model: libsbml.Model) -> None:
             assign(compartment.setUnits(units), "units", compartment)
 
 
-def _strip_inherited_model_defaults(model: libsbml.Model) -> None:
-    """Remove the attributes which species and compartments inherit.
+def _open_elements(model: libsbml.Model, attribute: str) -> bool:
+    """Check if an element of the model would take the attribute of its model.
+
+    Args:
+        model: SBML Level 3 model whose own inherited values are already set
+            on its elements, see `_inline_model_defaults`
+        attribute: `conversionFactor`, `substanceUnits`, `volumeUnits`,
+            `areaUnits` or `lengthUnits`
+
+    Returns:
+        True if a species or compartment has no value of its own for it
+    """
+    if attribute == "conversionFactor":
+        return any(not s.isSetConversionFactor() for s in model.getListOfSpecies())
+    if attribute == "substanceUnits":
+        return any(not s.isSetSubstanceUnits() for s in model.getListOfSpecies())
+    dimensions = {"volumeUnits": 3, "areaUnits": 2, "lengthUnits": 1}[attribute]
+    return any(
+        c.getSpatialDimensionsAsDouble() == dimensions and not c.isSetUnits()
+        for c in model.getListOfCompartments()
+    )
+
+
+def _unset_model_defaults(model: libsbml.Model, attributes: list[str]) -> None:
+    """Remove attributes which species and compartments inherit from a model.
 
     The values are on the elements of the model when this is called, so the
-    model means the same without them. A species or compartment which
-    flattening moves here comes from another model and must not take them.
-    `timeUnits` and `extentUnits` are kept: they belong to the model itself.
+    model means the same without them.
 
     Args:
         model: SBML Level 3 model, changed in place
+        attributes: names out of `conversionFactor`, `substanceUnits`,
+            `volumeUnits`, `areaUnits` and `lengthUnits`
 
     Raises:
         ValueError: if libsbml rejects the change
     """
-    for unset, attribute in [
-        (model.unsetConversionFactor, "conversionFactor"),
-        (model.unsetSubstanceUnits, "substanceUnits"),
-        (model.unsetVolumeUnits, "volumeUnits"),
-        (model.unsetAreaUnits, "areaUnits"),
-        (model.unsetLengthUnits, "lengthUnits"),
-    ]:
-        if not check(unset(), f"unset {attribute} on '{model.getId()}'"):
+    unset = {
+        "conversionFactor": model.unsetConversionFactor,
+        "substanceUnits": model.unsetSubstanceUnits,
+        "volumeUnits": model.unsetVolumeUnits,
+        "areaUnits": model.unsetAreaUnits,
+        "lengthUnits": model.unsetLengthUnits,
+    }
+    for attribute in attributes:
+        if not check(unset[attribute](), f"unset {attribute} on '{model.getId()}'"):
             raise ValueError(
                 f"Cannot remove the '{attribute}' of the model '{model.getId()}'."
             )
@@ -1086,9 +1116,15 @@ def _inline_submodel_defaults(doc: libsbml.SBMLDocument) -> None:
     Flattening moves the elements of a submodel into the model of the document
     and drops the attributes of the model they came from. The models are
     reached from the submodels of the model of the document, so a definition
-    which is not used is not resolved. The elements of the model of the
-    document get its values as well, and it then loses these attributes: the
-    elements which flattening moves into it belong to models of their own.
+    which is not used is not resolved.
+
+    The flat model keeps the attributes of the model of the document. An
+    element of a submodel which has no value from its own model would take
+    such an attribute, although it belongs to another model. Only then the
+    values of the model of the document are set on its own elements and the
+    attribute is removed from it. A document in which every element of the
+    submodels has its value keeps all attributes of its model. `timeUnits` and
+    `extentUnits` are always kept, no element can carry them.
 
     libsbml keeps the document of an external model definition it resolved and
     flattens that copy, so a change of its model is part of the flat model
@@ -1101,14 +1137,10 @@ def _inline_submodel_defaults(doc: libsbml.SBMLDocument) -> None:
     Raises:
         ValueError: if libsbml rejects a value
     """
-    top: libsbml.Model | None = doc.getModel()
-    top_plugin = top.getPlugin("comp") if top is not None else None
-    if top is not None and top_plugin is not None and top_plugin.getNumSubmodels():
-        _inline_model_defaults(top)
-        _strip_inherited_model_defaults(top)
-
+    top: libsbml.Model = doc.getModel()
     seen: set[tuple[str, str]] = set()
-    pending: list[libsbml.Model] = [doc.getModel()]
+    instantiated: list[libsbml.Model] = []
+    pending: list[libsbml.Model] = [top]
     while pending:
         model = pending.pop()
         model_plugin = model.getPlugin("comp")
@@ -1134,7 +1166,24 @@ def _inline_submodel_defaults(doc: libsbml.SBMLDocument) -> None:
                 continue
             seen.add(key)
             _inline_model_defaults(referenced)
+            instantiated.append(referenced)
             pending.append(referenced)
+
+    is_set = {
+        "conversionFactor": top.isSetConversionFactor,
+        "substanceUnits": top.isSetSubstanceUnits,
+        "volumeUnits": top.isSetVolumeUnits,
+        "areaUnits": top.isSetAreaUnits,
+        "lengthUnits": top.isSetLengthUnits,
+    }
+    taken_over = [
+        attribute
+        for attribute, model_has in is_set.items()
+        if model_has() and any(_open_elements(m, attribute) for m in instantiated)
+    ]
+    if taken_over:
+        _inline_model_defaults(top)
+        _unset_model_defaults(top, taken_over)
 
 
 def _num_errors(doc: libsbml.SBMLDocument) -> int:
