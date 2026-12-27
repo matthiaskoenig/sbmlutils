@@ -289,6 +289,72 @@ def test_merge_models_submodel_sbo_term(tmp_path: Path, out_dir: str) -> None:
     assert not comp_model.getSubmodel("BIOMD0000000002").isSetSBOTerm()
 
 
+INHERITED_VALUES_SBML = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1">
+  <model id="{sid}" conversionFactor="cf_model" substanceUnits="mole"
+         volumeUnits="litre" areaUnits="area" lengthUnits="metre">
+    <listOfUnitDefinitions>
+      <unitDefinition id="area">
+        <listOfUnits>
+          <unit kind="metre" exponent="2" scale="0" multiplier="1"/>
+        </listOfUnits>
+      </unitDefinition>
+    </listOfUnitDefinitions>
+    <listOfCompartments>
+      <compartment id="c3" spatialDimensions="3" size="1" constant="true"/>
+      <compartment id="c2" spatialDimensions="2" size="1" constant="true"/>
+      <compartment id="c1" spatialDimensions="1" size="1" constant="true"/>
+      <compartment id="c0" spatialDimensions="0" constant="true"/>
+      <compartment id="own" spatialDimensions="3" size="1" units="item" constant="true"/>
+    </listOfCompartments>
+    <listOfSpecies>
+      <species id="S1" compartment="c3" initialAmount="0"
+               hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+      <species id="S2" compartment="c3" initialAmount="1" substanceUnits="item"
+               conversionFactor="cf_species"
+               hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+    </listOfSpecies>
+    <listOfParameters>
+      <parameter id="cf_model" value="4" constant="true"/>
+      <parameter id="cf_species" value="3" constant="true"/>
+    </listOfParameters>
+  </model>
+</sbml>
+"""
+
+
+def test_merge_models_keeps_inherited_values(tmp_path: Path) -> None:
+    """The flat model keeps the values inherited from the attributes of a model."""
+    model_paths = {}
+    for sid in ["m1", "m2"]:
+        model_paths[sid] = tmp_path / f"{sid}.xml"
+        model_paths[sid].write_text(INHERITED_VALUES_SBML.format(sid=sid))
+
+    merge_sbml_files(
+        model_paths, output_dir=tmp_path, validate=False, validate_input=False
+    )
+
+    model: libsbml.Model = read_sbml(tmp_path / "merged_flat.xml").getModel()
+    for sid in model_paths:
+        species = {s: model.getSpecies(f"{sid}__{s}") for s in ["S1", "S2"]}
+        assert species["S1"].getConversionFactor() == f"{sid}__cf_model"
+        assert species["S1"].getSubstanceUnits() == "mole"
+        # a value on the element itself is not replaced
+        assert species["S2"].getConversionFactor() == f"{sid}__cf_species"
+        assert species["S2"].getSubstanceUnits() == "item"
+        units = {
+            c: model.getCompartment(f"{sid}__{c}").getUnits()
+            for c in ["c3", "c2", "c1", "c0", "own"]
+        }
+        assert units == {
+            "c3": "litre",
+            "c2": f"{sid}__area",
+            "c1": "metre",
+            "c0": "",
+            "own": "item",
+        }
+
+
 def test_merge_models_raises_for_a_file_without_a_model(tmp_path: Path) -> None:
     """A document without a model has nothing to merge."""
     sbml_path = tmp_path / "empty.xml"

@@ -68,7 +68,9 @@ def merge_sbml_files(
     Every model is converted to the SBML level and version of the merged model
     and written as `<model_id>_L3.xml` next to the merged model, which names
     it by its file name. A relative path is relative to the working directory,
-    which is never changed.
+    which is never changed. The flat model keeps the conversion factor and the
+    units which species and compartments inherit from their model, see
+    `sbmlutils.factory.comp.flatten_sbml_doc`.
 
     The merged model names the converted models as external model definitions,
     whose files libsbml opens itself, with the narrow (ANSI) file API on

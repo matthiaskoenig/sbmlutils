@@ -188,6 +188,8 @@ flatten_sbml(sbml_path="model_comp.xml", sbml_flat_path="model_flat.xml")
 
 Set `leave_ports=False` to remove ports from the flat model. If you already have an `SBMLDocument`, use `flatten_sbml_doc`.
 
+Species and compartments can inherit a conversion factor and units from their model. The flat model only has the attributes of the top-level model, so flattening sets the inherited values on the species and compartments of each submodel. Values set on an element are kept. This also holds for the flat model written by `merge_sbml_files`.
+
 **Pass `validate=True` for a model you haven't validated yet.** The default skips this step because `create_model` already validates its output. An invalid replacement can produce a valid but incorrect flat model. For example, replacing a species with a parameter can silently remove the species.
 
 With `validate=True`, Rust checks supported models before conversion. To compare with libSBML, pass `validation_options=ValidationOptions.reference()` as well. If the check fails, `SBMLValidationError.result` holds the findings and the document stays unchanged. Unresolved submodels or replacement targets raise `ValueError` even when validation is off.
