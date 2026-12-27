@@ -144,3 +144,58 @@ def test_icg_external_replacements_against_libsbml() -> None:
         assert libsbml.formulaToL3String(
             result.getKineticLaw().getMath()
         ) == libsbml.formulaToL3String(reaction.getKineticLaw().getMath())
+
+
+INHERITING = (
+    START
+    + """<model id="top">
+<comp:listOfSubmodels><comp:submodel comp:id="A" comp:modelRef="outer"/></comp:listOfSubmodels></model>
+<comp:listOfModelDefinitions>
+<comp:modelDefinition id="plain">
+<listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+<listOfSpecies><species id="S" compartment="c" initialAmount="0" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+</comp:modelDefinition>
+<comp:modelDefinition id="outer" conversionFactor="cf" substanceUnits="amount" volumeUnits="litre">
+<listOfUnitDefinitions><unitDefinition id="amount"><listOfUnits><unit kind="mole" exponent="1" scale="-3" multiplier="1"/></listOfUnits></unitDefinition></listOfUnitDefinitions>
+<listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+<listOfSpecies>
+<species id="S" compartment="c" initialAmount="0" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+<species id="own" compartment="c" initialAmount="0" substanceUnits="item" conversionFactor="own_cf" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+</listOfSpecies>
+<listOfParameters><parameter id="cf" value="4" constant="true"/><parameter id="own_cf" value="3" constant="true"/></listOfParameters>
+<comp:listOfSubmodels><comp:submodel comp:id="inner" comp:modelRef="plain"/></comp:listOfSubmodels>
+</comp:modelDefinition>
+</comp:listOfModelDefinitions></sbml>"""
+)
+
+
+def _inherited(model: libsbml.Model) -> dict[str, tuple[str, ...]]:
+    """Conversion factor and units of every species and compartment."""
+    values: dict[str, tuple[str, ...]] = {
+        species.getId(): (species.getConversionFactor(), species.getSubstanceUnits())
+        for species in model.getListOfSpecies()
+    }
+    for compartment in model.getListOfCompartments():
+        values[compartment.getId()] = (compartment.getUnits(),)
+    return values
+
+
+@requires_flatten
+def test_both_flatteners_keep_the_values_inherited_from_a_submodel_model() -> None:
+    """The inherited references name the renamed elements in both flat models."""
+    expected = {
+        "A__S": ("A__cf", "A__amount"),
+        # a value on the element itself is not replaced
+        "A__own": ("A__own_cf", "item"),
+        "A__c": ("litre",),
+        # the model of the nested submodel has no conversion factor and no units
+        "A__inner__S": ("", ""),
+        "A__inner__c": ("",),
+    }
+
+    rust = libsbml.readSBMLFromString(native.flatten_document(INHERITING))
+    # the default validation flattens with Rust before the conversion
+    reference = flatten_sbml_doc(libsbml.readSBMLFromString(INHERITING), validate=True)
+
+    assert _inherited(rust.getModel()) == expected
+    assert _inherited(reference.getModel()) == expected
