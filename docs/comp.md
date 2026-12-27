@@ -257,4 +257,6 @@ doc = merge_sbml_files(model_paths, output_dir=output)
 
 Each input key determines a filename. For example, the key `liver` produces `liver_L3.xml` in the output directory. The merge checks every generated path before writing and rejects collisions with source files or other outputs, including links to the same file. It finishes converting all inputs before replacing earlier conversions.
 
+Species and compartments can inherit a conversion factor and units from their model. The converted files set these values on the species and compartments, so the flattened copy keeps them.
+
 `merge_sbml_files` writes a hierarchical model and, by default, a flattened copy. Its original name, `sbmlutils.manipulation.merge_models`, remains available. To combine Python definitions in memory, use [`Model.merge_definitions`](creation.md#several-models-at-once).
