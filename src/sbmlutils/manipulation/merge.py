@@ -15,11 +15,7 @@ from sbmlutils._libsbml import libsbml
 from sbmlutils.factory import comp
 from sbmlutils.io import read_sbml, validate_sbml, write_sbml
 from sbmlutils.utils import contained_path
-from sbmlutils.validation import (
-    ValidationOptions,
-    check,
-    log_sbml_errors_for_doc,
-)
+from sbmlutils.validation import ValidationOptions, log_sbml_errors_for_doc
 
 logger = logging.getLogger(__name__)
 
@@ -44,43 +40,6 @@ def _check_merge_paths(
                 raise ValueError(
                     f"Merge path collision between {other} and {role} at '{path}'."
                 )
-
-
-def _inline_model_defaults(model: libsbml.Model) -> None:
-    """Set the values which species and compartments inherit from their model.
-
-    A species without a conversion factor or substance units and a compartment
-    without units use those of the `<model>`. Flattening moves the elements
-    into the merged model, which has none of these attributes, so the values
-    are written on the elements. This does not change what the model means.
-
-    Args:
-        model: SBML Level 3 model, changed in place
-    """
-    for species in model.getListOfSpecies():
-        if model.isSetConversionFactor() and not species.isSetConversionFactor():
-            check(
-                species.setConversionFactor(model.getConversionFactor()),
-                f"set conversionFactor on species '{species.getId()}'",
-            )
-        if model.isSetSubstanceUnits() and not species.isSetSubstanceUnits():
-            check(
-                species.setSubstanceUnits(model.getSubstanceUnits()),
-                f"set substanceUnits on species '{species.getId()}'",
-            )
-
-    default_units = {
-        3: model.getVolumeUnits(),
-        2: model.getAreaUnits(),
-        1: model.getLengthUnits(),
-    }
-    for compartment in model.getListOfCompartments():
-        units = default_units.get(compartment.getSpatialDimensionsAsDouble())
-        if units and not compartment.isSetUnits():
-            check(
-                compartment.setUnits(units),
-                f"set units on compartment '{compartment.getId()}'",
-            )
 
 
 def merge_sbml_files(
@@ -109,9 +68,9 @@ def merge_sbml_files(
     Every model is converted to the SBML level and version of the merged model
     and written as `<model_id>_L3.xml` next to the merged model, which names
     it by its file name. A relative path is relative to the working directory,
-    which is never changed. The conversion factor and the units which species
-    and compartments inherit from their model are written on the elements,
-    because the flat model does not keep the attributes of the submodels.
+    which is never changed. The flat model keeps the conversion factor and the
+    units which species and compartments inherit from their model, see
+    `sbmlutils.factory.comp.flatten_sbml_doc`.
 
     The merged model names the converted models as external model definitions,
     whose files libsbml opens itself, with the narrow (ANSI) file API on
@@ -174,7 +133,6 @@ def merge_sbml_files(
                     f"SBML file cannot be converted to SBML "
                     f"L{sbml_level}V{sbml_version}: {model_path}"
                 )
-            _inline_model_defaults(doc.getModel())
             write_sbml(doc, Path(staging) / f"{model_id}_L3.xml")
         for model_id, path in converted_paths.items():
             (Path(staging) / f"{model_id}_L3.xml").replace(path)

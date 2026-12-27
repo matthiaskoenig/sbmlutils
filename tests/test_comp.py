@@ -3117,3 +3117,216 @@ def test_atomic_write_resolves_relative_sources(tmp_path: Path) -> None:
     assert result.validation.is_valid()
     assert result.validation.backend == "rust"
     assert 'comp:source="sub.xml"' in path.read_text()
+
+
+INHERITING_MODEL = """
+    <{tag} id="{sid}" conversionFactor="cf_model" substanceUnits="mole"
+           volumeUnits="litre" areaUnits="area" lengthUnits="metre">
+      <listOfUnitDefinitions>
+        <unitDefinition id="area">
+          <listOfUnits>
+            <unit kind="metre" exponent="2" scale="0" multiplier="1"/>
+          </listOfUnits>
+        </unitDefinition>
+      </listOfUnitDefinitions>
+      <listOfCompartments>
+        <compartment id="c3" spatialDimensions="3" size="1" constant="true"/>
+        <compartment id="c2" spatialDimensions="2" size="1" constant="true"/>
+        <compartment id="c1" spatialDimensions="1" size="1" constant="true"/>
+        <compartment id="c0" spatialDimensions="0" constant="true"/>
+        <compartment id="own" spatialDimensions="3" size="1"
+                     units="dimensionless" constant="true"/>
+      </listOfCompartments>
+      <listOfSpecies>
+        <species id="S1" compartment="c3" initialAmount="0"
+                 hasOnlySubstanceUnits="false" boundaryCondition="false"
+                 constant="false"/>
+        <species id="S2" compartment="c3" initialAmount="1" substanceUnits="item"
+                 conversionFactor="cf_species" hasOnlySubstanceUnits="false"
+                 boundaryCondition="false" constant="false"/>
+      </listOfSpecies>
+      <listOfParameters>
+        <parameter id="cf_model" value="4" constant="true"/>
+        <parameter id="cf_species" value="3" constant="true"/>
+      </listOfParameters>
+      {submodels}
+    </{tag}>
+"""
+
+PLAIN_DEFINITION = """
+    <comp:modelDefinition id="plain">
+      <listOfCompartments>
+        <compartment id="c3" spatialDimensions="3" size="1" constant="true"/>
+      </listOfCompartments>
+      <listOfSpecies>
+        <species id="S1" compartment="c3" initialAmount="0"
+                 hasOnlySubstanceUnits="false" boundaryCondition="false"
+                 constant="false"/>
+      </listOfSpecies>
+    </comp:modelDefinition>
+"""
+
+COMP_DOCUMENT = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core"
+      xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1"
+      level="3" version="1" comp:required="true">
+  {model}
+  {definitions}
+</sbml>
+"""
+
+TOP_MODEL = """
+  <model id="top">
+    <comp:listOfSubmodels>
+      <comp:submodel comp:id="A" comp:modelRef="sub"/>
+    </comp:listOfSubmodels>
+  </model>
+"""
+
+
+def _inherited_values(model: libsbml.Model, prefix: str) -> dict[str, str]:
+    """Conversion factors and units of the elements of one submodel."""
+    values = {}
+    for sid in ["S1", "S2"]:
+        species: libsbml.Species = model.getSpecies(f"{prefix}{sid}")
+        values[f"{sid}.conversionFactor"] = species.getConversionFactor()
+        values[f"{sid}.substanceUnits"] = species.getSubstanceUnits()
+    for sid in ["c3", "c2", "c1", "c0", "own"]:
+        values[sid] = model.getCompartment(f"{prefix}{sid}").getUnits()
+    return values
+
+
+def _expected_inherited_values(prefix: str) -> dict[str, str]:
+    return {
+        "S1.conversionFactor": f"{prefix}cf_model",
+        "S1.substanceUnits": "mole",
+        # a value on the element itself is not replaced
+        "S2.conversionFactor": f"{prefix}cf_species",
+        "S2.substanceUnits": "item",
+        "c3": "litre",
+        "c2": f"{prefix}area",
+        "c1": "metre",
+        "c0": "",
+        "own": "dimensionless",
+    }
+
+
+def test_flatten_keeps_values_inherited_from_a_model_definition(
+    tmp_path: Path,
+) -> None:
+    """The elements of a submodel keep what the attributes of its model gave them."""
+    definition = INHERITING_MODEL.format(
+        tag="comp:modelDefinition", sid="sub", submodels=""
+    )
+    sbml_path = tmp_path / "top.xml"
+    sbml_path.write_text(
+        COMP_DOCUMENT.format(
+            model=TOP_MODEL,
+            definitions=f"<comp:listOfModelDefinitions>{definition}"
+            "</comp:listOfModelDefinitions>",
+        )
+    )
+
+    doc = comp.flatten_sbml(sbml_path, tmp_path / "flat.xml")
+
+    assert _inherited_values(doc.getModel(), "A__") == _expected_inherited_values("A__")
+
+
+def test_flatten_keeps_values_inherited_from_an_external_model(
+    tmp_path: Path,
+) -> None:
+    """The model of an external definition is handled and its file left alone."""
+    external = COMP_DOCUMENT.format(
+        model=INHERITING_MODEL.format(tag="model", sid="sub", submodels=""),
+        definitions="",
+    )
+    (tmp_path / "sub.xml").write_text(external)
+    sbml_path = tmp_path / "top.xml"
+    sbml_path.write_text(
+        COMP_DOCUMENT.format(
+            model=TOP_MODEL,
+            definitions="<comp:listOfExternalModelDefinitions>"
+            '<comp:externalModelDefinition comp:id="sub" comp:source="sub.xml"/>'
+            "</comp:listOfExternalModelDefinitions>",
+        )
+    )
+
+    doc = comp.flatten_sbml(sbml_path, tmp_path / "flat.xml")
+
+    assert _inherited_values(doc.getModel(), "A__") == _expected_inherited_values("A__")
+    assert (tmp_path / "sub.xml").read_text() == external
+
+
+def test_flatten_inherits_from_the_own_model_only(tmp_path: Path) -> None:
+    """A nested submodel does not take the values of the model which contains it."""
+    definition = INHERITING_MODEL.format(
+        tag="comp:modelDefinition",
+        sid="sub",
+        submodels="<comp:listOfSubmodels>"
+        '<comp:submodel comp:id="inner" comp:modelRef="plain"/>'
+        "</comp:listOfSubmodels>",
+    )
+    sbml_path = tmp_path / "top.xml"
+    sbml_path.write_text(
+        COMP_DOCUMENT.format(
+            model=TOP_MODEL,
+            definitions=f"<comp:listOfModelDefinitions>{PLAIN_DEFINITION}"
+            f"{definition}</comp:listOfModelDefinitions>",
+        )
+    )
+
+    model: libsbml.Model = comp.flatten_sbml(
+        sbml_path, tmp_path / "flat.xml"
+    ).getModel()
+
+    assert _inherited_values(model, "A__") == _expected_inherited_values("A__")
+    inner: libsbml.Species = model.getSpecies("A__inner__S1")
+    assert not inner.isSetConversionFactor()
+    assert not inner.isSetSubstanceUnits()
+    assert not model.getCompartment("A__inner__c3").isSetUnits()
+
+
+def test_flatten_keeps_the_attributes_of_the_top_level_model(tmp_path: Path) -> None:
+    """The model of the document keeps its attributes and its elements inherit."""
+    sbml_path = tmp_path / "top.xml"
+    sbml_path.write_text(
+        COMP_DOCUMENT.format(
+            model=INHERITING_MODEL.format(tag="model", sid="top", submodels=""),
+            definitions="",
+        )
+    )
+
+    model: libsbml.Model = comp.flatten_sbml(
+        sbml_path, tmp_path / "flat.xml"
+    ).getModel()
+
+    assert model.getConversionFactor() == "cf_model"
+    assert model.getVolumeUnits() == "litre"
+    assert not model.getSpecies("S1").isSetConversionFactor()
+    assert not model.getCompartment("c3").isSetUnits()
+
+
+def test_flatten_raises_if_an_inherited_value_cannot_be_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A value which libsbml rejects is an error, the flat model would be wrong."""
+    definition = INHERITING_MODEL.format(
+        tag="comp:modelDefinition", sid="sub", submodels=""
+    )
+    sbml_path = tmp_path / "top.xml"
+    sbml_path.write_text(
+        COMP_DOCUMENT.format(
+            model=TOP_MODEL,
+            definitions=f"<comp:listOfModelDefinitions>{definition}"
+            "</comp:listOfModelDefinitions>",
+        )
+    )
+    monkeypatch.setattr(
+        libsbml.Species,
+        "setConversionFactor",
+        lambda *_: libsbml.LIBSBML_INVALID_ATTRIBUTE_VALUE,
+    )
+
+    with pytest.raises(ValueError, match="conversionFactor"):
+        comp.flatten_sbml(sbml_path, tmp_path / "flat.xml")
+    assert not (tmp_path / "flat.xml").exists()

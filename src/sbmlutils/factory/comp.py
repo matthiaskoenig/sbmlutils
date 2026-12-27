@@ -894,6 +894,13 @@ def flatten_sbml_doc(
     a reference during the conversion, so the document is then left partly
     flattened.
 
+    The flat model has the attributes of the model of the document only. The
+    conversion factor and the units which species and compartments of a
+    submodel inherit from their own model are therefore written on these
+    elements before the conversion, which does not change what a model means.
+    An element with a value of its own keeps it. This includes the models of
+    external model definitions, whose files are not changed.
+
     If an output path is provided the file is written to the output path.
 
     :param doc: SBMLDocument to flatten.
@@ -937,6 +944,8 @@ def flatten_sbml_doc(
     plugin = doc.getPlugin("comp")
     if plugin is not None and plugin.getPrefix() != "comp":
         doc = _comp_prefix_snapshot(doc, plugin)
+
+    _inline_submodel_defaults(doc)
 
     # converter options
     props = libsbml.ConversionProperties()
@@ -994,6 +1003,102 @@ def flatten_sbml_doc(
         )
 
     return doc
+
+
+def _inline_model_defaults(model: libsbml.Model) -> None:
+    """Set the values which species and compartments inherit from their model.
+
+    A species without a conversion factor or substance units and a compartment
+    without units use those of the `<model>`. This does not change what the
+    model means.
+
+    Args:
+        model: SBML Level 3 model, changed in place
+
+    Raises:
+        ValueError: if libsbml rejects a value
+    """
+
+    def assign(code: int, attribute: str, element: libsbml.SBase) -> None:
+        if not check(code, f"set {attribute} on '{element.getId()}'"):
+            raise ValueError(
+                f"Cannot set the '{attribute}' of the model '{model.getId()}' "
+                f"on '{element.getId()}'."
+            )
+
+    for species in model.getListOfSpecies():
+        if model.isSetConversionFactor() and not species.isSetConversionFactor():
+            assign(
+                species.setConversionFactor(model.getConversionFactor()),
+                "conversionFactor",
+                species,
+            )
+        if model.isSetSubstanceUnits() and not species.isSetSubstanceUnits():
+            assign(
+                species.setSubstanceUnits(model.getSubstanceUnits()),
+                "substanceUnits",
+                species,
+            )
+
+    default_units = {
+        3: model.getVolumeUnits(),
+        2: model.getAreaUnits(),
+        1: model.getLengthUnits(),
+    }
+    for compartment in model.getListOfCompartments():
+        units = default_units.get(compartment.getSpatialDimensionsAsDouble())
+        if units and not compartment.isSetUnits():
+            assign(compartment.setUnits(units), "units", compartment)
+
+
+def _inline_submodel_defaults(doc: libsbml.SBMLDocument) -> None:
+    """Set the inherited values in every model which the document instantiates.
+
+    Flattening moves the elements of a submodel into the model of the document
+    and drops the attributes of the model they came from. The models are
+    reached from the submodels of the model of the document, so a definition
+    which is not used is not resolved. The model of the document is not
+    changed: the flat model keeps its attributes.
+
+    libsbml keeps the document of an external model definition it resolved and
+    flattens that copy, so a change of its model is part of the flat model
+    while the file stays as it is. A reference which cannot be resolved is
+    skipped here and reported by the conversion.
+
+    Args:
+        doc: comp document, its model definitions are changed in place
+
+    Raises:
+        ValueError: if libsbml rejects a value
+    """
+    seen: set[tuple[str, str]] = set()
+    pending: list[libsbml.Model] = [doc.getModel()]
+    while pending:
+        model = pending.pop()
+        model_plugin = model.getPlugin("comp")
+        owner: libsbml.SBMLDocument | None = model.getSBMLDocument()
+        doc_plugin = owner.getPlugin("comp") if owner is not None else None
+        if model_plugin is None or owner is None or doc_plugin is None:
+            continue
+        for submodel in model_plugin.getListOfSubmodels():
+            model_ref = submodel.getModelRef()
+            referenced: libsbml.Model | None = doc_plugin.getModelDefinition(model_ref)
+            if referenced is None:
+                external = doc_plugin.getExternalModelDefinition(model_ref)
+                if external is not None:
+                    referenced = external.getReferencedModel()
+            if referenced is None:
+                continue
+            referenced_doc = referenced.getSBMLDocument()
+            key = (
+                referenced_doc.getLocationURI() if referenced_doc is not None else "",
+                referenced.getId(),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            _inline_model_defaults(referenced)
+            pending.append(referenced)
 
 
 def _num_errors(doc: libsbml.SBMLDocument) -> int:
