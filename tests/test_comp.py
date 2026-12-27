@@ -3166,6 +3166,17 @@ PLAIN_DEFINITION = """
     </comp:modelDefinition>
 """
 
+MODEL_UNITS_MODEL = """
+  <model id="top" timeUnits="second" extentUnits="mole" conversionFactor="cf">
+    <listOfParameters>
+      <parameter id="cf" value="4" constant="true"/>
+    </listOfParameters>
+    <comp:listOfSubmodels>
+      <comp:submodel comp:id="A" comp:modelRef="plain"/>
+    </comp:listOfSubmodels>
+  </model>
+"""
+
 COMP_DOCUMENT = """<?xml version="1.0" encoding="UTF-8"?>
 <sbml xmlns="http://www.sbml.org/sbml/level3/version1/core"
       xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1"
@@ -3304,6 +3315,63 @@ def test_flatten_keeps_the_attributes_of_the_top_level_model(tmp_path: Path) -> 
     assert model.getVolumeUnits() == "litre"
     assert not model.getSpecies("S1").isSetConversionFactor()
     assert not model.getCompartment("c3").isSetUnits()
+
+
+def test_flatten_does_not_inherit_from_the_model_of_the_document(
+    tmp_path: Path,
+) -> None:
+    """A submodel does not take the attributes of the model it is flattened into."""
+    sbml_path = tmp_path / "top.xml"
+    sbml_path.write_text(
+        COMP_DOCUMENT.format(
+            model=INHERITING_MODEL.format(
+                tag="model",
+                sid="top",
+                submodels="<comp:listOfSubmodels>"
+                '<comp:submodel comp:id="A" comp:modelRef="plain"/>'
+                "</comp:listOfSubmodels>",
+            ),
+            definitions=f"<comp:listOfModelDefinitions>{PLAIN_DEFINITION}"
+            "</comp:listOfModelDefinitions>",
+        )
+    )
+
+    model: libsbml.Model = comp.flatten_sbml(
+        sbml_path, tmp_path / "flat.xml"
+    ).getModel()
+
+    # the elements of the model of the document carry its values
+    assert _inherited_values(model, "") == _expected_inherited_values("")
+    assert not model.isSetConversionFactor()
+    assert not model.isSetSubstanceUnits()
+    assert not model.isSetVolumeUnits()
+    assert not model.isSetAreaUnits()
+    assert not model.isSetLengthUnits()
+    # the model of the submodel declares none of them
+    species: libsbml.Species = model.getSpecies("A__S1")
+    assert not species.isSetConversionFactor()
+    assert not species.isSetSubstanceUnits()
+    assert not model.getCompartment("A__c3").isSetUnits()
+
+
+def test_flatten_keeps_the_units_of_the_model_itself(tmp_path: Path) -> None:
+    """The units of the model itself are not inherited by elements and are kept."""
+    sbml_path = tmp_path / "top.xml"
+    sbml_path.write_text(
+        COMP_DOCUMENT.format(
+            model=MODEL_UNITS_MODEL,
+            definitions=f"<comp:listOfModelDefinitions>{PLAIN_DEFINITION}"
+            "</comp:listOfModelDefinitions>",
+        )
+    )
+
+    model: libsbml.Model = comp.flatten_sbml(
+        sbml_path, tmp_path / "flat.xml"
+    ).getModel()
+
+    assert model.getTimeUnits() == "second"
+    assert model.getExtentUnits() == "mole"
+    assert not model.isSetConversionFactor()
 
 
 def test_flatten_raises_if_an_inherited_value_cannot_be_set(

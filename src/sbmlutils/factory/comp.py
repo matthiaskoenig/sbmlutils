@@ -899,7 +899,9 @@ def flatten_sbml_doc(
     submodel inherit from their own model are therefore written on these
     elements before the conversion, which does not change what a model means.
     An element with a value of its own keeps it. This includes the models of
-    external model definitions, whose files are not changed.
+    external model definitions, whose files are not changed. The elements of
+    the model of the document get its values in the same way, and the model
+    then loses these attributes, so that nothing moved into it inherits them.
 
     If an output path is provided the file is written to the output path.
 
@@ -1051,14 +1053,42 @@ def _inline_model_defaults(model: libsbml.Model) -> None:
             assign(compartment.setUnits(units), "units", compartment)
 
 
+def _strip_inherited_model_defaults(model: libsbml.Model) -> None:
+    """Remove the attributes which species and compartments inherit.
+
+    The values are on the elements of the model when this is called, so the
+    model means the same without them. A species or compartment which
+    flattening moves here comes from another model and must not take them.
+    `timeUnits` and `extentUnits` are kept: they belong to the model itself.
+
+    Args:
+        model: SBML Level 3 model, changed in place
+
+    Raises:
+        ValueError: if libsbml rejects the change
+    """
+    for unset, attribute in [
+        (model.unsetConversionFactor, "conversionFactor"),
+        (model.unsetSubstanceUnits, "substanceUnits"),
+        (model.unsetVolumeUnits, "volumeUnits"),
+        (model.unsetAreaUnits, "areaUnits"),
+        (model.unsetLengthUnits, "lengthUnits"),
+    ]:
+        if not check(unset(), f"unset {attribute} on '{model.getId()}'"):
+            raise ValueError(
+                f"Cannot remove the '{attribute}' of the model '{model.getId()}'."
+            )
+
+
 def _inline_submodel_defaults(doc: libsbml.SBMLDocument) -> None:
     """Set the inherited values in every model which the document instantiates.
 
     Flattening moves the elements of a submodel into the model of the document
     and drops the attributes of the model they came from. The models are
     reached from the submodels of the model of the document, so a definition
-    which is not used is not resolved. The model of the document is not
-    changed: the flat model keeps its attributes.
+    which is not used is not resolved. The elements of the model of the
+    document get its values as well, and it then loses these attributes: the
+    elements which flattening moves into it belong to models of their own.
 
     libsbml keeps the document of an external model definition it resolved and
     flattens that copy, so a change of its model is part of the flat model
@@ -1071,6 +1101,12 @@ def _inline_submodel_defaults(doc: libsbml.SBMLDocument) -> None:
     Raises:
         ValueError: if libsbml rejects a value
     """
+    top: libsbml.Model | None = doc.getModel()
+    top_plugin = top.getPlugin("comp") if top is not None else None
+    if top is not None and top_plugin is not None and top_plugin.getNumSubmodels():
+        _inline_model_defaults(top)
+        _strip_inherited_model_defaults(top)
+
     seen: set[tuple[str, str]] = set()
     pending: list[libsbml.Model] = [doc.getModel()]
     while pending:
