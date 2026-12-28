@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from typing import Any
 
+from sbmlutils._metadata_lists import PARSED_EMPTY
 from sbmlutils._native import current_core
 from sbmlutils.factory import Creator, KeyValuePair, Model, Sbase
 from sbmlutils.factory._core import AnnotationType, _ParsedAnnotations
@@ -30,14 +31,15 @@ def read_metadata(row: dict[str, Any], *, model: bool) -> dict[str, Any]:
     if not (extensions := row.get("extensions")) or not (
         xml := extensions.get("annotation")
     ):
-        return {"annotations": [], "keyValuePairs": []}
+        return {"annotations": PARSED_EMPTY, "keyValuePairs": PARSED_EMPTY}
     core = current_core()
     meta_id = row.get("meta_id") or ""
     result: dict[str, Any] = {}
-    annotations: list[AnnotationType] = []
     if core is None or not hasattr(core, "decode_annotation"):
         raise ValueError("requires native metadata support")
     data = core.decode_annotation(xml, meta_id)
+    terms = data["cv_terms"]
+    annotations: list[AnnotationType] = [] if terms else PARSED_EMPTY
     if extra := data.get("extra"):
         annotations = _ParsedAnnotations(extra)
     if history := data.get("history"):
@@ -56,8 +58,8 @@ def read_metadata(row: dict[str, Any], *, model: bool) -> dict[str, Any]:
             created=history["created"],
             modified=history["modified"],
         )
-    pairs = [KeyValuePair(**item) for item in data["key_value_pairs"]]
-    terms = data["cv_terms"]
+    entries = data["key_value_pairs"]
+    pairs = [KeyValuePair(**item) for item in entries] if entries else PARSED_EMPTY
     for term in terms:
         if term.get("resource_notes"):
             raise ValueError("the editable factory cannot preserve inline RDF labels")
@@ -69,10 +71,10 @@ def read_metadata(row: dict[str, Any], *, model: bool) -> dict[str, Any]:
     return result
 
 
-def _terms(obj: Any) -> list[dict[str, Any]]:
+def _terms(annotations: list[AnnotationType]) -> list[dict[str, Any]]:
     """Use the same identifiers.org normalization as the reference writer."""
     groups: dict[str, list[str]] = {}
-    for annotation in Sbase._process_annotations(obj.annotations):
+    for annotation in Sbase._process_annotations(annotations):
         qualifier = annotation.qualifier
         if not isinstance(qualifier, BQB | BQM) or qualifier.name == "UNKNOWN":
             raise ValueError("unsupported RDF qualifier")
@@ -93,7 +95,7 @@ def _pair_definitions(pairs: list[KeyValuePair]) -> Iterator[dict[str, str]]:
                 (
                     pair.notes,
                     pair.name,
-                    pair.annotations,
+                    vars(pair).get("annotations"),
                     pair.sid,
                     pair.metaId,
                     pair.sboTerm,
@@ -113,7 +115,8 @@ def _pair_definitions(pairs: list[KeyValuePair]) -> Iterator[dict[str, str]]:
 def write_metadata(obj: Any, row: dict[str, Any], version: int) -> None:
     """Combine history, flat CV terms, FBC entries and application XML."""
     extra = getattr(obj, "_annotation_extra", None)
-    pairs = getattr(obj, "keyValuePairs", None)
+    annotations = vars(obj).get("annotations")
+    pairs = vars(obj).get("keyValuePairs")
     history = None
     if isinstance(obj, Model):
         created, modified = obj._history_dates()
@@ -131,14 +134,14 @@ def write_metadata(obj: Any, row: dict[str, Any], version: int) -> None:
                     for c in obj.creators
                 ],
             }
-    if not (obj.annotations or history or extra or pairs):
+    if not (annotations or history or extra or pairs):
         return
-    if (history or obj.annotations) and "meta_id" not in row:
+    if (history or annotations) and "meta_id" not in row:
         if not row.get("id"):
             raise ValueError("anonymous annotation requires a generated metaid")
         row["meta_id"] = allocate_metaid(f"meta_{row['id']}")
     ext = row.setdefault("extensions", {})
-    terms = _terms(obj) if obj.annotations else []
+    terms = _terms(annotations) if annotations else []
     if not (extra or history or pairs):
         ext["cv_terms"] = terms
         return

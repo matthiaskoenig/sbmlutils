@@ -32,6 +32,7 @@ from typing import Any, Final
 from rich.table import Table
 from rich.text import Text
 
+from sbmlutils._metadata_lists import PARSED_EMPTY, MetadataList, copy_with_metadata
 from sbmlutils._native import current_core
 from sbmlutils.console import console
 
@@ -60,10 +61,24 @@ class SpeciesReference:
     notes: str | None = field(default=None, repr=False)
     keyValuePairs: list[Any] | None = field(default=None, repr=False)
 
+    __copy__ = copy_with_metadata
+
+    def __post_init__(self) -> None:
+        """Leave absent parsed metadata to the lazy descriptors."""
+        if self.annotations is PARSED_EMPTY:
+            del self.annotations
+        if self.keyValuePairs is PARSED_EMPTY:
+            del self.keyValuePairs
+
     @property
     def _annotation_extra(self) -> str | None:
         """Pass opaque XML through the species-reference adapter."""
-        return getattr(self.annotations, "extra", None)
+        return getattr(vars(self).get("annotations"), "extra", None)
+
+
+# Install after dataclass processing to keep the None defaults and repr flags.
+for _field in ("annotations", "keyValuePairs"):
+    setattr(SpeciesReference, _field, MetadataList(_field))
 
 
 # Keep old imports, type checks and pickled equations working.

@@ -63,6 +63,7 @@ from pathlib import Path
 from typing import Any
 
 from sbmlutils._libsbml import libsbml
+from sbmlutils._metadata_lists import PARSED_EMPTY
 from sbmlutils._native import current_session
 from sbmlutils.factory import (
     AlgebraicRule,
@@ -194,8 +195,9 @@ def _parse_sbase_kwargs(sbase: libsbml.SBase) -> dict[str, Any]:
         the kwargs accepted by `Sbase.__init__`
     """
     # Keep the SBO attribute separate from explicit CVTerms (issue 469).
-    annotations: list[tuple[BQB | BQM, str]] = []
-    for i in range(sbase.getNumCVTerms()):
+    count = sbase.getNumCVTerms()
+    annotations: list[tuple[BQB | BQM, str]] = [] if count else PARSED_EMPTY
+    for i in range(count):
         cv = sbase.getCVTerm(i)
         kind = cv.getQualifierType()
         qualifier: BQB | BQM
@@ -222,8 +224,9 @@ def _parse_sbase_kwargs(sbase: libsbml.SBase) -> dict[str, Any]:
     # keyValuePairs
     packages = _active_packages.get()
     sbase_fbc = sbase.getPlugin("fbc") if "fbc" in packages else None
-    kvps: list[KeyValuePair] = []
-    if sbase_fbc:
+    kvps: list[KeyValuePair] = PARSED_EMPTY
+    if sbase_fbc and sbase_fbc.getNumKeyValuePairs():
+        kvps = []
         kvp: libsbml.KeyValuePair
         for kvp in sbase_fbc.getListOfKeyValuePairs():
             kvp_kwargs = _drop_unwritable(_parse_sbase_kwargs(kvp), kvp)
@@ -248,7 +251,7 @@ def _parse_sbase_kwargs(sbase: libsbml.SBase) -> dict[str, Any]:
 
     # These groups can belong to unnamed elements, even to another list.
     # Read them on the owner instead of resolving them by SId later.
-    kwargs["uncertainties"] = []
+    kwargs["uncertainties"] = PARSED_EMPTY
     kwargs["replacedBy"] = None
     if "distrib" in packages or "comp" in packages:
         groups: list[libsbml.ListOf] = []
@@ -305,7 +308,7 @@ def _drop_uncertainties(kwargs: dict[str, Any], sbase: libsbml.SBase) -> dict[st
     Returns:
         the kwargs without `uncertainties`
     """
-    uncertainties: list[Uncertainty] = kwargs.pop("uncertainties", [])
+    uncertainties: list[Uncertainty] = kwargs.pop("uncertainties", PARSED_EMPTY)
     if uncertainties:
         annotations = kwargs.get("annotations")
         if isinstance(annotations, _ParsedAnnotations) and annotations.lists:

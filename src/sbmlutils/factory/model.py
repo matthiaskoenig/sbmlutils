@@ -549,12 +549,12 @@ def _collect_element_packages(
         or bool(getattr(sbase, "replacedBy", None))
     ):
         packages.add(Package.COMP_V1)
-    if getattr(sbase, "uncertainties", None):
+    if vars(sbase).get("uncertainties"):
         packages.add(Package.DISTRIB_V1)
     if (
         # the key-value pairs of fbc version 3, which any element can
         # carry, and the three fbc lists of a model
-        getattr(sbase, "keyValuePairs", None)
+        vars(sbase).get("keyValuePairs")
         or isinstance(sbase, (GeneProduct, Objective, UserDefinedConstraint))
         # the fbc attributes of a species and of a reaction
         or (
