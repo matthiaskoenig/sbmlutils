@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from sbmlutils import factory as f
+from sbmlutils._metadata_lists import PARSED_EMPTY
 from sbmlutils._native import Session, current_core, packages
 from sbmlutils._native.metadata import read_metadata
 from sbmlutils.factory._core import _ParsedFormula
@@ -41,7 +42,7 @@ def _metadata(
         "sboTerm": f"SBO:{sbo:07d}" if sbo is not None else None,
     }
     if uncertainties:
-        fields["uncertainties"] = []
+        fields["uncertainties"] = PARSED_EMPTY
     if ext:
         if (not lists and "lists" in ext) or ext.keys() - {
             "lists",
@@ -54,8 +55,8 @@ def _metadata(
         fields["notes"] = _notes(row)
         fields.update(read_metadata(row, model=model))
     else:
-        fields["annotations"] = []
-        fields["keyValuePairs"] = []
+        fields["annotations"] = PARSED_EMPTY
+        fields["keyValuePairs"] = PARSED_EMPTY
     return fields
 
 

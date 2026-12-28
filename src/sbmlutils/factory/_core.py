@@ -14,10 +14,11 @@ from collections.abc import Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, overload
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, overload
 from weakref import ReferenceType
 
 from sbmlutils._libsbml import libsbml
+from sbmlutils._metadata_lists import PARSED_EMPTY, MetadataList, copy_with_metadata
 from sbmlutils.factory import _constants as codes
 from sbmlutils.metadata import BQB, BQM, SBO, annotator
 from sbmlutils.metadata.annotator import Annotation
@@ -987,6 +988,15 @@ class Sbase:
     _sid_indexes: tuple[ReferenceType[Any], ...] = ()
     if not TYPE_CHECKING:
         sid = _SId()
+        annotations = MetadataList("annotations")
+        keyValuePairs = MetadataList("keyValuePairs")
+        uncertainties = MetadataList("uncertainties")
+
+    def __copy__(self) -> Self:
+        """Share metadata lists but exclude links to live lookup indexes."""
+        clone = copy_with_metadata(self)
+        vars(clone).pop("_sid_indexes", None)
+        return clone
 
     def __getstate__(self) -> dict[str, Any]:
         """Exclude links to live lookup indexes from copies and pickles."""
@@ -1021,18 +1031,19 @@ class Sbase:
         self.sboTerm = sboTerm
         self.metaId = metaId
         self.notes = Sbase._process_notes(notes)
-        self.keyValuePairs = keyValuePairs
+        if keyValuePairs is not PARSED_EMPTY:
+            self.keyValuePairs = keyValuePairs
         self.port = port
-        self.uncertainties = uncertainties
+        if uncertainties is not PARSED_EMPTY:
+            self.uncertainties = uncertainties
         self.replacedBy = replacedBy
         self._annotation_extra = (
             annotations.extra if isinstance(annotations, _ParsedAnnotations) else None
         )
         if isinstance(annotations, _ParsedAnnotations) and annotations.lists:
             self._list_metadata = annotations.lists
-        self.annotations: list[AnnotationType] = (
-            list(annotations) if annotations else []
-        )
+        if annotations:
+            self.annotations: list[AnnotationType] = list(annotations)
 
     fields: ClassVar[list[str]] = [
         "sid",
@@ -1125,14 +1136,15 @@ class Sbase:
 
     def __str__(self) -> str:
         """Get string."""
-        field_str = ", ".join(
-            [
-                str(getattr(self, f))
-                for f in self.fields
-                if getattr(self, f)
-                if f not in {"notes", "annotations"}
-            ]
-        )
+        values = []
+        for name in self.fields:
+            if name in {"notes", "annotations"}:
+                continue
+            if name in {"keyValuePairs", "uncertainties"} and name not in vars(self):
+                continue
+            if value := getattr(self, name):
+                values.append(str(value))
+        field_str = ", ".join(values)
         return f"{self.__class__.__name__}({field_str})"
 
     @staticmethod
@@ -1247,19 +1259,17 @@ class Sbase:
             check(sbase.setAnnotation(self._annotation_extra), "set annotation XML")
 
         # annotation handling
-        processed_annotations: list[Annotation] = []
-        if self.annotations:
-            # annotations can have been added after initial processing
-            processed_annotations = Sbase._process_annotations(self.annotations)
-
-        for annotation in processed_annotations:
-            annotator.ModelAnnotator.annotate_sbase(sbase=sbase, annotation=annotation)
+        if annotations := vars(self).get("annotations"):
+            for annotation in Sbase._process_annotations(annotations):
+                annotator.ModelAnnotator.annotate_sbase(
+                    sbase=sbase, annotation=annotation
+                )
 
         if model:
             self.create_uncertainties(sbase, model)
             self.create_replaced_by(sbase, model)
 
-        if self.keyValuePairs is not None:
+        if vars(self).get("keyValuePairs") is not None:
             self.create_key_value_pairs(sbase, model)
 
         if self._list_metadata:
@@ -1515,12 +1525,10 @@ class Sbase:
         self, obj: libsbml.SBase, model: libsbml.Model
     ) -> list[libsbml.Uncertainty] | None:
         """Create distrib:Uncertainty objects."""
-        if not self.uncertainties:
+        if not (uncertainties := vars(self).get("uncertainties")):
             return None
 
-        return [
-            uncertainty.create_sbml(obj, model) for uncertainty in self.uncertainties
-        ]
+        return [uncertainty.create_sbml(obj, model) for uncertainty in uncertainties]
 
     def create_replaced_by(
         self, sbase: libsbml.SBase, model: libsbml.Model
@@ -1566,7 +1574,9 @@ class Sbase:
             the created pairs, `None` if the element has none or if the
             document cannot carry them, see `KeyValuePair.create_pairs`
         """
-        return KeyValuePair.create_pairs(self.keyValuePairs, sbase, model, self)
+        return KeyValuePair.create_pairs(
+            vars(self).get("keyValuePairs"), sbase, model, self
+        )
 
 
 class KeyValuePair(Sbase):

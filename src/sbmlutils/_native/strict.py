@@ -32,7 +32,7 @@ def _metadata_supported(element: f.Sbase | SpeciesReference) -> bool:
     if (
         element.notes
         or getattr(element, "_annotation_extra", None)
-        or element.keyValuePairs
+        or vars(element).get("keyValuePairs")
     ):
         return False
     if element.sboTerm is not None:
@@ -87,7 +87,7 @@ def supports_strict(document: f.Document) -> bool:
         if (
             type(element) not in _CORE
             or element.port
-            or element.uncertainties
+            or vars(element).get("uncertainties")
             or element.replacedBy
             or not _metadata_supported(element)
         ):

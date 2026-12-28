@@ -163,12 +163,12 @@ class Writer:
         children: list[Row] | None = None,
         **extra: Any,
     ) -> Row:
-        if self.fbc != 3 and obj.keyValuePairs:
+        if self.fbc != 3 and vars(obj).get("keyValuePairs"):
             raise ValueError("key-value pairs require FBC v3")
         meta = self.named(obj)
         if children:
             self._list_fields(obj, children)
-        if obj.replacedBy or obj.uncertainties:
+        if obj.replacedBy or vars(obj).get("uncertainties"):
             raise ValueError("unsupported nested package content")
         fields = {key: getattr(obj, key) for key in keys.split()}
         node = _node(
@@ -389,7 +389,7 @@ class Writer:
     def owner(self, obj: Any, row: Row) -> None:
         for tag, fields in row.get("extensions", {}).get("lists", {}).items():
             self.owner(obj.list_metadata[tag], fields)
-        if self.fbc != 3 and getattr(obj, "keyValuePairs", None):
+        if self.fbc != 3 and vars(obj).get("keyValuePairs"):
             raise ValueError("key-value pairs require FBC v3")
         attrs = {}
         children: list[Row] = []
@@ -434,7 +434,7 @@ class Writer:
             children.append(
                 self._reference(replaced_by, "comp:replacedBy", "submodelRef")
             )
-        if uncertainties := getattr(obj, "uncertainties", None):
+        if uncertainties := vars(obj).get("uncertainties"):
             _list(
                 children,
                 "distrib:listOfUncertainties",

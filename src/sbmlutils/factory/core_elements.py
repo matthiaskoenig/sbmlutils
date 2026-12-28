@@ -1197,9 +1197,9 @@ class _SpeciesReferenceWriter(Sbase):
             name=part.name,
             sboTerm=part.sboTerm,
             metaId=part.metaId,
-            annotations=part.annotations,
+            annotations=vars(part).get("annotations"),
             notes=part.notes,
-            keyValuePairs=part.keyValuePairs,
+            keyValuePairs=vars(part).get("keyValuePairs"),
         )
         self.part = part
 

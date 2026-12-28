@@ -88,6 +88,7 @@ def _records(
 
     def _named(obj: Any, *, core_value: bool = False) -> dict[str, Any]:
         """Decline any metadata that the portable writer cannot carry yet."""
+        fields = vars(obj)
         if getattr(obj, "port", None):
             if stream:
                 raise _NeedsRows
@@ -110,8 +111,8 @@ def _records(
             if not required and (
                 not core_value
                 or obj.replacedBy
-                or obj.uncertainties
-                or obj.keyValuePairs
+                or fields.get("uncertainties")
+                or fields.get("keyValuePairs")
             ):
                 _collect_element_packages(required, obj, True, 3, version)
             if stream and required:
@@ -141,7 +142,11 @@ def _records(
                 raise ValueError("nonstandard SBO term")
             row["sbo_term"] = int(term[4:])
         # Models still check history dates even without any creators.
-        has_metadata = obj.annotations or obj.keyValuePairs or obj._annotation_extra
+        has_metadata = (
+            fields.get("annotations")
+            or fields.get("keyValuePairs")
+            or obj._annotation_extra
+        )
         # Resource normalization can report losses. Never repeat it if a
         # later owner requires package processing.
         if stream and has_metadata:
@@ -219,7 +224,7 @@ def _records(
             metadata = row.pop("metadata")
             if metadata is not None:
                 if (
-                    metadata.uncertainties
+                    vars(metadata).get("uncertainties")
                     or metadata.replacedBy
                     or (version == 1 and (metadata.sid or metadata.name))
                 ):
