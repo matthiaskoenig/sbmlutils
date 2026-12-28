@@ -1,5 +1,6 @@
 """Factory package adapters, compared against libSBML's plugin accessors."""
 
+import math
 from pathlib import Path
 
 import libsbml
@@ -160,3 +161,116 @@ def test_provider_without_annotation_support(
     before = libsbml.readSBMLFromString(files.read_text(source))
     after = libsbml.readSBMLFromString(files.read_text(output))
     assert not structural_diff(before, after)
+
+
+def _nonfinite_model() -> f.Model:
+    """Package doubles with the open bounds of a domain and an unknown value."""
+    return f.Model(
+        "m",
+        packages=[f.Package.FBC_V3],
+        compartments=[f.Compartment("c", 1.0)],
+        species=[
+            f.Species(
+                "s",
+                compartment="c",
+                initialAmount=1.0,
+                hasOnlySubstanceUnits=True,
+                charge=math.inf,
+            )
+        ],
+        parameters=[
+            f.Parameter(
+                "p",
+                1.0,
+                uncertainties=[
+                    f.Uncertainty(
+                        "u",
+                        uncertParameters=[
+                            f.UncertSpan(
+                                type=f.DISTRIB_UNCERTTYPE_RANGE,
+                                valueLower=0.0,
+                                valueUpper=math.inf,
+                            ),
+                            f.UncertSpan(
+                                type=f.DISTRIB_UNCERTTYPE_CONFIDENCEINTERVAL,
+                                valueLower=-math.inf,
+                                valueUpper=math.inf,
+                            ),
+                            f.UncertSpan(
+                                type=f.DISTRIB_UNCERTTYPE_INTERQUARTILERANGE,
+                                valueLower=math.nan,
+                                valueUpper=math.nan,
+                            ),
+                            f.UncertParameter(
+                                type=f.DISTRIB_UNCERTTYPE_MEAN, value=math.nan
+                            ),
+                            f.UncertParameter(
+                                type=f.DISTRIB_UNCERTTYPE_MEDIAN, value=-math.inf
+                            ),
+                        ],
+                    )
+                ],
+            )
+        ],
+        reactions=[f.Reaction("r", equation="s ->")],
+        objectives=[
+            f.Objective("obj", fluxObjectives={"r": math.inf}),
+            f.Objective("low", active=False, fluxObjectives={"r": -math.inf}),
+            f.Objective("unknown", active=False, fluxObjectives={"r": math.nan}),
+        ],
+    )
+
+
+def test_nonfinite_package_doubles(tmp_path: Path) -> None:
+    """Infinite and NaN package doubles are written as libSBML writes them.
+
+    The domains `[0, inf)` and `(-inf, inf)` of a distribution are spans with
+    an infinite bound. The Rust writer wrote none of them, so every model with
+    such a span was encoded twice, once to fail and once by libSBML.
+    """
+    reference = tmp_path / "python.xml"
+    native = tmp_path / "rust.xml"
+    with use_python():
+        f.create_model(_nonfinite_model(), reference, validate=False)
+    with use_rust() as session:
+        result = f.create_model(_nonfinite_model(), native, validate=False)
+        assert result.writer_backend == "rust", session.fallbacks
+        assert (session.writes, session.fallbacks) == (1, [])
+        parsed = sbml_to_model(native)
+        assert (session.reads, session.fallbacks) == (1, [])
+
+    xml = files.read_text(native)
+    for attribute in (
+        'distrib:valueUpper="INF"',
+        'distrib:valueLower="-INF" distrib:valueUpper="INF"',
+        'distrib:valueLower="NaN" distrib:valueUpper="NaN"',
+        'distrib:value="NaN"',
+        'distrib:value="-INF"',
+        'fbc:charge="INF"',
+        'fbc:coefficient="INF"',
+        'fbc:coefficient="-INF"',
+        'fbc:coefficient="NaN"',
+    ):
+        assert attribute in xml, attribute
+    assert not structural_diff(
+        libsbml.readSBMLFromString(files.read_text(reference)),
+        libsbml.readSBMLFromString(xml),
+    )
+
+    assert parsed.species[0].charge == math.inf
+    assert parsed.parameters[0].uncertainties
+    values: list[float | None] = []
+    for item in parsed.parameters[0].uncertainties[0].uncertParameters:
+        if isinstance(item, f.UncertSpan):
+            values += [item.valueLower, item.valueUpper]
+        else:
+            values.append(item.value)
+    assert values[:4] == [0.0, math.inf, -math.inf, math.inf]
+    assert all(value is not None and math.isnan(value) for value in values[4:7])
+    assert values[7] == -math.inf
+    coefficients = [
+        next(iter(objective.fluxObjectives)).coefficient
+        for objective in parsed.objectives
+    ]
+    assert coefficients[:2] == [math.inf, -math.inf]
+    assert math.isnan(coefficients[2])

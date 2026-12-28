@@ -11,7 +11,7 @@ from sbmlutils import factory as f
 from sbmlutils.factory import _constants as codes
 from sbmlutils.factory._core import _SID, _XML_ID, _sbo_term
 
-from .packages import Convert, Row
+from .packages import Convert, Row, nonfinite
 
 
 def _node(tag: str, children: list[Row] | None = None, **attrs: Any) -> Row:
@@ -65,11 +65,15 @@ def _list(children: list[Row], tag: str, items: list[Row], **attrs: Any) -> None
 
 
 def _number(value: Any) -> str | None:
+    """Spell a package double, with the special values as libSBML writes them.
+
+    A package attribute crosses the JSON boundary as its XML text. The open
+    bound of a domain such as `[0, inf)` is an ordinary SBML double, so it is
+    written rather than delegated to the reference writer.
+    """
     if value is None:
         return None
-    if not numbers.isfinite(float(value)):
-        raise ValueError("nonfinite package attribute")
-    return str(value)
+    return str(value) if numbers.isfinite(float(value)) else nonfinite(float(value))
 
 
 def _association(text: str, genes: set[str]) -> Row:
@@ -423,8 +427,8 @@ class Writer:
             if obj.charge is not None:
                 if self.fbc == 2 and not float(obj.charge).is_integer():
                     raise ValueError("fractional charge in FBC v2")
-                attrs["fbc:charge"] = str(
-                    int(obj.charge) if self.fbc == 2 else obj.charge
+                attrs["fbc:charge"] = (
+                    str(int(obj.charge)) if self.fbc == 2 else _number(obj.charge)
                 )
             if obj.chemicalFormula is not None:
                 if not re.fullmatch(r"(?:[A-Z][a-z]*[0-9]*)+", obj.chemicalFormula):

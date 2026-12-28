@@ -1,6 +1,7 @@
 """Checked mappings between factory packages and the native extension tree."""
 
 from collections.abc import Callable, Iterator
+from math import isnan
 from typing import Any
 
 from defusedxml import minidom
@@ -16,6 +17,11 @@ _PACKAGES = {
     ("fbc", 2): f.Package.FBC_V2,
     ("fbc", 3): f.Package.FBC_V3,
 }
+
+
+def nonfinite(value: float) -> str:
+    """Spell an IEEE special value as an SBML double, as libSBML writes it."""
+    return "NaN" if isnan(value) else "INF" if value > 0 else "-INF"
 
 
 def _rows(model: f.Model, data: Row) -> Iterator[tuple[Any, Row]]:

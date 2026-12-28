@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from copy import copy
-from math import isfinite, isnan
+from math import isfinite
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -33,7 +33,7 @@ def _number(value: float | str | None) -> float | str | None:
         raise ValueError("symbolic numeric attribute")
     if value is None or isfinite(value):
         return value
-    return "NaN" if isnan(value) else "INF" if value > 0 else "-INF"
+    return packages.nonfinite(value)
 
 
 def _expand_reactions(model: f.Model) -> f.Model:
