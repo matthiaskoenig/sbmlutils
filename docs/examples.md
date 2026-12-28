@@ -80,7 +80,7 @@ The minimal model script writes `minimal_model.xml`. The composition script rebu
 ## Study complete models
 
 - **[Demo network](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/demo/demo.py)** writes annotated and unannotated versions of the same kinetic model. Compare their metadata.
-- **[Tiny](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/tiny/tiny.py)** combines kinetics, flux bounds and [diagram geometry](packages/layout.md). Its [simulation](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/tiny/simulation.py) plots species and reaction time courses with RoadRunner and Matplotlib.
+- **[Tiny](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/tiny/tiny.py)** combines kinetics, flux bounds and [diagram geometry](packages/layout.md). Its [simulation](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/tiny/simulation.py) plots species and reaction time courses with RoadRunner and the figure renderer of sbmlsim-core.
 - **[Dalla Man](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/dallaman/dallaman.py)** models the glucose and insulin response after a meal. Follow the units through the rate rules.
 - **[Indocyanine green](https://github.com/matthiaskoenig/sbmlutils/blob/develop/examples/icg/factory.py)** combines liver and whole-body models. Compare the hierarchical and flattened files in `icg_model.omex`.
 

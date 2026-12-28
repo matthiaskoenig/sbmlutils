@@ -158,7 +158,7 @@ pytest tests/test_factory.py                    # a single module
 pytest tests/test_factory.py::test_model_units  # a single test
 ```
 
-The `conftest.py` at the root of the repository selects the non-interactive matplotlib backend for the session and puts the repository on `sys.path`, so that `tests/examples/` can import the examples.
+The `conftest.py` at the root of the repository puts the repository on `sys.path`, so that `tests/examples/` can import the examples.
 
 Some tests are skipped unless what they need is there: the models of the [SBML test suite](https://github.com/sbmlteam/sbml-test-suite) and the biomodels archives are only present in a checkout, simulation tests need the `examples` extra, and the network tests in `tests/test_biomodels.py` query the live BioModels service.
 

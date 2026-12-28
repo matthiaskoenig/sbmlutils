@@ -2,7 +2,7 @@
 
 Runnable examples for sbmlutils. They are **not** part of the package: they are not installed with `pip install sbmlutils`, they are read and run from a checkout of the repository.
 
-The examples simulate with [libroadrunner](https://libroadrunner.org) and plot with matplotlib, which are the `examples` extra of the package (`pip install sbmlutils[examples]`, or `uv sync --extra dev` in a checkout).
+The examples simulate with [libroadrunner](https://libroadrunner.org) and plot with the figure renderer of [sbmlsim-core](https://github.com/matthiaskoenig/sbmlsim-core), which sbmlutils installs. libroadrunner is in the `examples` extra of the package (`pip install sbmlutils[examples]`, or `uv sync --extra dev` in a checkout).
 
 Every example is a module of the `examples` package, so it is run from the root of the repository with
 
@@ -12,7 +12,7 @@ python -m examples.tutorial.minimal_model
 python -m examples.fbc.fbc_v2
 ```
 
-An example writes the model it creates into the current working directory, and an example which plots writes the figure next to it. No example opens a window: matplotlib figures are saved to a file, never shown, so that the examples also run on a machine without a display.
+An example writes the model it creates into the current working directory, and an example which plots writes the figure next to it. No example opens a window: a figure is rendered to a file, so that the examples also run on a machine without a display.
 
 ## What is where
 

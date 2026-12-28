@@ -37,7 +37,6 @@ def test_example_script(module: str, tmp_path: Path) -> None:
     env = dict(
         os.environ,
         PYTHONPATH=str(REPO_DIR),
-        MPLBACKEND="Agg",
         PYTHONIOENCODING="utf-8",
     )
     result = subprocess.run(
@@ -50,3 +49,6 @@ def test_example_script(module: str, tmp_path: Path) -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+    if module == "examples.tiny.simulation":
+        figure = tmp_path / "tiny_example_roadrunner.png"
+        assert figure.read_bytes().startswith(b"\x89PNG")

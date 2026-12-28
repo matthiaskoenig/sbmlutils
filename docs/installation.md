@@ -46,7 +46,7 @@ Starting with 0.30.0, the standard installation uses Rust for supported Level 3 
 
 For supported Level 3 models use `sbml_to_model`, `model.get_sbml()`, `create_model` and `validate_sbml`. The [Rust profile](validation.md#rust-validation) reports partial coverage. Some package features and strict construction checks require the optional reference implementation. A missing backend raises an installation error when requested.
 
-For the [examples](examples.md) that simulate a model or plot results, install the `examples` extra. It adds RoadRunner and Matplotlib.
+For the [examples](examples.md) that simulate a model or plot results, install the `examples` extra. It adds RoadRunner, NumPy and the `tables` extra. Figures are drawn by sbmlsim-core, which sbmlutils installs.
 
 ```bash
 python -m pip install "sbmlutils[examples]"
