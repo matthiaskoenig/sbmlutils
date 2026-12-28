@@ -418,7 +418,12 @@ def test_factory_projection_reuses_formula_text_and_original_mathml(
         ),
     ):
         model = sbml_to_model(source)
-        decode.assert_called_once_with(source)
+        if getattr(core, "FACTORY_TRANSFER", False):
+            from sbmlutils._native.reader import _CONSTRUCTORS
+
+            decode.assert_called_once_with(source, constructors=_CONSTRUCTORS)
+        else:
+            decode.assert_called_once_with(source)
         assert session.reads == 1
         assert model.rules[0].value == "(3/4)"
         target = tmp_path / "rational.xml"

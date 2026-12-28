@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import (
@@ -102,7 +102,9 @@ class RustDocument(Protocol):
         """Materialize an editable definition, including supported packages."""
         ...
 
-    def decode_factory(self) -> dict[str, Any]:
+    def decode_factory(
+        self, *, constructors: dict[str, Callable[..., Any]] | None = None
+    ) -> dict[str, Any]:
         """Project the tree for sbml_to_model, including editable formulas."""
         ...
 

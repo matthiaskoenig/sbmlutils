@@ -1,5 +1,6 @@
 """Adapt a checked Rust Core projection to mutable Python factory objects."""
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +69,8 @@ def _list_fields(owner: f.Sbase, row: dict[str, Any]) -> None:
 
 
 def _math(xml: str | dict[str, str] | None) -> str:
+    if isinstance(xml, _ParsedFormula):
+        return xml
     if isinstance(xml, dict):
         return _ParsedFormula.from_mathml(xml["mathml"], xml["formula"])
     if xml is None:
@@ -82,17 +85,21 @@ def _optional_math(xml: str | dict[str, str] | None) -> str | None:
     return None if xml is None else _math(xml)
 
 
+def _reference(row: dict[str, Any]) -> SpeciesReference:
+    return SpeciesReference(
+        species=row["species"],
+        stoichiometry=row.get("stoichiometry"),
+        constant=row.get("constant", True),
+        **_metadata(row, uncertainties=False),
+    )
+
+
 def _reaction(row: dict[str, Any]) -> f.Reaction:
     def refs(key: str) -> list[SpeciesReference]:
-        return [
-            SpeciesReference(
-                species=ref["species"],
-                stoichiometry=ref.get("stoichiometry"),
-                constant=ref.get("constant", True),
-                **_metadata(ref, uncertainties=False),
-            )
-            for ref in row[key]
-        ]
+        items = row[key]
+        if items and isinstance(items[0], dict):
+            return [_reference(item) for item in items]
+        return items
 
     law = None
     if "math" in row or row.get("empty_kinetic_law"):
@@ -168,6 +175,102 @@ def _number(value: float | str | None) -> float | None:
     return value
 
 
+def _unit(row: dict[str, Any]) -> f.UnitDefinition:
+    factors = []
+    for factor in row["factors"]:
+        fields = factor.get("metadata")
+        if fields is not None:
+            if fields.get("extensions", {}).keys() - {"annotation", "notes"}:
+                raise ValueError("unsupported unit factor extensions")
+            factor = factor.copy()
+            factor["metadata"] = f.Sbase(**_metadata(fields))
+        factors.append(f.Unit(**factor))
+    unit = f.UnitDefinition(
+        units=factors, **_metadata(row, uncertainties=False, lists=True)
+    )
+    _list_fields(unit, row)
+    return unit
+
+
+def _parameter(row: dict[str, Any]) -> f.Parameter:
+    return f.Parameter(
+        value=_number(row.get("value")),
+        constant=row["constant"],
+        unit=row.get("units"),
+        **_metadata(row),
+    )
+
+
+def _compartment(row: dict[str, Any]) -> f.Compartment:
+    return f.Compartment(
+        value=_number(row.get("size")),
+        constant=row["constant"],
+        unit=row.get("units"),
+        spatialDimensions=row.get("spatial_dimensions"),
+        **_metadata(row),
+    )
+
+
+def _species(row: dict[str, Any]) -> f.Species:
+    return f.Species(
+        compartment=row["compartment"],
+        initialAmount=_number(row.get("initial_amount")),
+        initialConcentration=_number(row.get("initial_concentration")),
+        constant=row["constant"],
+        boundaryCondition=row["boundary_condition"],
+        substanceUnit=row.get("substance_units"),
+        conversionFactor=row.get("conversion_factor"),
+        hasOnlySubstanceUnits=row["has_only_substance_units"],
+        **_metadata(row),
+    )
+
+
+def _function(row: dict[str, Any]) -> f.Function:
+    return f.Function(value=_optional_math(row.get("math")), **_metadata(row))
+
+
+def _assignment(row: dict[str, Any]) -> f.InitialAssignment:
+    return f.InitialAssignment(
+        symbol=row["symbol"], value=_optional_math(row.get("math")), **_metadata(row)
+    )
+
+
+def _rule(row: dict[str, Any]) -> f.AssignmentRule | f.RateRule | f.AlgebraicRule:
+    value = _optional_math(row.get("math"))
+    if row["kind"] == "assignment":
+        return f.AssignmentRule(variable=row["variable"], value=value, **_metadata(row))
+    if row["kind"] == "rate":
+        return f.RateRule(variable=row["variable"], value=value, **_metadata(row))
+    return f.AlgebraicRule(value=value, **_metadata(row))
+
+
+def _constraint(row: dict[str, Any]) -> f.Constraint:
+    return f.Constraint(
+        math=_optional_math(row.get("math")), message=None, **_metadata(row)
+    )
+
+
+# The native decoder finishes one element at a time. Package adapters still need
+# the owner's original fields, so they use the same constructors after projection.
+_CONSTRUCTORS: dict[str, Callable[..., Any]] = {
+    "math": _ParsedFormula.from_mathml,
+    "speciesReference": _reference,
+    "modifierSpeciesReference": _reference,
+    "unitDefinition": _unit,
+    "parameter": _parameter,
+    "compartment": _compartment,
+    "species": _species,
+    "functionDefinition": _function,
+    "initialAssignment": _assignment,
+    "assignmentRule": _rule,
+    "rateRule": _rule,
+    "algebraicRule": _rule,
+    "constraint": _constraint,
+    "reaction": _reaction,
+    "event": _event,
+}
+
+
 def _model(data: dict[str, Any]) -> f.Model:
     model = f.Model(
         **_metadata(data, uncertainties=False, model=True, lists=True),
@@ -181,88 +284,31 @@ def _model(data: dict[str, Any]) -> f.Model:
     )
     _list_fields(model, data)
     model.parsed = True
-    for u in data["units"]:
-        factors = []
-        for factor in u["factors"]:
-            fields = factor.get("metadata")
-            if fields is not None:
-                if fields.get("extensions", {}).keys() - {"annotation", "notes"}:
-                    raise ValueError("unsupported unit factor extensions")
-                factor = factor.copy()
-                factor["metadata"] = f.Sbase(**_metadata(fields))
-            factors.append(f.Unit(**factor))
-        model.units.append(
-            f.UnitDefinition(
-                units=factors,
-                **_metadata(u, uncertainties=False, lists=True),
+
+    def extend(key: str, make: Callable[..., Any]) -> None:
+        items = data[key]
+        if items:
+            getattr(model, key).extend(
+                map(make, items) if isinstance(items[0], dict) else items
             )
-        )
-        _list_fields(model.units[-1], u)
-    for p in data["parameters"]:
-        model.parameters.append(
-            f.Parameter(
-                value=_number(p.get("value")),
-                constant=p["constant"],
-                unit=p.get("units"),
-                **_metadata(p),
-            )
-        )
-    for c in data["compartments"]:
-        model.compartments.append(
-            f.Compartment(
-                value=_number(c.get("size")),
-                constant=c["constant"],
-                unit=c.get("units"),
-                spatialDimensions=c.get("spatial_dimensions"),
-                **_metadata(c),
-            )
-        )
-    for s in data["species"]:
-        model.species.append(
-            f.Species(
-                compartment=s["compartment"],
-                initialAmount=_number(s.get("initial_amount")),
-                initialConcentration=_number(s.get("initial_concentration")),
-                constant=s["constant"],
-                boundaryCondition=s["boundary_condition"],
-                substanceUnit=s.get("substance_units"),
-                conversionFactor=s.get("conversion_factor"),
-                hasOnlySubstanceUnits=s["has_only_substance_units"],
-                **_metadata(s),
-            )
-        )
-    for fn in data["functions"]:
-        model.functions.append(
-            f.Function(value=_optional_math(fn.get("math")), **_metadata(fn))
-        )
-    for a in data["assignments"]:
-        model.assignments.append(
-            f.InitialAssignment(
-                symbol=a["symbol"], value=_optional_math(a.get("math")), **_metadata(a)
-            )
-        )
-    for r in data["rules"]:
-        value = _optional_math(r.get("math"))
-        if r["kind"] == "assignment":
-            model.rules.append(
-                f.AssignmentRule(variable=r["variable"], value=value, **_metadata(r))
-            )
-        elif r["kind"] == "rate":
-            model.rate_rules.append(
-                f.RateRule(variable=r["variable"], value=value, **_metadata(r))
-            )
+
+    extend("units", _unit)
+    extend("parameters", _parameter)
+    extend("compartments", _compartment)
+    extend("species", _species)
+    extend("functions", _function)
+    extend("assignments", _assignment)
+    for item in data["rules"]:
+        rule = _rule(item) if isinstance(item, dict) else item
+        if isinstance(rule, f.AssignmentRule):
+            model.rules.append(rule)
+        elif isinstance(rule, f.RateRule):
+            model.rate_rules.append(rule)
         else:
-            model.algebraic_rules.append(f.AlgebraicRule(value=value, **_metadata(r)))
-    for constraint in data["constraints"]:
-        model.constraints.append(
-            f.Constraint(
-                math=_optional_math(constraint.get("math")),
-                message=None,
-                **_metadata(constraint),
-            )
-        )
-    model.reactions.extend(_reaction(r) for r in data["reactions"])
-    model.events.extend(_event(e) for e in data["events"])
+            model.algebraic_rules.append(rule)
+    extend("constraints", _constraint)
+    extend("reactions", _reaction)
+    extend("events", _event)
     if data.get("packages"):
         packages.decode(
             model, data, metadata=_metadata, math=_math, model_reader=_model
@@ -297,13 +343,21 @@ def try_read(
             and hasattr(session.core, "Document")
         ):
             prepared = session.core.Document(xml)
-        if prepared is not None:
-            data = prepared.decode_factory()
-        else:
-            decode = getattr(
-                session.core, "decode_factory", session.core.decode_document
-            )
-            data = decode(xml)
+        with f.Sbase.no_authoring_hints():
+            if getattr(session.core, "FACTORY_TRANSFER", False) and (
+                prepared is None or isinstance(prepared, session.core.Document)
+            ):
+                if prepared is not None:
+                    data = prepared.decode_factory(constructors=_CONSTRUCTORS)
+                else:
+                    data = session.core.decode_factory(xml, constructors=_CONSTRUCTORS)
+            elif prepared is not None:
+                data = prepared.decode_factory()
+            else:
+                decode = getattr(
+                    session.core, "decode_factory", session.core.decode_document
+                )
+                data = decode(xml)
         upgrade_fbc = data.get("packages", {}).get("fbc") == 1 and hasattr(
             session.core, "decode_fbc_v2"
         )
