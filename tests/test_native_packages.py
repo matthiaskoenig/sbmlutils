@@ -369,3 +369,125 @@ def test_shared_port_object_delegates(tmp_path: Path) -> None:
         result = f.create_model(model, tmp_path / "shared.xml", validate=False)
     assert result.writer_backend == "libsbml"
     assert session.fallbacks == ["write: port shared by two elements"]
+
+
+def test_model_definition_is_nested_without_a_dom(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A model definition is moved into its wrapper as the text it was built as.
+
+    Every model definition was parsed into a DOM and serialized again to
+    rename its `<model>`, which cost more than building the document and
+    rewrote the text of the definition on the way.
+    """
+    from sbmlutils._native import packages
+
+    def no_dom(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("A model definition was parsed into a DOM to be written")
+
+    monkeypatch.setattr(packages.minidom, "parseString", no_dom)
+    name = 'a > b, "c" & </model><model id="x">'
+    notes = (
+        '<body xmlns="http://www.w3.org/1999/xhtml">'
+        "<p>&lt;/model&gt; <![CDATA[</model><model>]]></p><!-- </model> --></body>"
+    )
+    model = f.Model(
+        "main",
+        model_definitions=[
+            f.ModelDefinition("empty"),
+            f.ModelDefinition(
+                "full",
+                name=name,
+                notes=notes,
+                parameters=[f.Parameter("p", 1.0, name=name, notes=notes)],
+                rules=[f.AssignmentRule("q", "2 * p")],
+            ),
+        ],
+        submodels=[f.Submodel("a", modelRef="empty"), f.Submodel("b", modelRef="full")],
+    )
+    reference = tmp_path / "python.xml"
+    native = tmp_path / "rust.xml"
+    with use_python():
+        f.create_model(model, reference, validate=False)
+    with use_rust() as session:
+        result = f.create_model(model, native, validate=False)
+        assert result.writer_backend == "rust", session.fallbacks
+    after = libsbml.readSBMLFromString(files.read_text(native))
+    assert after.getNumErrors() == 0
+    assert not structural_diff(
+        libsbml.readSBMLFromString(files.read_text(reference)), after
+    )
+    definitions = after.getPlugin("comp").getListOfModelDefinitions()
+    assert [d.getId() for d in definitions] == ["empty", "full"]
+    full = definitions.get("full")
+    assert full.getName() == name
+    assert full.getParameter("p").getName() == name
+    assert "&lt;/model&gt;&lt;model&gt;" in full.getNotesString()
+
+
+_CORE_NS = "http://www.sbml.org/sbml/level3/version1/core"
+_COMP_NS = "http://www.sbml.org/sbml/level3/version1/comp/version1"
+_SBML = f'<sbml xmlns="{_CORE_NS}" xmlns:comp="{_COMP_NS}" level="3" version="1">'
+
+
+@pytest.mark.parametrize(
+    ("model", "definition"),
+    [
+        ('<model id="a"/>', '<comp:modelDefinition id="a"/>'),
+        ("<model/>", "<comp:modelDefinition/>"),
+        (
+            '<model id="a" name="1 &gt; 0 />"></model >',
+            '<comp:modelDefinition id="a" name="1 &gt; 0 />"></comp:modelDefinition>',
+        ),
+        (
+            '<model\n id="é"><notes><p xmlns="http://www.w3.org/1999/xhtml">'
+            "<![CDATA[</model>]]><!-- </model> --></p></notes></model>",
+            '<comp:modelDefinition\n id="é"><notes><p xmlns="http://www.w3.org/1999/xhtml">'
+            "<![CDATA[</model>]]><!-- </model> --></p></notes></comp:modelDefinition>",
+        ),
+        (
+            '<model id="a">x /></model>',
+            '<comp:modelDefinition id="a">x /></comp:modelDefinition>',
+        ),
+        (
+            '<model id="a"><listOfRules/></model>',
+            '<comp:modelDefinition id="a"><listOfRules/></comp:modelDefinition>',
+        ),
+    ],
+    ids=[
+        "empty",
+        "no attribute",
+        "markup in attribute",
+        "markup in content",
+        "text which ends like an empty tag",
+        "empty child",
+    ],
+)
+def test_nest_renames_the_tags_of_the_model(model: str, definition: str) -> None:
+    """Only the tags of the model change, wherever its text looks like one."""
+    from sbmlutils._native.packages import _nest
+
+    head = f'<?xml version="1.0" encoding="UTF-8"?>\n{_SBML}\n<!-- é -->'
+    assert _nest(f"{head}{model}\n</sbml>\n") == (
+        f'{head}<model id="main"/><comp:listOfModelDefinitions>{definition}'
+        "</comp:listOfModelDefinitions>\n</sbml>\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [
+        f"{_SBML}</sbml>",
+        f'{_SBML}<listOfModels><model id="nested"/></listOfModels></sbml>',
+        f'<c:sbml xmlns:c="{_CORE_NS}" level="3" version="1"><c:model/></c:sbml>',
+        f'<!DOCTYPE sbml>{_SBML}<model id="a"/></sbml>',
+        f'{_SBML}<model id="a"></sbml>',
+    ],
+    ids=["no model", "nested model", "prefixed model", "doctype", "malformed"],
+)
+def test_nest_rejects_what_is_no_built_document(xml: str) -> None:
+    """A text the splice cannot take is refused, which delegates the write."""
+    from sbmlutils._native.packages import _nest
+
+    with pytest.raises(ValueError, match="unsupported model definition"):
+        _nest(xml)
