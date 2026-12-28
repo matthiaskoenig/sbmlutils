@@ -18,7 +18,12 @@ from sbmlutils.factory.model import _collect_element_packages, _report_never_cha
 from sbmlutils.io import files
 from sbmlutils.metadata.annotator import ExternalAnnotation
 from sbmlutils.reaction_equation import SpeciesReference
-from sbmlutils.utils import allocate_metaid, metaid_scope, register_metaid
+from sbmlutils.utils import (
+    allocate_metaid,
+    document_content,
+    metaid_scope,
+    register_metaid,
+)
 from sbmlutils.validation import allow_implicit_parameter
 
 if TYPE_CHECKING:
@@ -58,9 +63,26 @@ class _NeedsRows(Exception):
     """Package owners and diagnostics need the materialized definition."""
 
 
-def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> _Row:
-    """Collect records for package editing, external annotation or older providers."""
-    records = _records(document, hints=hints, stream=False)
+def _encode(
+    document: f.Document,
+    *,
+    hints: list[f.Sbase] | None,
+    document_packages: set[f.Package] | None = None,
+) -> _Row:
+    """Collect records for package editing, external annotation or older providers.
+
+    Args:
+        document: the document, or the document a model definition is
+            encoded as
+        hints: the elements whose authoring hints are reported after a
+            successful build, `None` to collect none
+        document_packages: for a model definition the packages of the
+            document it is written in, which that document has read off its
+            one walk; `None` for the document itself
+    """
+    records = _records(
+        document, hints=hints, stream=False, document_packages=document_packages
+    )
     _, data = next(records)
     for key in (
         "units",
@@ -81,7 +103,11 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> _Row:
 
 
 def _records(
-    document: f.Document, *, hints: list[f.Sbase] | None, stream: bool
+    document: f.Document,
+    *,
+    hints: list[f.Sbase] | None,
+    stream: bool,
+    document_packages: set[f.Package] | None = None,
 ) -> _Records:
     """Yield the header and each finished element in order of construction."""
     ports: dict[int, f.Port] = {}
@@ -445,16 +471,27 @@ def _records(
             raise ValueError("XHTML constraint message")
         yield "constraints", _math_row(constraint, constraint.math)
 
-    def model_writer(child: f.Model) -> dict[str, Any]:
+    def model_writer(child: f.Model, content: set[f.Package]) -> dict[str, Any]:
         return _encode(
-            f.Document(model=child, sbml_level=3, sbml_version=version), hints=hints
+            f.Document(model=child, sbml_level=3, sbml_version=version),
+            hints=hints,
+            document_packages=content,
         )
 
     if required or m.layouts:
         if ports:
             m = copy(m)
             m.ports = [*m.ports, *ports.values()]
-        packages.encode(m, data, named=_named, math=math, model_writer=model_writer)
+        if document_packages is None:
+            document_packages = document_content(document).packages
+        packages.encode(
+            m,
+            data,
+            content=document_packages,
+            named=_named,
+            math=math,
+            model_writer=model_writer,
+        )
     # Implicit targets have no corresponding owner in the model's package lists.
     for row in implicit:
         yield "parameters", row

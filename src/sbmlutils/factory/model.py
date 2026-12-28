@@ -96,7 +96,12 @@ from sbmlutils.io.files import check_output_path, read_text
 from sbmlutils.io.watch import ModelWatch
 from sbmlutils.metadata import annotator
 from sbmlutils.notes import Notes, merge_notes
-from sbmlutils.utils import FrozenClass, create_metaid, metaid_scope
+from sbmlutils.utils import (
+    FrozenClass,
+    create_metaid,
+    document_content,
+    metaid_scope,
+)
 from sbmlutils.validation import (
     ConstructionDiagnostic,
     ConstructionError,
@@ -566,6 +571,62 @@ def _collect_element_packages(
         )
     ):
         packages.add(Package.FBC_V3)
+
+
+@dataclass(frozen=True)
+class _Content:
+    """What one walk of a model or of a document finds."""
+
+    #: the packages the content requires, see `_scan`
+    packages: set[Package]
+    #: the metaids the content states
+    metaids: set[str]
+
+
+def _scan(root: Model | Document, level: int, version: int) -> _Content:
+    """Read the packages and the metaids of a model or a document off one walk.
+
+    Every `Sbase` reachable from the root is walked, see
+    `_iter_sbases_with_model`, rather than a list of the places an element can
+    be nested in, which would miss the next one. The model definitions of a
+    model are reachable from it, so one walk covers them: a model definition
+    adds what its own fields and lists require, see `Model._model_packages`,
+    and its elements are elements of the walk like any other.
+
+    Nested elements can require comp through `port` or `replacedBy` even
+    when the model has no explicit comp lists. Only writable ports count.
+    As in the writer, `Sbase._port_loss` checks whether the reference
+    is valid for the target document.
+
+    Whoever writes a document needs both answers, the packages to declare and
+    the metaids a generated one must not collide with, which is why one walk
+    reads both, see `sbmlutils.utils.document_content`.
+
+    Args:
+        root: the model or the document to walk
+        level: the SBML level of the document being written
+        version: the SBML version of the document being written
+
+    Returns:
+        the packages the content requires, at the version the factory writes,
+        and the metaids it states; fbc content contributes `Package.FBC_V3`,
+        since the content says that it is fbc content and not which version
+        of fbc writes it
+    """
+    packages: set[Package] = set()
+    metaids: set[str] = set()
+    for sbase, in_model in _iter_sbases_with_model(root):
+        if isinstance(sbase, Model):
+            packages |= sbase._model_packages()
+        _collect_element_packages(packages, sbase, in_model, level, version)
+        if sbase.metaId:
+            metaids.add(sbase.metaId)
+        # A SpeciesReference is a dataclass outside the Sbase hierarchy.
+        if isinstance(sbase, Reaction):
+            equation = sbase.equation
+            for refs in (equation.reactants, equation.products, equation.modifiers):
+                metaids.update(ref.metaId for ref in refs if ref.metaId)
+    return _Content(packages, metaids)
 
 
 def _unit_signature(unit: UnitDefinition) -> int | list[tuple[str, float, Decimal]]:
@@ -1341,16 +1402,10 @@ class Model(Sbase, FrozenClass):
         The model of a document declares the packages of the document itself,
         but a model definition has no way to declare one: a package is
         declared on the `<sbml>` element. So the document reads off the
-        content of its model definitions which packages they need, see
-        `Document._create_sbml`. Every `Sbase` reachable from the model is
-        walked, once for all packages, see `_iter_sbases_with_model`, rather
-        than a list of the places an element can be nested in, which would
-        miss the next one.
-
-        Nested elements can require comp through `port` or `replacedBy` even
-        when the model has no explicit comp lists. Only writable ports count.
-        As in the writer, `Sbase._port_loss` checks whether the reference
-        is valid for the target document.
+        content of its model and of its model definitions which packages they
+        need, see `Document._create_sbml`. The model definitions of this
+        model are part of its content and of the one walk which answers, see
+        `_scan`.
 
         Args:
             level: the SBML level of the document being written
@@ -1358,14 +1413,9 @@ class Model(Sbase, FrozenClass):
 
         Returns:
             the packages the content of this model requires, at the version
-            the factory writes; fbc content contributes `Package.FBC_V3`,
-            since the content says that it is fbc content and not which
-            version of fbc writes it
+            the factory writes
         """
-        packages = self._model_packages()
-        for sbase, in_model in _iter_sbases_with_model(self):
-            _collect_element_packages(packages, sbase, in_model, level, version)
-        return packages
+        return _scan(self, level, version).packages
 
     def _model_packages(self) -> set[Package]:
         """Packages required by fields and lists on the model itself."""
@@ -1856,17 +1906,11 @@ class Document(Sbase):
         # content of the model engages without the definition asking for it,
         # and whatever the content of a model definition of the document
         # needs, which is a model of its own but has no place to declare a
-        # package, both read off by `Model._required_packages`. This must be
-        # decided before the namespace is built, since libsbml cannot enable
-        # a package on the document after it exists.
+        # package, both read off by the one walk of the document, see
+        # `_scan`. This must be decided before the namespace is built, since
+        # libsbml cannot enable a package on the document after it exists.
         packages = list(self.model.packages)
-        required: set[Package] = self.model._required_packages(
-            self.sbml_level, self.sbml_version
-        )
-        for model_definition in self.model.model_definitions:
-            required |= model_definition._required_packages(
-                self.sbml_level, self.sbml_version
-            )
+        required: set[Package] = document_content(self).packages
 
         if Package.COMP_V1 in required and Package.COMP_V1 not in packages:
             packages.append(Package.COMP_V1)

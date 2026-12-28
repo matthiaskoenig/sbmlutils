@@ -179,16 +179,27 @@ def encode(
     model: f.Model,
     data: Row,
     *,
+    content: set[f.Package],
     named: Convert,
     math: Callable[..., str],
-    model_writer: Callable[[f.Model], Row],
+    model_writer: Callable[[f.Model, set[f.Package]], Row],
 ) -> None:
-    """Determine document package versions and attach each extension to its owner."""
+    """Determine document package versions and attach each extension to its owner.
+
+    Args:
+        model: the model, or a model definition as a model of its own
+        data: the row of the model
+        content: the packages the content of the document requires, read off
+            the one walk of the document; a model definition is written with
+            the packages of its document and is not walked again
+        named: the translation of the fields every element has
+        math: the translation of an expression
+        model_writer: the translation of a model definition, which is handed
+            the packages of the document
+    """
     from .package_writer import Writer
 
-    required = set(model.packages)
-    for child in (model, *model.model_definitions):
-        required.update(child._required_packages(3, data["version"]))
+    required = set(model.packages) | content
     if f.Package.FBC_V2 in model.packages:
         required.discard(f.Package.FBC_V3)
     has_layout = any(item.layouts for item in (model, *model.model_definitions))
@@ -210,7 +221,9 @@ def encode(
             if core is None or type(definition) is not f.ModelDefinition:
                 raise ValueError("unsupported model definition")
             definition._check_fields()
-            child = model_writer(_as_model(definition, f.Model, list(required)))
+            child = model_writer(
+                _as_model(definition, f.Model, list(required)), required
+            )
             child.pop("document_notes", None)
             document = core.decode_document(_definition(core.build(child), nested=True))
             definitions.append(

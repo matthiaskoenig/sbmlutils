@@ -14,6 +14,7 @@ from sbmlutils._libsbml import libsbml
 
 if TYPE_CHECKING:
     from sbmlutils.factory import Document
+    from sbmlutils.factory.model import _Content
 
 
 def contained_path(output_dir: Path, location: str) -> Path:
@@ -53,45 +54,40 @@ class FrozenClass:
         self.__isfrozen = True
 
 
-def _existing_metaids(source: Document | libsbml.SBMLDocument) -> Iterator[str]:
-    """Reserve explicit IDs even on elements that have yet to be serialized."""
-    from sbmlutils.factory.model import Document
-
-    if not isinstance(source, Document):
-        if source.isSetMetaId():
-            yield source.getMetaId()
-        for element in all_elements(source):
-            if element.isSetMetaId():
-                yield element.getMetaId()
-        return
-
-    from sbmlutils.factory.core_elements import Reaction
-    from sbmlutils.factory.model import _iter_sbases_with_model
-
-    for obj, _ in _iter_sbases_with_model(source):
-        if obj.metaId:
-            yield obj.metaId
-        # A SpeciesReference is a dataclass outside the Sbase hierarchy.
-        if isinstance(obj, Reaction):
-            equation = obj.equation
-            for refs in (equation.reactants, equation.products, equation.modifiers):
-                for ref in refs:
-                    if ref.metaId:
-                        yield ref.metaId
+def _existing_metaids(source: libsbml.SBMLDocument) -> Iterator[str]:
+    """Reserve the explicit IDs of a libSBML document."""
+    if source.isSetMetaId():
+        yield source.getMetaId()
+    for element in all_elements(source):
+        if element.isSetMetaId():
+            yield element.getMetaId()
 
 
 @dataclass
 class _MetaIds:
-    """One reservation table per write, populated only for generated IDs."""
+    """One reservation table per write, populated only for generated IDs.
+
+    A factory document is walked for its metaids, which reserves explicit IDs
+    even on elements that have yet to be serialized. The same walk reads the
+    packages the document requires, so the scope keeps what it found for the
+    write, see `document_content`.
+    """
 
     source: Document | libsbml.SBMLDocument
     written: set[str] = field(default_factory=set)
     reserved: set[str] | None = None
     next_suffix: dict[str, int] = field(default_factory=dict)
+    content: _Content | None = None
 
     def allocate(self, preferred: str) -> str:
         if self.reserved is None:
-            self.reserved = set(_existing_metaids(self.source))
+            from sbmlutils.factory.model import Document
+
+            self.reserved = (
+                set(document_content(self.source).metaids)
+                if isinstance(self.source, Document)
+                else set(_existing_metaids(self.source))
+            )
         candidate = preferred
         suffix = self.next_suffix.get(preferred, 1)
         while candidate in self.reserved or candidate in self.written:
@@ -114,6 +110,32 @@ def metaid_scope(source: Document | libsbml.SBMLDocument) -> Generator[None]:
         yield
     finally:
         _metaids.reset(token)
+
+
+def document_content(document: Document) -> _Content:
+    """Get the packages and the metaids of a document from one walk per write.
+
+    Writing a document asks for both: the packages it has to declare and the
+    metaids a generated one must not collide with. Inside the `metaid_scope`
+    of the document, which lasts for one write, the document is walked for
+    whichever is asked first and the other one reads the same result. The
+    scope ends with the write, and a write does not change what the walk
+    reads. Without the scope of the document nothing is kept.
+
+    Args:
+        document: the factory document being written
+
+    Returns:
+        what the walk of the document found, see `sbmlutils.factory.model._scan`
+    """
+    from sbmlutils.factory.model import _scan
+
+    scope = _metaids.get()
+    if scope is None or scope.source is not document:
+        return _scan(document, document.sbml_level, document.sbml_version)
+    if scope.content is None:
+        scope.content = _scan(document, document.sbml_level, document.sbml_version)
+    return scope.content
 
 
 def register_metaid(value: str) -> None:
