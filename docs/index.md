@@ -76,7 +76,7 @@ print(report.backend, report.error_count)
 
 If you use `sbmlutils` please cite the archived software on [Zenodo](https://doi.org/10.5281/zenodo.597149):
 
-> König, M. (2026). *sbmlutils: Python utilities for SBML* (Version 0.31.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25488254
+> König, M. (2026). *sbmlutils: Python utilities for SBML* (Version 0.32.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25732995
 
 ```bibtex
 @software{konig_sbmlutils,
@@ -84,10 +84,10 @@ If you use `sbmlutils` please cite the archived software on [Zenodo](https://doi
   title     = {sbmlutils: Python utilities for SBML},
   year      = {2026},
   month     = dec,
-  version   = {0.31.0},
+  version   = {0.32.0},
   publisher = {Zenodo},
-  doi       = {10.5281/zenodo.25488254},
-  url       = {https://doi.org/10.5281/zenodo.25488254},
+  doi       = {10.5281/zenodo.25732995},
+  url       = {https://doi.org/10.5281/zenodo.25732995},
 }
 ```
 
