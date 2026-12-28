@@ -199,3 +199,66 @@ def test_both_flatteners_keep_the_values_inherited_from_a_submodel_model() -> No
 
     assert _inherited(rust.getModel()) == expected
     assert _inherited(reference.getModel()) == expected
+
+
+TOP_DEFAULTS = (
+    START
+    + """<model id="top" conversionFactor="cf" substanceUnits="mole" volumeUnits="litre" lengthUnits="metre" timeUnits="second">
+<listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+<listOfSpecies><species id="T" compartment="c" initialAmount="0" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+<listOfParameters><parameter id="cf" value="4" units="dimensionless" constant="true"/></listOfParameters>
+<comp:listOfSubmodels><comp:submodel comp:id="A" comp:modelRef="plain"/></comp:listOfSubmodels></model>
+<comp:listOfModelDefinitions>
+<comp:modelDefinition id="plain">
+<listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+<listOfSpecies><species id="S" compartment="c" initialAmount="0" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+</comp:modelDefinition>
+</comp:listOfModelDefinitions></sbml>"""
+)
+
+
+def _model_defaults(model: libsbml.Model) -> dict[str, str]:
+    """Attributes of the model which its species and compartments inherit."""
+    return {
+        "conversionFactor": model.getConversionFactor(),
+        "substanceUnits": model.getSubstanceUnits(),
+        "volumeUnits": model.getVolumeUnits(),
+        "areaUnits": model.getAreaUnits(),
+        "lengthUnits": model.getLengthUnits(),
+        "timeUnits": model.getTimeUnits(),
+        "extentUnits": model.getExtentUnits(),
+    }
+
+
+@requires_flatten
+def test_both_flatteners_keep_the_top_level_values_off_a_submodel_element() -> None:
+    """A submodel element takes no attribute of the top-level model in both."""
+    expected = {
+        # the elements of the top-level model carry its values themselves
+        "T": ("cf", "mole"),
+        "c": ("litre",),
+        # the model of the submodel has no conversion factor and no units
+        "A__S": ("", ""),
+        "A__c": ("",),
+    }
+    expected_model = {
+        # a submodel element would take these, so they are removed
+        "conversionFactor": "",
+        "substanceUnits": "",
+        "volumeUnits": "",
+        "areaUnits": "",
+        # no submodel has a compartment with one dimension
+        "lengthUnits": "metre",
+        # no element can carry the units of time
+        "timeUnits": "second",
+        "extentUnits": "",
+    }
+
+    rust = libsbml.readSBMLFromString(native.flatten_document(TOP_DEFAULTS))
+    reference = flatten_sbml_doc(
+        libsbml.readSBMLFromString(TOP_DEFAULTS), validate=True
+    )
+
+    for flat in (rust, reference):
+        assert _inherited(flat.getModel()) == expected
+        assert _model_defaults(flat.getModel()) == expected_model

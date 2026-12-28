@@ -188,7 +188,11 @@ flatten_sbml(sbml_path="model_comp.xml", sbml_flat_path="model_flat.xml")
 
 Set `leave_ports=False` to remove ports from the flat model. If you already have an `SBMLDocument`, use `flatten_sbml_doc`.
 
-Species and compartments can inherit a conversion factor and units from their model. The flat model only has the attributes of the top-level model, so flattening sets the inherited values on the species and compartments of each submodel. Values set on an element are kept. This also holds for the flat model written by `merge_sbml_files`.
+Species and compartments can inherit a conversion factor and units from their model. Flattening sets the inherited values on the species and compartments of each submodel. Values set on an element are kept. This also holds for the flat model written by `merge_sbml_files`.
+
+The flat model keeps the attributes of the top-level model. A species or compartment of a submodel without a value from its own model would take such an attribute, although it belongs to another model. In that case flattening sets the attribute on the species and compartments of the top-level model and removes it from the model. A model keeps all its attributes when the elements of its submodels have their own values, for example when every submodel declares the same units.
+
+This differs from libSBML alone. Tools which flatten with libSBML, such as RoadRunner reading the hierarchical file, let the species of the submodel take the conversion factor of the top-level model. Simulate the flat model written by `flatten_sbml` to get the same values everywhere. `timeUnits` and `extentUnits` always stay on the top-level model. No element can carry them, so reactions and math of a submodel are read in these units after flattening. Use `timeConversionFactor` and `extentConversionFactor` on the submodel when its scales differ.
 
 **Pass `validate=True` for a model you haven't validated yet.** The default skips this step because `create_model` already validates its output. An invalid replacement can produce a valid but incorrect flat model. For example, replacing a species with a parameter can silently remove the species.
 
