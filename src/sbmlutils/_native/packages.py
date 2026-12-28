@@ -1,7 +1,9 @@
 """Checked mappings between factory packages and the native extension tree."""
 
 from collections.abc import Callable, Iterator
+from math import isnan
 from typing import Any
+from xml.parsers import expat
 
 from defusedxml import minidom
 
@@ -16,6 +18,11 @@ _PACKAGES = {
     ("fbc", 2): f.Package.FBC_V2,
     ("fbc", 3): f.Package.FBC_V3,
 }
+
+
+def nonfinite(value: float) -> str:
+    """Spell an IEEE special value as an SBML double, as libSBML writes it."""
+    return "NaN" if isnan(value) else "INF" if value > 0 else "-INF"
 
 
 def _rows(model: f.Model, data: Row) -> Iterator[tuple[Any, Row]]:
@@ -65,25 +72,107 @@ def _owner(obj: Any, row: Row, key: str) -> Iterator[tuple[Any, Row]]:
         row[key] = meta
 
 
-def _definition(xml: str, *, nested: bool) -> str:
-    """Move a complete model between Core and comp wrappers without rewriting MathML."""
+_CORE_MODEL = b"<model"
+_COMP = "http://www.sbml.org/sbml/level3/version1/comp/version1"
+
+
+def _nest(xml: str) -> str:
+    """Move the model of a built document into a comp model definition.
+
+    The document becomes one with an empty main model and the former model as
+    its only `<comp:modelDefinition>`, which the decoder reads as a package
+    node. Only the two tags of the model change. A parser finds where they
+    are, and everything else is the text the definition was built as, so the
+    MathML, the notes and the annotations of the model are not rewritten and
+    no tree of the whole model is built to rename one element.
+
+    Args:
+        xml: the document of the model definition, built as a document of
+            its own which declares the comp package
+
+    Returns:
+        the document with the model as a model definition
+
+    Raises:
+        ValueError: if the text is no document with a model in the default
+            namespace
+    """
+    data = xml.encode()
+    parser = expat.ParserCreate(namespace_separator=" ")
+    depth = 0
+    model = ""
+    # where the model starts and where it ends, at its end tag if it has one
+    start = close = -1
+    # whether anything lies between the two tags of the model
+    content = False
+
+    def forbid(*_args: object) -> None:
+        raise ValueError("unsupported model definition")
+
+    def inside(*_args: object) -> None:
+        nonlocal content
+        content = True
+        parser.DefaultHandler = None
+
+    def opened(name: str, _attributes: object) -> None:
+        nonlocal depth, model, start, content
+        if depth == 0:
+            model = name.rpartition(" ")[0] + " model"
+        elif depth == 1 and start < 0 and name == model:
+            start = parser.CurrentByteIndex
+            # text, comments and CDATA of the model, until the first one
+            parser.DefaultHandler = inside
+        elif start >= 0:
+            content = True
+        depth += 1
+
+    def closed(_name: str) -> None:
+        nonlocal depth, close
+        depth -= 1
+        if depth == 1 and start >= 0:
+            close = parser.CurrentByteIndex
+            parser.StartElementHandler = None
+            parser.EndElementHandler = None
+            parser.DefaultHandler = None
+
+    parser.StartDoctypeDeclHandler = forbid
+    parser.StartElementHandler = opened
+    parser.EndElementHandler = closed
+    try:
+        parser.Parse(data, True)
+    except expat.ExpatError as error:
+        raise ValueError(f"unsupported model definition: {error}") from error
+    if close < 0 or not data.startswith(_CORE_MODEL, start):
+        raise ValueError("unsupported model definition")
+    if not content and data.endswith(b"/>", start, close):
+        # an empty-element tag, which the parser reports as closed behind it
+        end = close
+        closing = b""
+    else:
+        # an end tag has no attributes, so it ends at its first `>`
+        end = data.index(b">", close) + 1
+        closing = b"</comp:modelDefinition>"
+    body = data[start + len(_CORE_MODEL) : end if not closing else close]
+    return b"".join(
+        (
+            data[:start],
+            b'<model id="main"/><comp:listOfModelDefinitions><comp:modelDefinition',
+            body,
+            closing,
+            b"</comp:listOfModelDefinitions>",
+            data[end:],
+        )
+    ).decode()
+
+
+def _unnest(xml: str) -> str:
+    """Move the only comp model definition of a document into its model."""
     doc = minidom.parseString(xml)
     root = doc.documentElement
-    core = root.namespaceURI
-    comp = "http://www.sbml.org/sbml/level3/version1/comp/version1"
-    if nested:
-        old = root.getElementsByTagNameNS(core, "model")[0]
-        container = doc.createElementNS(comp, "comp:listOfModelDefinitions")
-        root.replaceChild(container, old)
-        root.insertBefore(doc.createElementNS(core, "model"), container).setAttribute(
-            "id", "main"
-        )
-        container.appendChild(doc.renameNode(old, comp, "comp:modelDefinition"))
-    else:
-        old = root.getElementsByTagNameNS(comp, "modelDefinition")[0]
-        for child in list(root.childNodes):
-            root.removeChild(child)
-        root.appendChild(doc.renameNode(old, core, "model"))
+    old = root.getElementsByTagNameNS(_COMP, "modelDefinition")[0]
+    for child in list(root.childNodes):
+        root.removeChild(child)
+    root.appendChild(doc.renameNode(old, root.namespaceURI, "model"))
     return doc.toxml()
 
 
@@ -160,9 +249,7 @@ def decode(
                     }
                 },
             }
-            decoded = core.decode_document(
-                _definition(core.build(wrapper), nested=False)
-            )
+            decoded = core.decode_document(_unnest(core.build(wrapper)))
             child = model_reader(decoded)
             model.model_definitions.append(_as_model(child, f.ModelDefinition, []))
     except (KeyError, TypeError, IndexError, RecursionError, OverflowError) as error:
@@ -173,16 +260,27 @@ def encode(
     model: f.Model,
     data: Row,
     *,
+    content: set[f.Package],
     named: Convert,
     math: Callable[..., str],
-    model_writer: Callable[[f.Model], Row],
+    model_writer: Callable[[f.Model, set[f.Package]], Row],
 ) -> None:
-    """Determine document package versions and attach each extension to its owner."""
+    """Determine document package versions and attach each extension to its owner.
+
+    Args:
+        model: the model, or a model definition as a model of its own
+        data: the row of the model
+        content: the packages the content of the document requires, read off
+            the one walk of the document; a model definition is written with
+            the packages of its document and is not walked again
+        named: the translation of the fields every element has
+        math: the translation of an expression
+        model_writer: the translation of a model definition, which is handed
+            the packages of the document
+    """
     from .package_writer import Writer
 
-    required = set(model.packages)
-    for child in (model, *model.model_definitions):
-        required.update(child._required_packages(3, data["version"]))
+    required = set(model.packages) | content
     if f.Package.FBC_V2 in model.packages:
         required.discard(f.Package.FBC_V3)
     has_layout = any(item.layouts for item in (model, *model.model_definitions))
@@ -204,9 +302,11 @@ def encode(
             if core is None or type(definition) is not f.ModelDefinition:
                 raise ValueError("unsupported model definition")
             definition._check_fields()
-            child = model_writer(_as_model(definition, f.Model, list(required)))
+            child = model_writer(
+                _as_model(definition, f.Model, list(required)), required
+            )
             child.pop("document_notes", None)
-            document = core.decode_document(_definition(core.build(child), nested=True))
+            document = core.decode_document(_nest(core.build(child)))
             definitions.append(
                 document["document"]["extensions"]["children"][0]["children"][0]
             )

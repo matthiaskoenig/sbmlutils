@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from copy import copy
-from math import isfinite, isnan
+from math import isfinite
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -18,7 +18,12 @@ from sbmlutils.factory.model import _collect_element_packages, _report_never_cha
 from sbmlutils.io import files
 from sbmlutils.metadata.annotator import ExternalAnnotation
 from sbmlutils.reaction_equation import SpeciesReference
-from sbmlutils.utils import allocate_metaid, metaid_scope, register_metaid
+from sbmlutils.utils import (
+    allocate_metaid,
+    document_content,
+    metaid_scope,
+    register_metaid,
+)
 from sbmlutils.validation import allow_implicit_parameter
 
 if TYPE_CHECKING:
@@ -33,7 +38,7 @@ def _number(value: float | str | None) -> float | str | None:
         raise ValueError("symbolic numeric attribute")
     if value is None or isfinite(value):
         return value
-    return "NaN" if isnan(value) else "INF" if value > 0 else "-INF"
+    return packages.nonfinite(value)
 
 
 def _expand_reactions(model: f.Model) -> f.Model:
@@ -58,9 +63,26 @@ class _NeedsRows(Exception):
     """Package owners and diagnostics need the materialized definition."""
 
 
-def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> _Row:
-    """Collect records for package editing, external annotation or older providers."""
-    records = _records(document, hints=hints, stream=False)
+def _encode(
+    document: f.Document,
+    *,
+    hints: list[f.Sbase] | None,
+    document_packages: set[f.Package] | None = None,
+) -> _Row:
+    """Collect records for package editing, external annotation or older providers.
+
+    Args:
+        document: the document, or the document a model definition is
+            encoded as
+        hints: the elements whose authoring hints are reported after a
+            successful build, `None` to collect none
+        document_packages: for a model definition the packages of the
+            document it is written in, which that document has read off its
+            one walk; `None` for the document itself
+    """
+    records = _records(
+        document, hints=hints, stream=False, document_packages=document_packages
+    )
     _, data = next(records)
     for key in (
         "units",
@@ -81,26 +103,41 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> _Row:
 
 
 def _records(
-    document: f.Document, *, hints: list[f.Sbase] | None, stream: bool
+    document: f.Document,
+    *,
+    hints: list[f.Sbase] | None,
+    stream: bool,
+    document_packages: set[f.Package] | None = None,
 ) -> _Records:
     """Yield the header and each finished element in order of construction."""
     ports: dict[int, f.Port] = {}
+    derived: set[int] = set()
 
     def _named(obj: Any, *, core_value: bool = False) -> dict[str, Any]:
         """Decline any metadata that the portable writer cannot carry yet."""
         fields = vars(obj)
-        if getattr(obj, "port", None):
+        if port := getattr(obj, "port", None):
             if stream:
                 raise _NeedsRows
-            if obj.port is not True or obj._port_loss(True, 3, version):
-                raise ValueError("unsupported automatic port")
+            # Mirror `Sbase.create_port`: the shorthand derives a port, and a
+            # `Port` object which names no target is made to name its element.
+            if obj._port_loss(True, 3, version):
+                raise ValueError("unsupported port")
             reference = obj._port_reference_for(3, version)
-            sid = obj._port_id(reference)
             target = obj._port_target(reference)
-            port = f.Port(
-                sid, name=f"Port of {obj.sid or target}", metaId=allocate_metaid(sid)
-            )
-            setattr(port, reference, target)
+            if port is True:
+                sid = obj._port_id(reference)
+                port = f.Port(
+                    sid,
+                    name=f"Port of {obj.sid or target}",
+                    metaId=allocate_metaid(sid),
+                )
+                setattr(port, reference, target)
+                derived.add(id(port))
+            elif id(port) in ports:
+                raise ValueError("port shared by two elements")
+            elif obj._port_references_self():
+                setattr(port, reference, target)
             ports[id(port)] = port
             required.add(f.Package.COMP_V1)
         if isinstance(obj, f.Sbase):
@@ -130,7 +167,8 @@ def _records(
             if not _XML_ID.fullmatch(obj.metaId):
                 raise ValueError("invalid XML metaid")
             row["meta_id"] = obj.metaId
-            if id(obj) not in ports:
+            # the metaid of a derived port is allocated, hence registered
+            if id(obj) not in derived:
                 register_metaid(obj.metaId)
         if obj.sboTerm is not None:
             term = _sbo_term(obj.sboTerm)
@@ -438,16 +476,27 @@ def _records(
             raise ValueError("XHTML constraint message")
         yield "constraints", _math_row(constraint, constraint.math)
 
-    def model_writer(child: f.Model) -> dict[str, Any]:
+    def model_writer(child: f.Model, content: set[f.Package]) -> dict[str, Any]:
         return _encode(
-            f.Document(model=child, sbml_level=3, sbml_version=version), hints=hints
+            f.Document(model=child, sbml_level=3, sbml_version=version),
+            hints=hints,
+            document_packages=content,
         )
 
     if required or m.layouts:
         if ports:
             m = copy(m)
             m.ports = [*m.ports, *ports.values()]
-        packages.encode(m, data, named=_named, math=math, model_writer=model_writer)
+        if document_packages is None:
+            document_packages = document_content(document).packages
+        packages.encode(
+            m,
+            data,
+            content=document_packages,
+            named=_named,
+            math=math,
+            model_writer=model_writer,
+        )
     # Implicit targets have no corresponding owner in the model's package lists.
     for row in implicit:
         yield "parameters", row

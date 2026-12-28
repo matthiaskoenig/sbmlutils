@@ -1,6 +1,7 @@
 """Integration with the shared Rust backend using the public Python API."""
 
 from pathlib import Path
+from typing import Any
 
 import libsbml
 import pytest
@@ -19,7 +20,7 @@ from sbmlutils.factory import (
     create_model,
 )
 from sbmlutils.io import files, read_sbml
-from sbmlutils.native import _core, edit_sbml, inspect_sbml, use_rust
+from sbmlutils.native import _core, edit_sbml, inspect_sbml, use_python, use_rust
 from sbmlutils.parser import sbml_to_model
 from sbmlutils.resources import FBC_ECOLI_CORE_SBML
 from sbmlutils.validation import (
@@ -331,6 +332,7 @@ def test_core_writes_do_not_walk_package_graph(
         pytest.fail("A plain model should not require a separate package walk")
 
     monkeypatch.setattr(Model, "_required_packages", unexpected)
+    monkeypatch.setattr("sbmlutils.factory.model._scan", unexpected)
     with use_rust(allow_fallback=False):
         create_model(sbml_to_model(SOURCE), tmp_path / "core.xml", validate=False)
 
@@ -388,3 +390,74 @@ def test_late_package_owner_restarts_cleanly(tmp_path: Path) -> None:
     assert saved["parameters"][0]["meta_id"] == "meta_a"
     assert saved["packages"] == {"comp": 1}
     assert path.read_text().count('comp:idRef="b"') == 1
+
+
+def _walked_model() -> Model:
+    """A comp model with model definitions, ports, uncertainties and RDF."""
+    from sbmlutils import factory as f
+    from sbmlutils.metadata import BQB
+
+    def parameters(prefix: str) -> list[f.Parameter]:
+        return [
+            f.Parameter(
+                f"{prefix}_k",
+                1.0,
+                port=True,
+                annotations=[(BQB.IS, "sbo/SBO:0000002")],
+                uncertainties=[
+                    f.Uncertainty(
+                        uncertParameters=[
+                            f.UncertParameter(type=f.DISTRIB_UNCERTTYPE_MEAN, value=1.0)
+                        ]
+                    )
+                ],
+            )
+        ]
+
+    return Model(
+        "main",
+        parameters=parameters("main"),
+        model_definitions=[
+            f.ModelDefinition(sid, parameters=parameters(sid)) for sid in ("a", "b")
+        ],
+        submodels=[
+            f.Submodel("sub_a", modelRef="a"),
+            f.Submodel("sub_b", modelRef="b"),
+        ],
+    )
+
+
+@pytest.mark.parametrize("backend", [use_python, use_rust])
+def test_document_is_walked_once_per_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: Any
+) -> None:
+    """The packages and the metaids of a document are read off one walk.
+
+    Every model definition was walked for its packages by the document and
+    again on its own, once more for each by the Rust writer, and the whole
+    document a further time for its metaids.
+    """
+    import sbmlutils.factory.model as module
+
+    walks: list[object] = []
+    walk = module._iter_sbases_with_model
+
+    def spy(value: object, in_model: bool = True, seen: set[int] | None = None) -> Any:
+        if seen is None:
+            walks.append(value)
+            seen = set()
+        return walk(value, in_model, seen)
+
+    monkeypatch.setattr(module, "_iter_sbases_with_model", spy)
+    with backend() as session:
+        result = create_model(_walked_model(), tmp_path / "comp.xml", validate=False)
+    if session is not None:
+        assert result.writer_backend == "rust", session.fallbacks
+    assert len(walks) == 1, walks
+    document = libsbml.readSBMLFromString((tmp_path / "comp.xml").read_text())
+    assert document.getNumErrors() == 0
+    assert {
+        document.getPlugin(k).getPackageName() for k in range(document.getNumPlugins())
+    } == {"comp", "distrib"}
+    ports = document.getModel().getPlugin("comp").getListOfPorts()
+    assert [port.getMetaId() for port in ports] == ["main_k_port"]
