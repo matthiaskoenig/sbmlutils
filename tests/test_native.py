@@ -333,3 +333,58 @@ def test_core_writes_do_not_walk_package_graph(
     monkeypatch.setattr(Model, "_required_packages", unexpected)
     with use_rust(allow_fallback=False):
         create_model(sbml_to_model(SOURCE), tmp_path / "core.xml", validate=False)
+
+
+@pytest.mark.skipif(
+    not getattr(core, "FACTORY_TRANSFER", False), reason="requires factory transfer"
+)
+@pytest.mark.parametrize("snapshot", [False, True])
+def test_factory_transfer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, snapshot: bool
+) -> None:
+    """The native projection supplies final objects and the writer consumes rows."""
+    from sbmlutils._native import reader, writer
+    from sbmlutils.native import open_document
+
+    original = reader._model
+
+    def check_model(data: dict) -> Model:
+        assert isinstance(data["parameters"][0], Parameter)
+        assert isinstance(data["rules"][0], AssignmentRule)
+        model = original(data)
+        assert model.parameters[0] is data["parameters"][0]
+        return model
+
+    def unexpected(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("A plain model should not materialize a writer definition")
+
+    monkeypatch.setattr(reader, "_model", check_model)
+    monkeypatch.setattr(writer, "_encode", unexpected)
+    path = tmp_path / "direct.xml"
+    with use_rust(allow_fallback=False) as session:
+        model = sbml_to_model(open_document(SOURCE) if snapshot else SOURCE)
+        model.parameters[0].value = 7
+        create_model(model, path, sbml_version=2, validate=snapshot)
+        assert (session.reads, session.writes) == (1, 1)
+    saved = core.decode_document(path.read_bytes())
+    assert saved["parameters"][0]["value"] == 7
+    assert saved["rules"] == core.decode_document(SOURCE)["rules"]
+
+
+def test_late_package_owner_restarts_cleanly(tmp_path: Path) -> None:
+    """A port discovered after a plain parameter keeps earlier metadata unique."""
+    model = Model(
+        "m",
+        parameters=[
+            Parameter("a", 3, metaId="meta_a"),
+            Parameter("b", 4, port=True),
+        ],
+    )
+    path = tmp_path / "port.xml"
+    with use_rust(allow_fallback=False):
+        create_model(model, path, validate=False)
+    saved = core.decode_document(path.read_bytes())
+    assert [row["id"] for row in saved["parameters"]] == ["a", "b"]
+    assert saved["parameters"][0]["meta_id"] == "meta_a"
+    assert saved["packages"] == {"comp": 1}
+    assert path.read_text().count('comp:idRef="b"') == 1

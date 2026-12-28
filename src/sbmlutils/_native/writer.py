@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from copy import copy
 from math import isfinite, isnan
 from pathlib import Path
@@ -50,12 +50,47 @@ def _expand_reactions(model: f.Model) -> f.Model:
     return expanded
 
 
-def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, Any]:
+type _Row = dict[str, Any]
+type _Records = Iterator[tuple[str, _Row]]
+
+
+class _NeedsRows(Exception):
+    """Package owners and diagnostics need the materialized definition."""
+
+
+def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> _Row:
+    """Collect records for package editing, external annotation or older providers."""
+    records = _records(document, hints=hints, stream=False)
+    _, data = next(records)
+    for key in (
+        "units",
+        "parameters",
+        "compartments",
+        "species",
+        "functions",
+        "assignments",
+        "rules",
+        "reactions",
+        "events",
+        "constraints",
+    ):
+        data[key] = []
+    for key, row in records:
+        data[key].append(row)
+    return data
+
+
+def _records(
+    document: f.Document, *, hints: list[f.Sbase] | None, stream: bool
+) -> _Records:
+    """Yield the header and each finished element in order of construction."""
     ports: dict[int, f.Port] = {}
 
     def _named(obj: Any, *, core_value: bool = False) -> dict[str, Any]:
         """Decline any metadata that the portable writer cannot carry yet."""
         if getattr(obj, "port", None):
+            if stream:
+                raise _NeedsRows
             if obj.port is not True or obj._port_loss(True, 3, version):
                 raise ValueError("unsupported automatic port")
             reference = obj._port_reference_for(3, version)
@@ -79,6 +114,8 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
                 or obj.keyValuePairs
             ):
                 _collect_element_packages(required, obj, True, 3, version)
+            if stream and required:
+                raise _NeedsRows
         row: dict[str, Any] = {}
         if obj.notes is not None:
             if not obj.notes.startswith(("<body", "<html")):
@@ -104,12 +141,12 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
                 raise ValueError("nonstandard SBO term")
             row["sbo_term"] = int(term[4:])
         # Models still check history dates even without any creators.
-        if (
-            obj.annotations
-            or obj.keyValuePairs
-            or obj._annotation_extra
-            or isinstance(obj, f.Model)
-        ):
+        has_metadata = obj.annotations or obj.keyValuePairs or obj._annotation_extra
+        # Resource normalization can report losses. Never repeat it if a
+        # later owner requires package processing.
+        if stream and has_metadata:
+            raise _NeedsRows
+        if has_metadata or isinstance(obj, f.Model):
             write_metadata(obj, row, version)
         if owned := getattr(obj, "_list_metadata", None):
             lists = {k: _named(v) for k, v in owned.items() if ":" not in k}
@@ -135,6 +172,8 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
     # when there is package content, which can itself own more extensions.
     required = m._model_packages()
     required.update(m.packages)
+    if stream and (required or m.layouts):
+        raise _NeedsRows
     data = _named(m)
     data["version"] = version
     data["level3_formulas"] = True
@@ -147,14 +186,31 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
             if (unit := _unit(getattr(m.model_units, key))) is not None:
                 data[f"{key}_units"] = unit
 
-    units = []
+    if document.metaId or document.sboTerm or document._annotation_extra:
+        root = data.setdefault("document", {})
+        if document.metaId:
+            register_metaid(document.metaId)
+            root["meta_id"] = document.metaId
+        if document.sboTerm:
+            term = _sbo_term(document.sboTerm)
+            if not isinstance(term, str) or not term.startswith("SBO:"):
+                raise ValueError("unsupported document SBO term")
+            root["sbo_term"] = int(term[4:])
+        if document._annotation_extra:
+            ext = root.setdefault("extensions", {})
+            ext["annotation"] = document._annotation_extra
+            if notes := data.pop("document_notes", None):
+                ext["notes"] = f"<notes>{notes}</notes>"
+
+    yield "model", data
+
     for u in m.units:
         if u.units is None and isinstance(u.definition, int):
             continue
         if u.units is None and isinstance(u.definition, str):
             row = _named(u)
             row["expression"] = u.definition
-            units.append(row)
+            yield "units", row
             continue
         factors = u.units if u.units is not None else u._units_from_definition()
         encoded = []
@@ -172,14 +228,12 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
             encoded.append(row)
         row = _named(u)
         row["factors"] = encoded
-        units.append(row)
-    data["units"] = units
+        yield "units", row
 
     # Index known targets only when needed. Initial assignments can name
     # constant parameters, but rules on them require the reference writer.
     check_targets = bool(m.assignments or m.rules or m.rate_rules)
     target_is_constant_parameter: dict[str, bool] = {}
-    parameters = []
     for p in m.parameters:
         if type(p) is not f.Parameter or isinstance(p.value, str):
             raise ValueError("custom parameter or implicit assignment")
@@ -192,10 +246,8 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
             row["units"] = _unit(p.unit)
         if p.constant is not True:
             row["constant"] = p.constant
-        parameters.append(row)
-    data["parameters"] = parameters
+        yield "parameters", row
 
-    compartments = []
     for c in m.compartments:
         if type(c) is not f.Compartment or isinstance(c.value, str):
             raise ValueError("custom compartment or implicit assignment")
@@ -210,9 +262,7 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
             row["spatial_dimensions"] = c.spatialDimensions
         if c.constant is not True:
             row["constant"] = c.constant
-        compartments.append(row)
-    data["compartments"] = compartments
-    species = []
+        yield "compartments", row
     for s in m.species:
         if type(s) is not f.Species:
             raise ValueError("custom species")
@@ -239,8 +289,7 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
             row["constant"] = s.constant
         if s.conversionFactor is not None:
             row["conversion_factor"] = s.conversionFactor
-        species.append(row)
-    data["species"] = species
+        yield "species", row
 
     if check_targets:
         for r in m.reactions:
@@ -270,7 +319,8 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
             row["math"] = math(value)
         return row
 
-    data["functions"] = [_math_row(fn, fn.formula) for fn in m.functions]
+    for fn in m.functions:
+        yield "functions", _math_row(fn, fn.formula)
     implicit: list[dict[str, Any]] = []
 
     def declare(
@@ -278,6 +328,8 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
     ) -> None:
         if target in target_is_constant_parameter:
             return
+        if stream:
+            raise _NeedsRows
         if not allow_implicit_parameter(target, type(element).__name__):
             raise ValueError("implicit parameter in strict construction")
         constant = isinstance(element, f.InitialAssignment)
@@ -291,7 +343,6 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
         implicit.append(fields)
         target_is_constant_parameter[target] = constant
 
-    assignments = []
     assigned = set()
     for a in m.assignments:
         declare(a.symbol, a)
@@ -300,9 +351,7 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
         assigned.add(a.symbol)
         row = _math_row(a, a.value)
         row["symbol"] = a.symbol
-        assignments.append(row)
-    data["assignments"] = assignments
-    rules = []
+        yield "assignments", row
     ruled = set()
     for rule in (*m.rules, *m.rate_rules):
         target = rule.variable
@@ -313,14 +362,12 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
         row = _math_row(rule, rule.value)
         row["kind"] = "rate" if isinstance(rule, f.RateRule) else "assignment"
         row["variable"] = target
-        rules.append(row)
+        yield "rules", row
     for algebraic in m.algebraic_rules:
         row = _math_row(algebraic, algebraic.value)
         row["kind"] = "algebraic"
-        rules.append(row)
-    data["rules"] = rules
+        yield "rules", row
 
-    reactions = []
     for r in m.reactions:
         if type(r) is not f.Reaction:
             raise ValueError("non-core reaction")
@@ -351,9 +398,7 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
                     fields["value"] = _number(local.value)
                 local_parameters.append(fields)
             row["local_parameters"] = local_parameters
-        reactions.append(row)
-    data["reactions"] = reactions
-    events = []
+        yield "reactions", row
     for e in m.events:
         empty: list[str] = []
         row = _named(e)
@@ -382,14 +427,11 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
             fields["variable"] = action.variable
             actions.append(fields)
         row["assignments"] = actions
-        events.append(row)
-    data["events"] = events
-    constraints = []
+        yield "events", row
     for constraint in m.constraints:
         if constraint.message is not None:
             raise ValueError("XHTML constraint message")
-        constraints.append(_math_row(constraint, constraint.math))
-    data["constraints"] = constraints
+        yield "constraints", _math_row(constraint, constraint.math)
 
     def model_writer(child: f.Model) -> dict[str, Any]:
         return _encode(
@@ -402,23 +444,8 @@ def _encode(document: f.Document, *, hints: list[f.Sbase] | None) -> dict[str, A
             m.ports = [*m.ports, *ports.values()]
         packages.encode(m, data, named=_named, math=math, model_writer=model_writer)
     # Implicit targets have no corresponding owner in the model's package lists.
-    parameters.extend(implicit)
-    if document.metaId or document.sboTerm or document._annotation_extra:
-        root = data.setdefault("document", {})
-        if document.metaId:
-            register_metaid(document.metaId)
-            root["meta_id"] = document.metaId
-        if document.sboTerm:
-            term = _sbo_term(document.sboTerm)
-            if not isinstance(term, str) or not term.startswith("SBO:"):
-                raise ValueError("unsupported document SBO term")
-            root["sbo_term"] = int(term[4:])
-        if document._annotation_extra:
-            ext = root.setdefault("extensions", {})
-            ext["annotation"] = document._annotation_extra
-            if notes := data.pop("document_notes", None):
-                ext["notes"] = f"<notes>{notes}</notes>"
-    return data
+    for row in implicit:
+        yield "parameters", row
 
 
 def _report_hints(model: f.Model, elements: list[f.Sbase]) -> None:
@@ -469,20 +496,36 @@ def _build(
     *,
     prepare: bool,
 ) -> tuple[str | None, RustDocument | None]:
-    prepared = None
     hints: list[f.Sbase] | None = (
         [] if not document.model.parsed and f.Sbase._authoring_hints.get() else None
     )
-    try:
+
+    def build(stream: bool) -> tuple[str, RustDocument | None]:
         with metaid_scope(document):
-            data = _encode(document, hints=hints)
-            if external is not None:
-                apply_external(data, external)
-            if prepare and hasattr(session.core, "Document"):
-                prepared = session.core.Document.from_model(data)
-                xml = prepared.xml
+            definition: _Row | _Records
+            if stream:
+                definition = _records(document, hints=hints, stream=True)
             else:
-                xml = session.core.build(data)
+                definition = _encode(document, hints=hints)
+                if external is not None:
+                    apply_external(definition, external)
+            if prepare and hasattr(session.core, "Document"):
+                snapshot = session.core.Document.from_model(definition)
+                return snapshot.xml, snapshot
+            return session.core.build(definition), None
+
+    stream = external is None and getattr(session.core, "FACTORY_TRANSFER", False)
+    try:
+        try:
+            xml, prepared = build(stream)
+        except (_NeedsRows, OverflowError):
+            if not stream:
+                raise
+            # Late package fields and exact size checks require all rows.
+            # Discard partial hints and start with a fresh metaid scope.
+            if hints is not None:
+                hints.clear()
+            xml, prepared = build(False)
     except (TypeError, ValueError) as error:
         session.fallback(f"write: {error}")
         if not has_libsbml():

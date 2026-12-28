@@ -132,6 +132,12 @@ The Rust engine supports editable [model history and annotations](annotations.md
 
 For a small change, `edit_document` applies all edits together and returns XML without overwriting the source. It can change parameter values, add global parameters, change compartment sizes, set species initial quantities, and change names or units. Setting units does not convert values. Unrelated XML, including package content, remains in place. The function checks supported Core edits with Rust and disables external model resolution. Use the regular file workflow for relative references. `inspect_document` returns a projection for querying. Do not rebuild a document from it.
 
+### Factory transfer
+
+Providers with `FACTORY_TRANSFER` let the Python factory construct each Core element as Rust finishes decoding it. The reader retains the original MathML with the editable formula. The writer streams the model header and each top-level element into Rust's typed model. Temporary fields for the current element and its children are released as construction proceeds. The XML tree is still checked and reused during validation.
+
+The package adapters need editable rows to attach extensions to their owners. External annotations, implicit declarations and annotation loss reporting can also require the full definition. If the writer discovers such a requirement partway through a stream, it discards the partial model and restarts with a fresh metadata scope before writing any file. This stays within the Rust backend. Older providers use the dictionary interface throughout. The public `decode_document` and `build_document` APIs continue to accept edits through dictionaries.
+
 ### Verification
 
 ```bash
