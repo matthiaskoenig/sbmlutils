@@ -85,21 +85,32 @@ def _records(
 ) -> _Records:
     """Yield the header and each finished element in order of construction."""
     ports: dict[int, f.Port] = {}
+    derived: set[int] = set()
 
     def _named(obj: Any, *, core_value: bool = False) -> dict[str, Any]:
         """Decline any metadata that the portable writer cannot carry yet."""
-        if getattr(obj, "port", None):
+        if port := getattr(obj, "port", None):
             if stream:
                 raise _NeedsRows
-            if obj.port is not True or obj._port_loss(True, 3, version):
-                raise ValueError("unsupported automatic port")
+            # Mirror `Sbase.create_port`: the shorthand derives a port, and a
+            # `Port` object which names no target is made to name its element.
+            if obj._port_loss(True, 3, version):
+                raise ValueError("unsupported port")
             reference = obj._port_reference_for(3, version)
-            sid = obj._port_id(reference)
             target = obj._port_target(reference)
-            port = f.Port(
-                sid, name=f"Port of {obj.sid or target}", metaId=allocate_metaid(sid)
-            )
-            setattr(port, reference, target)
+            if port is True:
+                sid = obj._port_id(reference)
+                port = f.Port(
+                    sid,
+                    name=f"Port of {obj.sid or target}",
+                    metaId=allocate_metaid(sid),
+                )
+                setattr(port, reference, target)
+                derived.add(id(port))
+            elif id(port) in ports:
+                raise ValueError("port shared by two elements")
+            elif obj._port_references_self():
+                setattr(port, reference, target)
             ports[id(port)] = port
             required.add(f.Package.COMP_V1)
         if isinstance(obj, f.Sbase):
@@ -129,7 +140,8 @@ def _records(
             if not _XML_ID.fullmatch(obj.metaId):
                 raise ValueError("invalid XML metaid")
             row["meta_id"] = obj.metaId
-            if id(obj) not in ports:
+            # the metaid of a derived port is allocated, hence registered
+            if id(obj) not in derived:
                 register_metaid(obj.metaId)
         if obj.sboTerm is not None:
             term = _sbo_term(obj.sboTerm)

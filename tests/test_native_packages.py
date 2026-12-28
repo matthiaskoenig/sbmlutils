@@ -9,6 +9,7 @@ from structural import structural_diff
 
 from sbmlutils import factory as f
 from sbmlutils.io import files
+from sbmlutils.metadata import SBO
 from sbmlutils.native import use_python, use_rust
 from sbmlutils.parser import sbml_to_model
 from sbmlutils.resources import RESOURCES_DIR
@@ -274,3 +275,97 @@ def test_nonfinite_package_doubles(tmp_path: Path) -> None:
     ]
     assert coefficients[:2] == [math.inf, -math.inf]
     assert math.isnan(coefficients[2])
+
+
+def _element_ports_model() -> f.Model:
+    """Elements which carry a `Port` object, typed, named or with a target."""
+    return f.Model(
+        "m",
+        compartments=[
+            f.Compartment(
+                "c",
+                1.0,
+                port=f.Port("c_port", portType=f.PortType.INPUT_PORT),
+            )
+        ],
+        species=[
+            f.Species(
+                "s",
+                compartment="c",
+                initialAmount=1.0,
+                hasOnlySubstanceUnits=True,
+                port=f.Port(
+                    "s_port",
+                    name="Port of s",
+                    metaId="meta_s_port",
+                    sboTerm=SBO.PORT,
+                ),
+            )
+        ],
+        parameters=[
+            f.Parameter(
+                "p", 1.0, port=f.Port("p_port", portType=f.PortType.OUTPUT_PORT)
+            ),
+            f.Parameter("q", 2.0, port=f.Port("q_port", portType=None)),
+            f.Parameter("r", 3.0, port=f.Port("elsewhere", idRef="p")),
+            f.Parameter("auto", 4.0, port=True),
+        ],
+        ports=[f.Port("listed", idRef="q")],
+    )
+
+
+def test_port_objects_on_elements(tmp_path: Path) -> None:
+    """A `Port` object on an element is written like the `port=True` shorthand.
+
+    The port references its element unless it names a target of its own. The
+    Rust writer wrote only the shorthand, so a model whose elements state the
+    type of their port was encoded twice, once to fail and once by libSBML.
+    """
+    reference = tmp_path / "python.xml"
+    native = tmp_path / "rust.xml"
+    with use_python():
+        f.create_model(_element_ports_model(), reference, validate=False)
+    with use_rust() as session:
+        model = _element_ports_model()
+        for _ in range(2):
+            # the first write resolves the reference of a port, the second
+            # one finds it resolved
+            result = f.create_model(model, native, validate=False)
+            assert result.writer_backend == "rust", session.fallbacks
+        assert (session.writes, session.fallbacks) == (2, [])
+
+    after = libsbml.readSBMLFromString(files.read_text(native))
+    assert not structural_diff(
+        libsbml.readSBMLFromString(files.read_text(reference)), after
+    )
+    ports = {
+        port.getId(): (
+            port.getIdRef(),
+            port.getSBOTermID(),
+            port.getName(),
+            port.getMetaId(),
+        )
+        for port in after.getModel().getPlugin("comp").getListOfPorts()
+    }
+    assert ports == {
+        "listed": ("q", "SBO:0000599", "", ""),
+        "c_port": ("c", "SBO:0000600", "", ""),
+        "s_port": ("s", "SBO:0000599", "Port of s", "meta_s_port"),
+        "p_port": ("p", "SBO:0000601", "", ""),
+        "q_port": ("q", "", "", ""),
+        "elsewhere": ("p", "SBO:0000599", "", ""),
+        "auto_port": ("auto", "SBO:0000599", "Port of auto", "auto_port"),
+    }
+
+
+def test_shared_port_object_delegates(tmp_path: Path) -> None:
+    """One `Port` object on two elements is left to the reference writer."""
+    port = f.Port("shared")
+    model = f.Model(
+        "m",
+        parameters=[f.Parameter("p", 1.0, port=port), f.Parameter("q", 2.0, port=port)],
+    )
+    with use_rust() as session:
+        result = f.create_model(model, tmp_path / "shared.xml", validate=False)
+    assert result.writer_backend == "libsbml"
+    assert session.fallbacks == ["write: port shared by two elements"]
