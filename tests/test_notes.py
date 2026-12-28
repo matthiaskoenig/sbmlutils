@@ -311,3 +311,122 @@ def test_merge_notes() -> None:
         < notes.index("<strong>middle</strong>")
         < notes.index("last")
     )
+
+
+#: notes whose format is detected: markdown, fragments, the bodies and the
+#: `<notes>` wrapper of a document, and strings which only look like one
+_DETECTED_NOTES = [
+    "plain *markdown*",
+    "    indented\n    markdown",
+    "<p>fragment</p>",
+    "<p>one</p><p>two</p>",
+    "  <p>surrounded</p>\n",
+    "<b>bold</b> start of a paragraph",
+    "<br> is no XML",
+    "<p>unfinished",
+    "< 5 is small",
+    '<body xmlns="http://www.w3.org/1999/xhtml"><p>body</p></body>',
+    "<body><p>no namespace</p></body>",
+    "<body/>",
+    '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head>'
+    "<body><p>document</p></body></html>",
+    '<notes><body xmlns="http://www.w3.org/1999/xhtml"><p>wrapped</p></body></notes>',
+    '<notes>\n  <body xmlns="http://www.w3.org/1999/xhtml">\n    <p>a</p>\n  </body>\n</notes>',
+    "<notes><p>fragment in notes</p></notes>",
+    "<notes></notes>",
+    "<notes/>",
+    '<notes class="x"><p>attribute</p></notes>',
+    "<notes><p>unfinished</notes>",
+    "<notes>a</notes> junk <b>",
+    "<notes>a</notes><p>after</p>",
+    "<notesfoo>a</notes>",
+    "<notes foo>a</notes>",
+    '<?xml version="1.0"?><p>declaration</p>',
+    "<!-- comment --><p>after a comment</p>",
+    "<x:p>undeclared prefix</x:p>",
+    "<p>entity &amp; &lt;</p>",
+    "<p>unknown &entity;</p>",
+]
+
+
+def _notes_or_error(text: str, format: NotesFormat) -> str:
+    try:
+        return str(Notes(text, format=format))
+    except ValueError:
+        return "ValueError"
+
+
+@pytest.mark.parametrize("text", _DETECTED_NOTES)
+def test_merge_notes_is_notes_of_detected_format(text: str) -> None:
+    """One string is merged into the `Notes` of the format detected for it.
+
+    `merge_notes` parses XHTML once and reads the format off that parse. The
+    two public steps, `detect_format` and `Notes`, define what it returns.
+    """
+    expected = _notes_or_error(text, detect_format(text))
+    try:
+        merged = merge_notes(text)
+    except ValueError:
+        merged = "ValueError"
+    assert merged == expected
+
+
+@pytest.fixture
+def parses(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record every string libSBML parses into an `XMLNode`."""
+    parsed: list[str] = []
+    convert = libsbml.XMLNode.convertStringToXMLNode
+
+    def spy(xml: str, *args: object) -> libsbml.XMLNode | None:
+        parsed.append(xml)
+        node: libsbml.XMLNode | None = convert(xml, *args)
+        return node
+
+    monkeypatch.setattr(libsbml.XMLNode, "convertStringToXMLNode", spy)
+    return parsed
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "plain *markdown*",
+        "<p>fragment</p>",
+        '<body xmlns="http://www.w3.org/1999/xhtml"><p>body</p></body>',
+        '<notes>\n  <body xmlns="http://www.w3.org/1999/xhtml">\n    <p>a</p>\n  </body>\n</notes>',
+    ],
+)
+def test_notes_are_parsed_once(parses: list[str], text: str) -> None:
+    """The notes of an element are parsed once when the element is created.
+
+    The format of XHTML notes was detected with one parse and the notes were
+    built with a second one.
+    """
+    parameter = Parameter("p", 1.0, notes=text)
+    assert parameter.notes
+    assert len(parses) == 1
+
+
+def test_markdown_renderer_is_shared(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Notes are rendered by one renderer, which no note constructs."""
+    import sbmlutils.notes
+
+    expected = str(Notes("a *note*"))
+
+    def construct() -> None:
+        raise AssertionError("a markdown renderer was constructed for a note")
+
+    monkeypatch.setattr(sbmlutils.notes, "MarkdownIt", construct)
+    assert str(Notes("a *note*")) == expected
+
+
+def test_markdown_renderer_in_threads() -> None:
+    """The shared renderer keeps no state of a render, so threads can share it."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    texts = [
+        f"# Heading {k}\n\n[link {k}][ref]\n\n- *item* `{k}`\n\n[ref]: https://example.org/{k}\n"
+        for k in range(200)
+    ]
+    expected = [str(Notes(text)) for text in texts]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert list(pool.map(lambda text: str(Notes(text)), texts)) == expected

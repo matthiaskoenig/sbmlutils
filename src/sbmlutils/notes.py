@@ -64,51 +64,124 @@ def detect_format(notes: str) -> NotesFormat:
     return NotesFormat.HTML if valid else NotesFormat.MARKDOWN
 
 
+def _renderer() -> MarkdownIt:
+    """Create the markdown renderer which all notes share.
+
+    Constructing a renderer costs more than rendering a short note, so there
+    is one for the module. Sharing it between threads is safe: a render keeps
+    its state in objects of its own (`StateCore`, `StateBlock`, `StateInline`
+    and the `env` of the call) and only reads the renderer, whose
+    configuration nothing changes after this function. The one thing a first
+    render would write are the rule tables every `Ruler` compiles on demand,
+    which are therefore compiled here, while the module is imported.
+    """
+    renderer = MarkdownIt()
+    for ruler in (
+        renderer.core.ruler,
+        renderer.block.ruler,
+        renderer.inline.ruler,
+        renderer.inline.ruler2,
+    ):
+        ruler.getRules("")
+    return renderer
+
+
+_MARKDOWN = _renderer()
+
+
+def _unwrap(notes: str) -> str:
+    """Take the content out of an SBML `<notes>` element.
+
+    The `<notes>` element wraps the xhtml body, parsing it back in must not
+    nest a second body inside it.
+    """
+    stripped = notes.strip()
+    if stripped.startswith("<notes"):
+        start = stripped.find(">") + 1
+        end = stripped.rfind("</notes>")
+        return stripped[start:end] if end > start else stripped
+    return notes
+
+
+def _body(html: str) -> str:
+    """Put XHTML which is neither a body nor a document into a body."""
+    if html.strip().startswith(("<body", "<html")):
+        return html.strip()
+    return f'<body xmlns="http://www.w3.org/1999/xhtml">\n{html}\n</body>'
+
+
 class Notes:
     """SBML notes."""
 
     def __init__(self, notes: str, format: NotesFormat = NotesFormat.MARKDOWN):
         """Initialize notes object."""
-        # an SBML `<notes>` element wraps the xhtml body, parsing it back in
-        # must not nest a second body inside it
-        stripped = notes.strip()
-        if stripped.startswith("<notes"):
-            start = stripped.find(">") + 1
-            end = stripped.rfind("</notes>")
-            notes = stripped[start:end] if end > start else stripped
-
-        # remove indentation
-        md = textwrap.dedent(notes)
-
-        # markdown to html
+        notes = _unwrap(notes)
         if format == NotesFormat.MARKDOWN:
-            mdit = MarkdownIt()
-            html = mdit.render(md)
+            # remove indentation, markdown to html
+            html = _MARKDOWN.render(textwrap.dedent(notes))
         elif format == NotesFormat.HTML:
             html = notes
         else:
             raise ValueError(f"Invalid Notes format: '{format}'")
 
-        # insert body text with namespace
-        if html.strip().startswith(("<body", "<html")):
-            notes_str = html.strip()
-        else:
-            notes_str = f'<body xmlns="http://www.w3.org/1999/xhtml">\n{html}\n</body>'
+        if self._load(_body(html)):
+            return
+        if not available():
+            raise ValueError(f"Invalid XHTML notes:\n{self._text}")
+        logger.error(
+            "XMLNode could not be generated. Most likely syntax error in \n'%s'.",
+            self._text,
+        )
+        raise ValueError(f"XMLNode could not be generated for:\n{self._text}")
 
-        self._text = notes_str
+    def _load(self, xhtml: str) -> bool:
+        """Parse the XHTML of the notes, which is the one parse of a note.
+
+        Args:
+            xhtml: the notes as a body or as a complete document
+
+        Returns:
+            whether the XHTML is well formed
+        """
+        self._text = xhtml
         self._xml: libsbml.XMLNode | None = None
         if not available():
-            if not _well_formed(notes_str):
-                raise ValueError(f"Invalid XHTML notes:\n{notes_str}")
-            return
+            return _well_formed(xhtml)
+        self._xml = libsbml.XMLNode.convertStringToXMLNode(xhtml)
+        return self._xml is not None
 
-        self._xml = libsbml.XMLNode.convertStringToXMLNode(notes_str)
-        if self._xml is None:
-            logger.error(
-                "XMLNode could not be generated. Most likely syntax error in \n'%s'.",
-                notes_str,
-            )
-            raise ValueError(f"XMLNode could not be generated for:\n{notes_str}")
+    @classmethod
+    def _detected(cls, text: str) -> Notes:
+        """Create the notes of a string which does not state its format.
+
+        The result is `Notes(text, format=detect_format(text))`. Building it
+        that way parses XHTML twice, once to detect it and once to hold it,
+        so XHTML is parsed as the notes it would become, and a string which
+        parses is XHTML. That parse answers the detection because it differs
+        from the one of `detect_format` only in whitespace and in the wrapping
+        element: what parses as notes also parses wrapped in a body. A string
+        which does not parse takes the two steps, and so does a `<notes>`
+        element which is not the plain wrapper libSBML writes, whose content
+        can parse where the element does not.
+
+        Args:
+            text: the notes as markdown or as XHTML
+
+        Returns:
+            the notes
+
+        Raises:
+            ValueError: if the notes are no valid XHTML after rendering
+        """
+        stripped = text.strip()
+        if stripped.startswith("<") and (
+            not stripped.startswith("<notes")
+            or (stripped.startswith("<notes>") and stripped.endswith("</notes>"))
+        ):
+            notes = cls.__new__(cls)
+            if notes._load(_body(_unwrap(text))):
+                return notes
+        return cls(text, format=detect_format(text))
 
     @property
     def xml(self) -> libsbml.XMLNode:
@@ -164,7 +237,7 @@ def merge_notes(*parts: str | Notes | None) -> str | None:
         if isinstance(part, Notes):
             fragments.append(part)
         elif part is not None and part.strip():
-            fragments.append(Notes(part, format=detect_format(part)))
+            fragments.append(Notes._detected(part))
 
     if not fragments:
         return None
