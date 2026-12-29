@@ -683,6 +683,62 @@ def test_local_parameters_are_local() -> None:
     assert klaw.getLocalParameter(0).getValue() == 0.5
 
 
+@pytest.mark.parametrize(
+    ("level", "version"),
+    [(1, 2), (2, 1), (2, 4), (3, 1), (3, 2)],
+)
+def test_local_parameters_are_written_in_every_level(
+    tmp_path: Path, level: int, version: int
+) -> None:
+    """A local parameter is written whichever level the document has.
+
+    A `<localParameter>` exists from SBML L3 on; below it the kinetic law
+    holds a `<parameter>` of the same meaning. `libsbml.KineticLaw` answers
+    for both with `getParameter`, so the law of every level has the value,
+    and the math of the law resolves against it.
+    """
+    model = Model(
+        sid="m",
+        compartments=[Compartment("c", 1.0)],
+        species=[
+            Species(
+                "S1",
+                compartment="c",
+                initialConcentration=1.0,
+                hasOnlySubstanceUnits=False,
+            )
+        ],
+        reactions=[
+            Reaction(
+                "r1",
+                "S1 ->",
+                formula=KineticLaw(
+                    math="k * S1", local_parameters=[LocalParameter("k", 0.25)]
+                ),
+            )
+        ],
+    )
+    path = tmp_path / f"local_L{level}V{version}.xml"
+    create_model(
+        model,
+        filepath=path,
+        sbml_level=level,
+        sbml_version=version,
+        validate=False,
+        annotations=None,
+    )
+    doc = read_sbml(path)
+    written = doc.getModel()
+    assert written.getNumParameters() == 0, "a local parameter leaked into the model"
+    klaw = written.getReaction("r1").getKineticLaw()
+    assert klaw.getNumParameters() == 1
+    parameter = klaw.getParameter("k")
+    assert parameter is not None
+    assert parameter.getValue() == 0.25
+    if level >= 3:
+        assert klaw.getNumLocalParameters() == 1
+
+
 def _create_kinetic_law_reaction(
     level: int, version: int, sid: str = "kl1"
 ) -> tuple[libsbml.SBMLDocument, libsbml.Model]:
