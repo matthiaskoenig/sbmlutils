@@ -246,8 +246,14 @@ class LocalParameter(ValueWithUnit):
 
     def create_sbml(
         self, klaw: libsbml.KineticLaw, model: libsbml.Model
-    ) -> libsbml.LocalParameter:
-        """Create the libsbml.LocalParameter in the given kinetic law.
+    ) -> libsbml.LocalParameter | libsbml.Parameter:
+        """Create the local parameter in the given kinetic law.
+
+        A `<localParameter>` exists from SBML L3 on. Below it the same
+        information is a `<parameter>` in the `<listOfParameters>` of the
+        kinetic law, which is scoped to the law in the same way, so an older
+        document gets that element instead. `libsbml.KineticLaw` reads both
+        back as its parameters.
 
         Args:
             klaw: the libsbml.KineticLaw the local parameter is created in
@@ -257,9 +263,23 @@ class LocalParameter(ValueWithUnit):
                 `Model._fill_sbml`
 
         Returns:
-            the created libsbml.LocalParameter
+            the created libsbml.LocalParameter, or the libsbml.Parameter of a
+            document below SBML L3
+
+        Raises:
+            ValueError: if the kinetic law takes neither element
         """
-        lp: libsbml.LocalParameter = klaw.createLocalParameter()
+        lp: libsbml.LocalParameter | libsbml.Parameter | None = (
+            klaw.createLocalParameter()
+            if klaw.getLevel() >= 3
+            else klaw.createParameter()
+        )
+        if lp is None:
+            msg = (
+                f"The kinetic law of '{klaw.getParentSBMLObject().getId()}' takes no "
+                f"parameter '{self.sid}' in SBML L{klaw.getLevel()}V{klaw.getVersion()}."
+            )
+            raise ValueError(msg)
         self._set_fields(lp, model)
         self.create_port(model)
         if self.value is not None:
